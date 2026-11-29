@@ -263,6 +263,7 @@ public:
     void requestThreadTermination(U32 threadId);
 #ifdef __TEST
     static void setTestBeforeThreadTerminationHook(const std::function<void()>& hook);
+    static void setTestBeforeSigsuspendWakeSnapshotHook(const std::function<void()>& hook);
 #endif
 #endif
 
@@ -468,6 +469,9 @@ private:
 
     BHashTable<U32, KThread*> threads;
     BOXEDWINE_MUTEX threadsMutex;
+#ifdef BOXEDWINE_MULTI_THREADED
+    void wakeSigsuspendWaiters();
+#endif
 
     BOXEDWINE_MUTEX heapMutex;
     BHeap heap;

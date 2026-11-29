@@ -879,6 +879,54 @@ void testThreadStartPublishesHandleBeforeEntry() {
 #endif
 }
 
+void testSigsuspendWakeRetainsConditionsUnderThreadLock() {
+#ifdef BOXEDWINE_MULTI_THREADED
+    KProcessPtr process = KProcess::create();
+    process->memory = KMemory::create(process.get());
+    KThread* target = process->createThread();
+    target->sigMask = ~0ULL;
+    U32 processId = process->id;
+    BOXEDWINE_CONDITION condition = target->waitingForSignalToEndCond;
+    std::unique_lock<std::mutex> suspension(condition->m);
+    std::promise<void> lookupReached;
+    std::promise<void> releaseLookup;
+    std::future<void> release = releaseLookup.get_future();
+    KProcess::setTestBeforeSigsuspendWakeSnapshotHook([&]() {
+        lookupReached.set_value();
+        release.wait();
+    });
+    std::thread sender([&]() { process->signal(K_SIGUSR1); });
+    lookupReached.get_future().wait();
+    std::promise<void> removalStarted;
+    std::promise<void> removalFinished;
+    std::future<void> removed = removalFinished.get_future();
+    std::thread remover([&]() {
+        removalStarted.set_value();
+        // Keep the allocation alive so a missing list lock fails safely.
+        process->removeThread(target);
+        removalFinished.set_value();
+    });
+    removalStarted.get_future().wait();
+    bool removedDuringLookup = removed.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
+    releaseLookup.set_value();
+    // The sender must release the list lock before waiting for this condition.
+    bool removedBeforeWake = removed.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    bool retainedCondition = condition.use_count() == 3; // thread, test, snapshot
+    suspension.unlock();
+    remover.join();
+    sender.join();
+    KProcess::setTestBeforeSigsuspendWakeSnapshotHook({});
+    process->deleteThread(target);
+    KSystem::eraseProcess(processId);
+    if (removedDuringLookup) {
+        testFail("thread removal invalidated the sigsuspend condition snapshot");
+    }
+    if (!removedBeforeWake || !retainedCondition || condition.use_count() != 1) {
+        testFail("sigsuspend wake did not retain conditions independently of the thread list");
+    }
+#endif
+}
+
 void testTerminationPinsThreadDuringLookup() {
 #ifdef BOXEDWINE_MULTI_THREADED
     KProcessPtr process = KProcess::create();

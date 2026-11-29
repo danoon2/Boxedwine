@@ -106,6 +106,7 @@ void testPtraceResumeCannotLoseWakeup();
 void testLastThreadDeletionRetainsMemoryWrapper();
 void testExitGroupPublishesStatusAfterCleanup();
 void testTerminationPinsThreadDuringLookup();
+void testSigsuspendWakeRetainsConditionsUnderThreadLock();
 void testThreadStartPublishesHandleBeforeEntry();
 void testNativeThreadAffinity();
 void testHardLinksShareIdentityDataAndXattrs();
@@ -1181,6 +1182,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testLastThreadDeletionRetainsMemoryWrapper, "Test last thread deletion retains memory wrapper", TEST_ENTRY_SERIAL},
     {testExitGroupPublishesStatusAfterCleanup, "Test exit_group publishes status after cleanup", TEST_ENTRY_SERIAL},
     {testTerminationPinsThreadDuringLookup, "Test termination pins thread during lookup", TEST_ENTRY_SERIAL},
+    {testSigsuspendWakeRetainsConditionsUnderThreadLock, "Test sigsuspend wake retains conditions under thread lock", TEST_ENTRY_SERIAL},
     {testNativeThreadAffinity, "Test native thread CPU affinity", TEST_ENTRY_SERIAL},
     {testThreadStartPublishesHandleBeforeEntry, "Test thread start publishes handle before entry", TEST_ENTRY_SERIAL},
     {testHardLinksShareIdentityDataAndXattrs, "Test hard links share identity, data, and xattrs", TEST_ENTRY_SERIAL},

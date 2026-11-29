@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import errno
-from http.client import IncompleteRead
+from http.client import HTTPConnection, IncompleteRead
 import json
 from pathlib import Path
 import tempfile
@@ -9,13 +10,154 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
-from urllib.request import urlopen
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 import zipfile
 
 import run_emscripten_automation as runner
 
 
 class AutomationTests(unittest.TestCase):
+    @contextmanager
+    def phase_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'filesystem.zip').write_bytes(b'filesystem')
+            (base / 'app.zip').write_bytes(b'app')
+            (base / 'boxedwine-shell.js').write_text('')
+            server = runner.AutomationServer(base, base, 'app', 0)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                server.phase(dict(phase='install'), base / 'install')
+                yield server, base, f'http://127.0.0.1:{server.server_port}'
+            finally:
+                server.finish()
+                server.shutdown()
+                server.server_close()
+                worker.join()
+
+    def test_next_phase_is_not_visible_until_client_and_url_are_ready(self):
+        with self.phase_server() as (server, base, origin), ThreadPoolExecutor() as pool:
+            old_token, old_url = server.token, server.launch_url
+            accepted, resume_result = threading.Event(), threading.Event()
+            preparing, resume_prepare = threading.Event(), threading.Event()
+            completed_set = server.completed.set
+            read_text = Path.read_text
+
+            def pause_result():
+                completed_set()
+                accepted.set()
+                if not resume_result.wait(5):
+                    raise TimeoutError('result handler was not released')
+
+            def pause_prepare(path, *args, **kwargs):
+                if path == runner.HERE / 'emscripten-automation-client.js':
+                    preparing.set()
+                    if not resume_prepare.wait(5):
+                        raise TimeoutError('phase preparation was not released')
+                return read_text(path, *args, **kwargs)
+
+            def post_result():
+                with urlopen(Request(origin + '/automation/' + old_token + '/result',
+                                     data=b'{"code":111,"syncError":null}'), timeout=10) as response:
+                    return json.load(response)
+
+            with patch.object(server.completed, 'set', side_effect=pause_result), \
+                    patch.object(Path, 'read_text', pause_prepare):
+                response = pool.submit(post_result)
+                try:
+                    self.assertTrue(accepted.wait(5))
+                    preparation = pool.submit(server.phase, dict(phase='play'), base / 'play')
+                    self.assertTrue(preparing.wait(5))
+                    # Resume the old result after preparation has started but
+                    # before the next client exists: the original race window.
+                    resume_result.set()
+                    with self.assertRaises(TimeoutError):
+                        response.result(timeout=0.2)
+                    self.assertEqual(server.token, old_token)
+                    self.assertEqual(server.launch_url, old_url)
+                finally:
+                    resume_result.set()
+                    resume_prepare.set()
+                preparation.result(timeout=5)
+                next_url = response.result(timeout=5)['url']
+            self.assertNotEqual(next_url, old_url)
+            self.assertEqual(parse_qs(urlparse(next_url).query)['phase'], [server.token])
+            with urlopen(origin + '/boxedwine-shell.js', timeout=5) as response:
+                script = response.read().decode()
+            self.assertIn('"phase": "play"', script)
+            self.assertIn('"token": "' + server.token + '"', script)
+            self.assertFalse(server.completed.is_set())
+            self.assertIsNone(server.result)
+
+    def test_post_body_from_expired_phase_cannot_complete_next_phase(self):
+        with self.phase_server() as (server, base, origin):
+            reading = threading.Event()
+            old_init = runner.Handler.__init__
+
+            def track_body_read(handler, *args, **kwargs):
+                old_setup = handler.setup
+                def setup():
+                    old_setup()
+                    old_read = handler.rfile.read
+                    def read(size):
+                        reading.set()
+                        return old_read(size)
+                    handler.rfile.read = read
+                handler.setup = setup
+                old_init(handler, *args, **kwargs)
+
+            with patch.object(runner.Handler, '__init__', track_body_read):
+                connection = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                try:
+                    payload = b'{"code":111,"syncError":null}'
+                    connection.putrequest('POST', '/automation/' + server.token + '/result')
+                    connection.putheader('Content-Length', len(payload))
+                    connection.endheaders()
+                    self.assertTrue(reading.wait(5))
+                    server.phase(dict(phase='play'), base / 'play')
+                    connection.send(payload)
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 404)
+                    response.read()
+                finally:
+                    connection.close()
+            self.assertFalse(server.completed.is_set())
+            self.assertIsNone(server.result)
+
+    def test_previous_attempt_acknowledgement_cannot_navigate_into_retry(self):
+        with self.phase_server() as (server, base, origin), ThreadPoolExecutor() as pool:
+            waiting, resume = threading.Event(), threading.Event()
+            original_wait = server.next_page.wait_for
+
+            def delayed_wait(predicate, timeout):
+                # Drop the condition lock just as a delayed handler would,
+                # allowing finish and the next retry to publish before recheck.
+                server.next_page.release()
+                try:
+                    waiting.set()
+                    if not resume.wait(5):
+                        raise TimeoutError('acknowledgement was not released')
+                finally:
+                    server.next_page.acquire()
+                return original_wait(predicate, timeout)
+
+            def post_result():
+                with urlopen(Request(origin + '/automation/' + server.token + '/result',
+                                     data=b'{"code":2,"syncError":null}'), timeout=10) as response:
+                    return json.load(response)
+
+            with patch.object(server.next_page, 'wait_for', side_effect=delayed_wait):
+                response = pool.submit(post_result)
+                try:
+                    self.assertTrue(waiting.wait(5))
+                    server.finish()
+                    server.phase(dict(phase='install'), base / 'retry-install')
+                finally:
+                    resume.set()
+                self.assertIsNone(response.result(timeout=5)['url'])
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows file sharing semantics')
     def test_profile_cleanup_waits_for_open_windows_handle(self):
         release = None

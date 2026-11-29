@@ -126,6 +126,12 @@ The November 2026 investigation of app-automation builds 1 and 2 identified:
   frame, including nested handlers, and both thread and process signals wake
   the suspended receiver. See the independent Linux probes in
   [`../testing/cpu/README.md`](../testing/cpu/README.md#signal-suspension).
+  Wakeup conditions are retained while holding the process thread-list lock,
+  then signaled after releasing it. Copying them in `iterateThreads` callbacks
+  was too late: those callbacks run after the lookup lock is released, allowing
+  an exiting thread to be deleted first. The native regression forces removal
+  during the snapshot and checks that waiting on a condition does not retain
+  the thread-list lock.
 * **Forced shutdown:** a guest thread leaves the process list before its final
   memory cleanup. Freeing shared decoder pools at that point raced with
   `KProcess::cleanupProcess` / `DecodedOpCache::removeAll`, producing the secondary
@@ -624,6 +630,13 @@ Jenkins archives these artifacts and publishes the JUnit results. Preparation
 and execution are local operations and do not upload assets or results.
 
 Harness regression checks:
+
+The browser runner prepares each phase's client, token, output directory and
+launch URL before publishing them together under its state lock. Result handlers
+wait on that publication before returning the next navigation. Delayed POST
+bodies are revalidated against the current phase, and acknowledgements from a
+finished attempt cannot navigate into its retry. HTTP regressions force each of
+these interleavings; no recording or filesystem update is needed.
 
 ```sh
 python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v

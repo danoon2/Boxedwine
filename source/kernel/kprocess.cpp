@@ -1548,13 +1548,27 @@ U32 KProcess::execve(KThread* thread, BString path, std::vector<BString>& args, 
     return -K_CONTINUE;
 }
 
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+static std::function<void()> testBeforeSigsuspendWakeSnapshotHook;
+void KProcess::setTestBeforeSigsuspendWakeSnapshotHook(const std::function<void()>& hook) {
+    testBeforeSigsuspendWakeSnapshotHook = hook;
+}
+#endif
+
 #ifdef BOXEDWINE_MULTI_THREADED
-static void wakeSigsuspendWaiters(KProcess* process) {
+void KProcess::wakeSigsuspendWaiters() {
     std::vector<BOXEDWINE_CONDITION> conditions;
-    process->iterateThreads([&](KThread* thread) {
-        conditions.push_back(thread->waitingForSignalToEndCond);
-        return true;
-    });
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+        for (auto& entry : threads) {
+#ifdef __TEST
+            if (testBeforeSigsuspendWakeSnapshotHook) {
+                testBeforeSigsuspendWakeSnapshotHook();
+            }
+#endif
+            conditions.push_back(entry.value->waitingForSignalToEndCond);
+        }
+    }
     // The process signal may have been queued just as a thread unmasked it.
     // Lock the suspension condition even if waitingCond was not published yet.
     // Retain conditions, not raw thread pointers, outside the thread-list lock.
@@ -1586,7 +1600,7 @@ void KProcess::signalProcess(U32 signal) {
         }
         return true;
     });
-    wakeSigsuspendWaiters(this);
+    wakeSigsuspendWaiters();
 #else
     for (auto& t : this->threads) {
         KThread* thread = t.value;
@@ -3877,7 +3891,7 @@ U32 KProcess::signal(U32 signal) {
     }
     this->signalFd(nullptr, signal);
 #ifdef BOXEDWINE_MULTI_THREADED
-    wakeSigsuspendWaiters(this);
+    wakeSigsuspendWaiters();
 #endif
     return 0;
 }

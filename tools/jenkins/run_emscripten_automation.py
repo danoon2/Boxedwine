@@ -181,23 +181,39 @@ class AutomationServer(ThreadingHTTPServer):
                          for name, path in {'filesystem.zip': cache / 'filesystem.zip',
                                             'app.zip': cache / (app + '.zip')}.items()}
         self.completed = threading.Event()
-        self.next_page = threading.Event()
         self.finishing = False
+        self.attempt = 0
+        self.token = None
+        self.client = ''
         self.result = None
         self.lock = threading.Lock()
+        self.next_page = threading.Condition(self.lock)
         super().__init__(('127.0.0.1', port), Handler)
 
     def phase(self, launch, output):
-        self.next_page.clear()
-        self.completed.clear()
-        self.result = None
-        self.output = output
         output.mkdir(parents=True)
-        self.token = secrets.token_hex(16)
-        config = dict(launch, token=self.token, archives=self.archives)
-        self.client = (HERE / 'emscripten-automation-client.js').read_text().replace('AUTOMATION_CONFIG', json.dumps(config))
+        token = secrets.token_hex(16)
+        config = dict(launch, token=token, archives=self.archives)
+        client = (HERE / 'emscripten-automation-client.js').read_text().replace('AUTOMATION_CONFIG', json.dumps(config))
+        query = urlencode(dict(root='filesystem', overlay='app', storage='indexeddb', storageKey='automation', phase=token))
+        launch_url = f'http://127.0.0.1:{self.server_port}/boxedwine.html?{query}'
         (output / 'launch.json').write_text(json.dumps(dict(launch,
-            client_sha256=hashlib.sha256(self.client.encode()).hexdigest()), indent=2) + '\n')
+            client_sha256=hashlib.sha256(client.encode()).hexdigest()), indent=2) + '\n')
+        # Result handlers may already be waiting to navigate. Publish only after
+        # the configuration, URL and diagnostics for this phase are all ready.
+        with self.next_page:
+            self.output, self.token, self.client, self.launch_url = output, token, client, launch_url
+            self.result = None
+            self.completed.clear()
+            self.finishing = False
+            self.next_page.notify_all()
+
+    def finish(self):
+        with self.next_page:
+            self.finishing = True
+            # A delayed acknowledgement must not navigate into a fresh retry.
+            self.attempt += 1
+            self.next_page.notify_all()
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -216,7 +232,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == '/boxedwine-shell.js':
-            data = (self.server.build / 'boxedwine-shell.js').read_bytes() + b'\n' + self.server.client.encode()
+            with self.server.lock:
+                client = self.server.client
+            data = (self.server.build / 'boxedwine-shell.js').read_bytes() + b'\n' + client.encode()
             self.send_response(200)
             self.send_header('Content-Type', 'text/javascript')
             self.send_header('Content-Length', str(len(data)))
@@ -234,8 +252,11 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
-        prefix = '/automation/' + self.server.token + '/'
-        if not self.path.startswith(prefix):
+        with self.server.lock:
+            token = self.server.token
+            attempt = self.server.attempt
+        prefix = '/automation/' + (token or '') + '/'
+        if token is None or not self.path.startswith(prefix):
             # The SDK --emrun hooks are still present; this harness waits for
             # onExit and the filesystem flush, rather than that earlier exit.
             self.send_error(404)
@@ -246,8 +267,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(413)
             return
         data = self.rfile.read(size)
-        token = self.server.token
         with self.server.lock:
+            # Reading the body can block while the runner advances or retries.
+            if token != self.server.token or attempt != self.server.attempt or self.server.finishing:
+                self.send_error(404)
+                return
             if suffix == 'log':
                 with (self.server.output / 'console.log').open('a', encoding='utf-8') as out:
                     out.write('\n'.join(json.loads(data)) + '\n')
@@ -265,11 +289,12 @@ class Handler(SimpleHTTPRequestHandler):
             # Keep one browser and one tab throughout installation and playback.
             # Relaunching a forcibly closed profile may restore the previous tab
             # alongside the new one, running two guests against the same root.
-            deadline = time.monotonic() + 60
-            while self.server.token == token and not self.server.finishing and time.monotonic() < deadline:
-                self.server.next_page.wait(max(0, deadline - time.monotonic()))
-                self.server.next_page.clear()
-            response = json.dumps(dict(url=self.server.launch_url if self.server.token != token else None)).encode()
+            with self.server.next_page:
+                self.server.next_page.wait_for(lambda: self.server.token != token or self.server.finishing
+                                               or self.server.attempt != attempt, timeout=60)
+                url = (self.server.launch_url if self.server.token != token and not self.server.finishing
+                       and self.server.attempt == attempt else None)
+            response = json.dumps(dict(url=url)).encode()
             self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(response)))
         try:
@@ -328,7 +353,6 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
     attempts = []
     try:
         for attempt in range(1, retries + 1):
-            server.finishing = False
             records = []
             attempts.append(records)
             with browser_profile() as profile:
@@ -342,14 +366,10 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                         for launch in phases:
                             folder = attempt_dir / launch['phase']
                             server.phase(launch, folder)
-                            query = urlencode(dict(root='filesystem', overlay='app', storage='indexeddb', storageKey='automation', phase=server.token))
-                            server.launch_url = f'http://127.0.0.1:{server.server_port}/boxedwine.html?{query}'
                             start = time.monotonic()
                             if process is None:
                                 command = build_chrome_command(chrome, Path(profile), server.launch_url, headless=True)
                                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-                            else:
-                                server.next_page.set()
                             failure = {}
                             while not server.completed.wait(0.25):
                                 browser_error = monitor.failure(server.launch_url)
@@ -371,8 +391,7 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                             if not result['passed']:
                                 break
                     finally:
-                        server.finishing = True
-                        server.next_page.set()
+                        server.finish()
                         if process is not None:
                             _terminate_process_tree(process)
             if len(records) == len(phases) and all(r['passed'] for r in records):
