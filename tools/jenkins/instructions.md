@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation49.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation50.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each
@@ -53,7 +53,7 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 # Browser app automation
 
 `run_emscripten_automation.py` runs all 21 app tests in
-`automation49.zip` across the four recorder-enabled browser targets: ST, MT,
+`automation50.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -223,6 +223,37 @@ environment `SDL_VIDEODRIVER=dummy` and `SDL_RENDER_DRIVER=software` instead of
 `-novideo`. The probe keeps its window alive for ten minutes; the recorder must
 capture its failure artifacts and exit with code 2 at its five-minute timeout,
 without requiring an outer process kill.
+
+### RealDeal installer Finish recovery
+
+Build 14's ARM Linux MT case failed all three installer attempts after matching
+every screenshot, including the completion message. The Finish dialog remained
+open at `DONE`. The recording clicked Finish once, then its exit recovery only
+clicked Explorer's close position `(625,12)`. A lost Finish click therefore left
+setup open until the recorder returned exit 2. Gameplay was never reached.
+Build 13 passed on the same worker with identical RealDeal files, runtime,
+harness and Wine filesystem; automation49 had changed only SWGB's reference.
+
+`automation50.zip` changes one command: the final recovery cycles Explorer
+close `(625,12)`, the setup title `(500,205)` and Finish `(624,548)`, five seconds
+between clicks. This brings setup forward and retries Finish while preserving
+every screenshot assertion, original input, demo file and reference image.
+`DONE` still requires the guest processes to exit successfully.
+
+A controlled Win64 run omitting the original Finish click reproduced all three
+Jenkins failure screenshots pixel-for-pixel and timed out with the old recovery.
+The corrected recording passed normal and deliberately missed-Finish cases on
+Win32, Win64 and all four browser targets locally, plus both cases on all four
+browser targets on the ARM worker using the exact build-14 runtimes: 20 complete
+cases, 40 phases, no retries. Every forced case logged both focus and Finish
+recovery before successful installation and gameplay. The injected omission is
+excluded from the archive. Inputs, results and the control are recorded in
+`automation/provenance/realdeal50.json`.
+
+The exact timing that consumed the original Jenkins Finish click was not traced.
+This correction addresses the demonstrated missing recovery, without changes to
+Boxedwine, Wine or the demo. RealDeal MT was build 14's only failed browser case;
+the other 83 passed first attempt, and all 132 native runs eventually passed.
 
 ### F16 audio mixer race
 

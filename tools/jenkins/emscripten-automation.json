@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation49.zip",
-    "sha256": "8957f57ab26c07b0589f76c4586ed1d37aaa777ddbaabaf841f0590eed940093",
-    "size": 649728761
+    "url": "https://boxedwine.org/v2/1/automation50.zip",
+    "sha256": "23521c43a42003c3b45a81cfb9034046e120c8c03b0d6df6b127df7c47e11c85",
+    "size": 649733258
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
