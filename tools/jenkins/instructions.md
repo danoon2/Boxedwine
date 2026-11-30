@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation51.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation52.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each 2D test's
@@ -53,8 +53,8 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs all 22 app tests in
-`automation51.zip` across the four recorder-enabled browser targets: ST, MT,
+`run_emscripten_automation.py` runs all 28 app tests in
+`automation52.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -543,7 +543,7 @@ an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
 Jenkins builds the four recorder runtimes once on `emscripten && linux64`, then
-releases that executor and queues the 22 demos on the `emscripten` label. The
+releases that executor and queues the 28 demos on the `emscripten` label. The
 next free eligible agent takes one demo and normally runs its four targets concurrently on that
 same machine. The Linux x64, Linux ARM64 and Mac agents each have **one executor**;
 keep this setting so each machine runs at most one demo group (four browsers).
@@ -555,7 +555,7 @@ targets and demos continue; a user abort stops the run. Movies is pinned to
 `emscripten && linuxArm64`; its `sequential_labels: ["linuxArm64"]` setting runs
 ST, MT, ST JIT and MT JIT in order within the reserved executor. The next target
 starts only after the previous browser and profile have been cleaned up. The
-suite now contains 88 browser cases.
+suite now contains 112 browser cases.
 
 Daytona also runs its four targets sequentially on Linux ARM64, while retaining
 parallel targets on Linux x64 and Mac. In automation build 19, four concurrent
@@ -2094,3 +2094,42 @@ The archive records the original qualification in `provenance/movies51.json`.
 Detailed local evidence is under `tmp/movies-automation/qualification/` and
 `tmp/movies-automation/release51/`. The Movies change requires the matching
 runtime's GL capture and `TIMEOUT` support and the current Java/browser runners.
+
+## Six more catalog demos and F22 cursor recovery (automation52)
+
+`automation52.zip` adds these original catalog packages to both native and
+browser automation. Each recording uses the same references on all targets.
+
+| App ID | Coverage | Display |
+| --- | --- | --- |
+| `spherejongg` | New game, instructions, statistics prompt, new-game controls and end card; the randomized board is excluded | 800x600, 32 bpp |
+| `winroids` | Start a game, pause, check the player and menu, then quit | 800x600, 32 bpp |
+| `wintrek` | Start a mission, check the bridge controls, then handle either alert-dependent exit dialog | 800x600, 32 bpp |
+| `netsurf` | Original silent installer, two offline HTML pages, relative-link navigation and close | 800x600, 32 bpp |
+| `norse` | Main menu, first-level HUD, movement and window close | 800x600, 16 bpp |
+| `nitemare` | Original installer, color warning, menus, first-level HUD, movement, exit confirmation and declining the order-form prompt | 800x600, 32 bpp |
+
+All six passed Win32, Win64 and ST/MT/JIT/MTJIT locally with fresh roots and no
+retries in final qualification. Native Jenkins also runs them on Linux x64,
+Linux ARM64, macOS ARM64 and Windows ARM64. NetSurf's two HTML fixtures are
+additional test data; original demo files are unchanged. WinTrek's random
+mission can be in green or red alert, which changes its exit dialog; the
+recording handles both without assuming a particular mission. Nitemare still
+has corrupted title/toolbars in 8-bit mode, so its recording acknowledges the
+application's color warning and uses its working 32-bit mode. This is not a
+confirmed demo defect. Norse requires 8- or 16-bit color; 16-bit playback passes.
+
+F22's ARM Linux retry in build 20 differed from its post-flight briefing
+reference only at 273 software-cursor pixels. Its `screenshot5.bmp` now checks
+the original upper 605x410 crop, excluding the cursor at the Accept button.
+Every retained pixel matches the failed screenshot exactly. The correction
+passed all six local targets and two fresh install/play runs on the ARM worker.
+Its other recordings and all other existing apps are preserved byte-for-byte.
+
+The matching runtime also implements X11 image raster operations at every
+supported bit depth, including AND/XOR uploads used by paletted Wine drawing,
+plane masks, GC clipping and unaligned monochrome images. The regression fails
+on the previous runtime and passes with the fix; all 902 native unit tests pass.
+This fixes the ignored operations, but does not resolve Nitemare's separate
+8-bit display corruption. Qualification and original-input hashes are embedded
+in `automation/provenance/catalog52.json`; the full Wine filesystem pin is unchanged.
