@@ -92,6 +92,20 @@ There were no failures or skips, with the same expected TODO counts. Exact
 archive, runtime and test identities are in
 `tmp/filesystem-v43-release/browser-results.json`.
 
+The regular Wine OpenGL path exhibited the same retained-pointer fault on
+Boxedwine Win32 and x64, after 26 checks. Filesystem revision 49 applies
+[`wine11_ddraw_vertexbuffer_lifetime.patch`](../../buildWine/patches/wine11_ddraw_vertexbuffer_lifetime.patch)
+to both regular Wine variants. It uses the existing CPU vertex-buffer path for
+D3D7 as well as earlier interfaces. The separate WebGL DLLs are unchanged.
+Both packaged variants pass all 71 lifetime checks and 189 screen-extents checks
+on Win32 and x64. The regular DirectDraw `d3d`, `visual`, and `refcount` groups
+also retain the same counts and TODOs as revision 48 on Win32, with no failures
+or skips. Inputs and results are retained in `tmp/filesystem-v49-release`.
+
+The lifetime probe did not provide a passing host-Windows baseline on this
+machine: its first `DrawIndexedPrimitiveVB` faulted before the retained-pointer
+write. That separate failure does not establish a defect in the original game.
+
 ## Run a Wine graphics group
 
 For example, with a frozen ST JIT runtime and matching Wine inputs:

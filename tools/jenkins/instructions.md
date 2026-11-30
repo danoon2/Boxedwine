@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation56.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation57.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each 2D test's
@@ -53,8 +53,8 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs all 35 app tests in
-`automation56.zip` across the four recorder-enabled browser targets: ST, MT,
+`run_emscripten_automation.py` runs all 36 app tests in
+`automation57.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -726,7 +726,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v48 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/48/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
+   - The web v49 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -923,12 +923,14 @@ This command requires each referenced root filename to have an exact profile in
 `tools/buildWine/webgl_filesystems.json`. If the public downloads are older than the pinned
 profiles, upload the current roots first; do not bypass the validation.
 
-Revision 48 is published and verified at `/v2/48/`; the default URL is ready for use.
-The public `/v2/latest` symlink and hosted legacy catalog also select revision 48.
-To test locally, serve `tmp/filesystem-v48-release` with a local HTTP server and set
+Revision 49 is published and verified at `/v2/49/`; the default URL is ready for use.
+The public `/v2/latest` symlink and hosted legacy catalog also select revision 49.
+It extends the Links 2003 vertex-buffer lifetime fix to regular Wine DirectDraw;
+the separate WebGL DLLs remain unchanged from revision 48.
+To test locally, serve `tmp/filesystem-v49-release` with a local HTTP server and set
 `BOXEDWINE_ZIP_URL=http://127.0.0.1:<port>/TinyCore15Wine11.0-web.zip` when running
 `local-build-site.sh`. The default manifest still verifies the exact release
-hash. Newly generated build pages derive `/v2/48/` from that same manifest.
+hash. Newly generated build pages derive `/v2/49/` from that same manifest.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
 changing the filesystem alone does not update an older browser engine.
@@ -963,13 +965,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the version and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/48/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/48/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/49/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1019,7 +1021,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/48/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -2370,3 +2372,40 @@ isolated host-priority experiment introduced a Loading-screen stall; combining
 it with blocking short sleeps passed, but ordinary control runs passed too.
 Those experiments do not establish a mixer fix and are not part of the runtime
 or this archive.
+
+## Links 2003 (automation57)
+
+`automation57.zip` adds the original Links 2003 demo installer and an OpenGL
+recording with 21 gameplay checkpoints. It creates a player, opens Quick Start,
+changes the course view and aim, ends the round and quits. A repeated aim click
+recovers a missed initial press while retaining the same reference image. The
+native graphics profiles use the same cropped references as the browser run.
+No demo binaries are modified. All 9,661 previous app and benchmark entries are
+preserved byte-for-byte, including automation56's F22 recovery.
+
+Native and browser automation now use the full Wine filesystem revision 49.
+Regular Wine's D3D7 vertex-buffer upload could evict the CPU allocation that
+Links retains after Unlock, causing a native course-loading fault. Revision 49
+uses the existing CPU vertex-buffer path, preserving the pointer and uploading
+current vertex data on each draw. The separate WebGL DLLs already had this fix
+and are unchanged. See the
+[graphics regression notes](../testing/wine/GRAPHICS_README.md) for the lifetime
+probe, before/after DirectDraw groups and host Windows comparison limitation.
+
+Fresh installation and gameplay passed on Win32 with the final full ZIP, x64
+with the final web ZIP, and the physical Linux x64 worker with the final full
+ZIP. The Mac passed with a prototype containing the identical rebuilt DirectDraw
+module. All four browser targets passed on their first attempts with the final
+full ZIP, checking all 21 gameplay images and completing profile cleanup. The
+ST run exercised the repeated aim click. An earlier MT run completed gameplay
+but failed Windows Chrome profile cleanup; no cleanup policy was relaxed and
+that intermittent host issue remains unresolved.
+
+The archive is 1,652,925,958 bytes with SHA-256
+`1d3c9f5d966209746e284d21a35dd13eb96e50957171213518428cd90455f190`.
+The hosted archive was downloaded in full and verified before changing the
+consumer pins. It contains qualification records under
+`automation/provenance/links2003-57.json`. The suite now has 36 apps, 144 browser
+cases and 222 native cases including Cinebench. Full Jenkins qualification of
+this combined archive/filesystem update is pending; the local and prototype
+results above do not substitute for the six native worker configurations.

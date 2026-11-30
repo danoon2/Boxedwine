@@ -14,12 +14,14 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in `automation42.zip`.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation55.zip`: 35 app recordings plus the separate
-native Cinebench benchmark. It adds Half-Life Uplink with its original software
-renderer and the MDK performance demo with the filesystem's CNC-DDraw wrapper.
+The current bundle is `automation57.zip`: 36 app recordings plus the separate
+native Cinebench benchmark. It adds Links 2003 with its original installer and
+an OpenGL gameplay recording, and pins Wine filesystem revision 49. It retains
+Half-Life Uplink's original software renderer, the MDK performance demo with the
+filesystem's CNC-DDraw wrapper, and automation56's F22 menu recovery.
 Both native and browser runners use these same packaged
 scripts and images; original demo files are unchanged. See the
-[qualification notes](../../jenkins/instructions.md#half-life-uplink-and-mdk-performance-automation55).
+[qualification notes](../../jenkins/instructions.md#links-2003-automation57).
 
 ## OpenGL recordings
 

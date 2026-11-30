@@ -79,9 +79,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The native UI catalog selects Wine 11.0 V48 at `/v2/48/`. The tested artifacts
-and publication receipts are in `tmp/filesystem-v48-release`. This WebGL-only update preserves the regular Wine
-payload from V47. The package
+The native UI catalog selects Wine 11.0 V49 at `/v2/49/`. The tested artifacts
+and publication receipts are in `tmp/filesystem-v49-release`. This update fixes
+regular Wine's DirectDraw vertex-buffer lifetime for Links 2003; the WebGL DLLs
+and other runtime payloads from V48 are preserved. The package
 requires the X11 pointer-grab ownership fix in `51672e67e` or later. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,
 and version selection, ZIP import and trial-copy controls and guidance are hidden.

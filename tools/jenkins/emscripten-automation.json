@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation56.zip",
-    "size": 1482178983,
-    "sha256": "d72aeec3c48f60967f6c9b98cda312490c4eabbdfb7a5fe69c397ba0410f61a9"
+    "url": "https://boxedwine.org/v2/1/automation57.zip",
+    "size": 1652925958,
+    "sha256": "1d3c9f5d966209746e284d21a35dd13eb96e50957171213518428cd90455f190"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
@@ -39,6 +39,9 @@
     "settlers4": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
+    },
+    "links2003": {
+      "graphics": "opengl"
     }
   },
   "apps": [
@@ -58,6 +61,7 @@
     "firefight",
     "fulltilt",
     "halflife",
+    "links2003",
     "mdkperformance",
     "movies",
     "netsurf",

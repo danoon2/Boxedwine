@@ -1,8 +1,8 @@
 {
-  "https://boxedwine.org/v2/48/TinyCore15Wine11.0.zip": {
-    "bytes": 216616614,
-    "fileVersion": "48",
-    "filesystemVersion": "48",
-    "sha256": "4acfe1963e45dca996329ac67c733ac31922a26a7a3a39d4352b0d908e49ca49"
+  "https://boxedwine.org/v2/49/TinyCore15Wine11.0.zip": {
+    "bytes": 216616676,
+    "sha256": "dcca94dfa0ef07da06071745e788fe452de15e9dcee246bec8d087732516721d",
+    "fileVersion": "49",
+    "filesystemVersion": "49"
   }
 }

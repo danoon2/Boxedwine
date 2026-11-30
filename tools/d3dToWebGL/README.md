@@ -21,7 +21,9 @@ The [v58 manifest](../testing/wine/webgl-test-divergences-v58.json) and
 production patches with updated hashes and the same Wine test adaptation.
 Recover previous patch contents and their matching manifests from Git when
 reproducing an older source series. Both full and web revision 48 archives
-are published at `/v2/48/`; the current filesystem release manifest selects them.
+remain published at `/v2/48/`. The current filesystem release manifest selects
+revision 49 at `/v2/49/`, which preserves all eight WebGL DLLs byte-for-byte and
+applies the vertex-buffer lifetime fix to regular Wine DirectDraw too.
 MechCommander 2 also needs the engine presentation fix in `39a6f6599` or later
 and `BOXEDWINE_WEBGL_THREAD_CANVAS=0`.
 

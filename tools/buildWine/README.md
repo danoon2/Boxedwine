@@ -15,8 +15,21 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 48 is published at `/v2/48/`; `/v2/latest` and the legacy catalog
-select this revision. It rebuilds all eight WebGL DLLs from source series v58
+Revision 49 is published at `/v2/49/`; `/v2/latest` and the legacy catalog
+select this revision. Regular Wine DirectDraw now uses its CPU vertex-buffer
+path for D3D7, preserving retained Lock pointers and uploading current vertex
+colors for each draw. This fixes Links 2003's native course-loading fault.
+Only `ddraw.dll.so`, `version.txt`, and `changes.txt` differ from revision 48;
+the eight WebGL DLLs, other runtime files, prefix settings and ZIP metadata
+are preserved. Both variants pass the 71-check lifetime and 189-check extents
+probes on Win32 and x64. DirectDraw's D3D, visual and reference-count groups
+retain the same results as revision 48. Links installation/gameplay, all four
+browser targets, filesystem smoke tests and native UI integration also pass.
+Full Jenkins application qualification follows the new consumer pin; broad
+D3D7 performance and sustained memory-use tests were not run. Build, source,
+test and publication records are in `tmp/filesystem-v49-release`.
+
+Revision 48 remains available at `/v2/48/`. It rebuilds all eight WebGL DLLs from source series v58
 with packed RGB565 uploads and supported packed readbacks. Only
 `C:/webgl/wined3d.dll`, `version.txt`, and `changes.txt` differ from revision 47;
 regular Wine, prefix settings and all other archive contents are preserved.
@@ -116,7 +129,7 @@ vertex-buffer path in WebGL. Retained Lock pointers stay valid, each draw
 uploads current data, and normal reference-counted cleanup frees the buffer.
 Regular Wine, addons, registry hives, permissions and empty directories are
 preserved. Published demo build pages retain their original pins;
-new site publications use revision 48.
+new site publications use revision 49.
 The unchanged base remains at `/v2/37/TinyCore15WineBase.zip`. Do not upload
 to boxedwine.org automatically; publication requires an explicit user request.
 The base, full and web ZIPs include GStreamer AVI parsing. Build/source/license records, including
@@ -297,7 +310,7 @@ Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v48` and `web-v48` profiles. The complete filesystem is
+archives in its `full-v49` and `web-v49` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

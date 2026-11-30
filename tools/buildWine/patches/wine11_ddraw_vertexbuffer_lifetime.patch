@@ -1,0 +1,31 @@
+From: Boxedwine project
+Subject: [PATCH] ddraw: Keep legacy vertex-buffer storage valid between draws.
+
+Links 2003 updates vertex colors through an earlier Lock pointer after Unlock
+and DrawIndexedPrimitiveVB. Regular Wine's OpenGL upload can evict the unlocked
+CPU shadow, causing the same crash previously corrected in the WebGL build.
+
+Use DirectDraw's existing CPU vertex-buffer path for D3D7 too. This preserves
+the allocation while the application owns the buffer and uploads current
+contents for each draw. Reported caps and normal reference-counted cleanup are
+unchanged. Keeping an otherwise unused shadow alone would leave the uploaded
+GPU data stale after retained-pointer writes.
+
+Regression: tools/testing/wine/tests/ddraw_vertex_buffer_lifetime_probe.c
+Regular Wine control: retained-pointer fault after 26 checks on Win32/x64.
+Candidate: six draws and 71 passing checks on both native targets.
+
+diff --git a/dlls/ddraw/vertexbuffer.c b/dlls/ddraw/vertexbuffer.c
+--- a/dlls/ddraw/vertexbuffer.c
++++ b/dlls/ddraw/vertexbuffer.c
+@@ -477,5 +477,9 @@ HRESULT d3d_vertex_buffer_create(struct d3d_vertex_buffer **vertex_buf,
+      *
+      * This improves performance in Prince of Persia 3D. */
+-    buffer->sysmem = ((buffer->Caps & D3DVBCAPS_SYSTEMMEMORY) || buffer->version < 7);
++    /* Legacy D3D7 applications also write through retained Lock pointers
++     * between draws. The GPU upload path can evict that storage; the CPU
++     * path keeps it alive and submits the current contents on every draw.
++     * Keep the requested caps for GetVertexBufferDesc(). */
++    buffer->sysmem = TRUE;
+ 
+     wined3d_mutex_lock();

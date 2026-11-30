@@ -229,9 +229,11 @@ failed downloads or mismatches stop the job rather than using the embedded ZIP.
 - [ ] Qualify native functional and Cinebench automation on the intended workers.
   Keep previous results and explain performance-baseline changes. Review actual
   screenshot differences before updating references.
-- [ ] Qualify all browser apps in ST, MT, ST JIT, and MT JIT. Jenkins queues each
-  app/target independently on the next available `emscripten` agent; keep one
-  executor per agent to prevent browser contention.
+- [ ] Qualify all browser apps in ST, MT, ST JIT, and MT JIT. Jenkins assigns each
+  app to the next available eligible `emscripten` agent and runs its four targets
+  together. Per-app `sequential_labels` run those targets sequentially where
+  required; Movies is assigned to ARM Linux. Keep one executor per agent so
+  separate demos do not overlap on a worker.
 - [ ] Validate demo roots before generating or publishing the site:
 
 ```bash
