@@ -2173,3 +2173,23 @@ shared across these targets. Other native workers are validated by Jenkins.
 The archive includes original-package hashes, settings provenance and the
 qualification results in `automation/provenance/catalog53.json`. The Wine
 filesystem remains version 48.
+
+## Guest memory in browser GL dispatch
+
+When an MT browser GL call must run on the UI thread, its callback now selects
+the calling guest thread for the duration of the call. Pixel and array
+marshaling can materialize guest pages, and those paths use the current guest
+thread's memory. Settlers IV exposed the missing selection in
+`glTexSubImage2D`: the callback reached `RWPage::internalGetRamPtr` with the
+wrong thread, then trapped in `pthread_mutex_lock` with an unaligned address.
+The original installed demo passes its tutorial and exits normally after the
+fix, on both MT and MTJIT.
+
+An app setting of `"webgl_thread_canvas": false` selects a shared UI-owned
+browser GL context. The runner passes this through the shell's `em-env` URL
+parameter on every phase, including retries; a Wine `-env` argument does not
+set the Emscripten host environment. Settlers IV currently requires this
+setting: worker-owned canvases stall before its first intro. With the shared
+context and corrected guest-thread selection, its original installer and
+playback pass all four browser targets without retries. Other apps retain
+the default context mode.

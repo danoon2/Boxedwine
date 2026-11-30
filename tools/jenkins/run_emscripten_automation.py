@@ -158,6 +158,8 @@ def prepare(cache, manifest):
             graphics = settings.get('graphics', 'gdi')
             if graphics not in ('gdi', 'opengl'):
                 raise ValueError('unsupported graphics mode: ' + graphics)
+            if 'webgl_thread_canvas' in settings and type(settings['webgl_thread_canvas']) is not bool:
+                raise ValueError('webgl_thread_canvas must be a boolean')
             profile = graphics_profile(settings)
             launches[app] = []
             with zipfile.ZipFile(cache / (app + '.zip'), 'w', zipfile.ZIP_DEFLATED) as overlay:
@@ -196,6 +198,8 @@ def prepare(cache, manifest):
                     if prefix + recording not in source.namelist():
                         raise ValueError('missing recording for ' + filename)
                     launch.update(script='/automation/' + recording, graphics=graphics)
+                    if 'webgl_thread_canvas' in settings:
+                        launch['webgl_thread_canvas'] = settings['webgl_thread_canvas']
                     launches[app].append(dict(phase=phase.lower(), **launch))
             if not launches[app] or launches[app][-1]['phase'] != 'play':
                 raise ValueError('missing Play.txt for ' + app)
@@ -250,7 +254,13 @@ class AutomationServer(ThreadingHTTPServer):
         token = secrets.token_hex(16)
         config = dict(launch, token=token, archives=self.archives)
         client = (HERE / 'emscripten-automation-client.js').read_text().replace('AUTOMATION_CONFIG', json.dumps(config))
-        query = urlencode(dict(root='filesystem', overlay='app', storage='indexeddb', storageKey='automation', phase=token))
+        parameters = dict(root='filesystem', overlay='app', storage='indexeddb', storageKey='automation', phase=token)
+        if launch.get('webgl_thread_canvas') is False:
+            # This controls the Emscripten host, not Wine's guest environment.
+            # The shell's em-env parser requires literal colon delimiters and
+            # URL-encoded outer quotes.
+            parameters['em-env'] = '"BOXEDWINE_WEBGL_THREAD_CANVAS:0"'
+        query = urlencode(parameters, safe=':')
         launch_url = f'http://127.0.0.1:{self.server_port}/boxedwine.html?{query}'
         (output / 'launch.json').write_text(json.dumps(dict(launch,
             client_sha256=hashlib.sha256(client.encode()).hexdigest()), indent=2) + '\n')

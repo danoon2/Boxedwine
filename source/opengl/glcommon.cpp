@@ -2733,6 +2733,10 @@ void callOpenGL(CPU* cpu, U32 index) {
             glCallCounters.record(GLCallCounters::mainThreadDispatches);
 #endif
             sdlDispatch([cpu, index]() -> U32 {
+                // Pixel/array marshaling may fault in guest pages. Those
+                // paths consult the current guest thread even on the UI
+                // host thread that owns this WebGL context.
+                ChangeThread currentThread(cpu->thread);
                 callOpenGLCallback(cpu, index);
                 return 0;
                 });

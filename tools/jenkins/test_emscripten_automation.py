@@ -34,13 +34,14 @@ class AutomationTests(unittest.TestCase):
             with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
                 z.writestr('home/username/.wine/user.reg', 'original registry')
             manifest = dict(assets={}, filesystem={}, apps=['app'], app_settings={'app':
-                dict(graphics='opengl', overlay='files/game.zip', profiles={'linux-x86_64': 'test-gl', 'linux-aarch64': 'other-gl'})})
+                dict(graphics='opengl', webgl_thread_canvas=False, overlay='files/game.zip', profiles={'linux-x86_64': 'test-gl', 'linux-aarch64': 'other-gl'})})
             with patch.object(runner.sys, 'platform', 'linux'), patch.object(runner.platform, 'machine', return_value='x86_64'), \
                     patch.dict(runner.os.environ, {}, clear=True), patch.object(runner, 'download'):
                 launches = runner.prepare(cache, manifest)
                 launch, = launches['app']
                 self.assertEqual(launch['script'], '/automation/profiles/test-gl/play/script.txt')
                 self.assertEqual(launch['graphics'], 'opengl')
+                self.assertIs(launch['webgl_thread_canvas'], False)
                 self.assertEqual(launch['options'][0], '-forceRelativeMouse')
                 self.assertEqual(runner.read_prepared(cache, manifest), launches)
                 with patch.object(runner.platform, 'machine', return_value='aarch64'), self.assertRaisesRegex(ValueError, 'graphics profiles'):
@@ -75,6 +76,16 @@ class AutomationTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 worker.join()
+
+    def test_shared_canvas_option_reaches_host_environment_for_each_phase(self):
+        with self.phase_server() as (server, base, origin):
+            self.assertNotIn('em-env', parse_qs(urlparse(server.launch_url).query))
+            for phase in ('play', 'retry'):
+                server.phase(dict(phase=phase, webgl_thread_canvas=False), base / phase)
+                self.assertEqual(parse_qs(urlparse(server.launch_url).query)['em-env'],
+                                 ['"BOXEDWINE_WEBGL_THREAD_CANVAS:0"'])
+                # The shell reads this delimiter before URL decoding values.
+                self.assertIn('em-env=%22BOXEDWINE_WEBGL_THREAD_CANVAS:0%22', server.launch_url)
 
     def test_next_phase_is_not_visible_until_client_and_url_are_ready(self):
         with self.phase_server() as (server, base, origin), ThreadPoolExecutor() as pool:
