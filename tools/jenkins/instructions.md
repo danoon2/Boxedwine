@@ -2067,6 +2067,17 @@ uses the existing display and authority when supplied, otherwise the desktop's
 hardware ANGLE only for OpenGL apps on Linux. Store large qualification caches
 on disk: Fedora's memory-backed `/tmp` also enforces a per-user quota.
 
+Native Linux automation defaults SDL to the qualified X11/XWayland backend;
+an explicit `SDL_VIDEODRIVER` override is preserved. Build 18's ARM Linux agent
+inherited `WAYLAND_DISPLAY=wayland-0` from its desktop session. SDL failed before
+Wine started with `The video driver did not add any displays`. An independent
+SDL initialization probe reproduced that failure with both automatic and
+explicit Wayland selection, while X11 exposed a display. Select the same backend
+in Jenkins and local qualification instead of relying on their different
+inherited session environments. With the helper selecting X11, the exact
+packaged ARM executable passed Movies on its first attempt in 141 seconds,
+including the unchanged facade reference and normal exit.
+
 The archive records the original qualification in `provenance/movies51.json`.
 Detailed local evidence is under `tmp/movies-automation/qualification/` and
 `tmp/movies-automation/release51/`. The Movies change requires the matching

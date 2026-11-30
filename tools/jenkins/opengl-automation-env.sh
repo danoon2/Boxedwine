@@ -4,6 +4,10 @@
 if [[ $(uname -s) == Linux ]]; then
     export DISPLAY=${DISPLAY:-:0}
     export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    # The native reference images were qualified through X11/XWayland. A
+    # desktop-launched Jenkins agent can otherwise select Wayland; on the ARM
+    # worker SDL then reports no displays before the guest even starts.
+    export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-x11}
     if [[ -z ${XAUTHORITY:-} ]]; then
         if [[ -f "$HOME/.Xauthority" ]]; then
             export XAUTHORITY="$HOME/.Xauthority"
