@@ -34,7 +34,10 @@
       "graphics": "opengl"
     },
     "diablo2": {
-      "graphics": "opengl"
+      "graphics": "opengl",
+      "sequential_labels": [
+        "linuxArm64"
+      ]
     },
     "settlers4": {
       "graphics": "opengl",

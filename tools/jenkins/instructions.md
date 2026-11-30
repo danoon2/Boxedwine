@@ -2409,3 +2409,18 @@ consumer pins. It contains qualification records under
 cases and 222 native cases including Cinebench. Full Jenkins qualification of
 this combined archive/filesystem update is pending; the local and prototype
 results above do not substitute for the six native worker configurations.
+
+## Diablo II browser memory on ARM Linux
+
+Build 29 exhausted the ARM Linux worker's 16 GB of RAM and 8 GB of swap while
+running Diablo II's four browser targets together. The kernel killed Chromium
+renderers, and the runner reported `renderer_terminated` during installation.
+The worker also became slow to accept SSH connections. Repeated fresh browser
+attempts did not remove the concurrent memory pressure.
+
+Diablo II therefore uses `sequential_labels: ["linuxArm64"]`, as Daytona does.
+All four targets remain enabled and share one worker allocation; only ARM Linux
+runs them one at a time. Linux x64 and Mac retain parallel execution. No demo,
+recording, runtime or filesystem bytes change. The Python runner checks and the
+five mocked Jenkins pipeline scenarios pass. The sequential ARM browser replay
+and the next complete Jenkins build still need to confirm the change.
