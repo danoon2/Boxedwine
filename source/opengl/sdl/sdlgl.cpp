@@ -1156,7 +1156,12 @@ void KOpenGLSdl::glSwapBuffers(KThread* thread, const std::shared_ptr<XDrawable>
             }
             SDL_GL_SwapWindow(window->window);
         }
-        if (!usePrivateThreadCanvas) {
+        if (usePrivateThreadCanvas) {
+            // Wine can resize its current drawable without binding it again.
+            // Resize the worker-owned drawing buffer too, on its owning
+            // thread, so the next frame uses the new drawable dimensions.
+            boxedwineRegisterThreadWebGLCanvas(currentContext->canvasSelector.c_str(), d->width(), d->height());
+        } else {
             resizeWebGLCanvas(window->window, d->width(), d->height());
         }
 #elif defined(__APPLE__)

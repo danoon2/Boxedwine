@@ -1117,6 +1117,19 @@ install/play/exit recordings passed Win32, Win64 and all four browser targets
 without retries after this change and the shutdown fix. These recordings
 also allow one second for hover feedback before pressing a button.
 
+`glDrawableResize.c` checks a current GL drawable growing from 640x480 to
+800x600 and shrinking again without another `wglMakeCurrent`. Build it with
+the same MinGW command, substituting its source/output names. Check for
+`GL resize probe: PASS resized without rebinding` as well as successful
+automation shutdown; `DONE` alone does not check the program's assertions.
+The probe reads the newly exposed corner after the next swap synchronizes
+the drawable size. MTJIT failed the growing-drawable check before the fix;
+all four browser targets pass afterward. Diablo II reproduced the same bug:
+its viewport and requested frame were 800x600 while the worker-owned canvas
+remained 640x480. Resizing that canvas on its owning thread at swap fixes
+the clipped frame. Its original installer and gameplay recording passed
+Win32, Win64, ST, MT, JIT and MTJIT without retries with this change.
+
 ```powershell
 python -m unittest tools/testing/wine/tests/test_run_wine_graphics_tests.py -v
 python -m unittest tools/testing/wine/tests/test_run_wine_graphics_integration.py -v
