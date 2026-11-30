@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation55.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation56.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each 2D test's
@@ -54,7 +54,7 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 # Browser app automation
 
 `run_emscripten_automation.py` runs all 35 app tests in
-`automation55.zip` across the four recorder-enabled browser targets: ST, MT,
+`automation56.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -2331,3 +2331,42 @@ Disabling Wine's graphics worker (`csmt=0`) also avoided command corruption,
 but its recording missed the name dialog's OK click and timed out. It is not
 used as an automation workaround. No game files, recordings, reference images,
 automation archive, or Wine filesystem were changed for these engine fixes.
+
+## F22 pre-mission recovery (automation56)
+
+The F22 recording clicked Quick Mission once, but its recovery while waiting for
+the next screen clicked only the subsequent confirmation button. A deliberately
+missed initial click reproduced the timeout on Win32 after the first two image
+checks. `automation56.zip` repeats Quick Mission and that confirmation click
+every five seconds until the existing mission checkpoint matches. This changes
+one recording command; all eight gameplay checkpoints, reference images, demo
+files, and other archive entries remain unchanged. The Wine filesystem stays at
+version 48, and the suite remains 35 apps and 140 browser cases.
+
+Fresh install/play runs passed first attempt on Win32, x64 and all four browser
+targets. The deliberately missed-click variant also passed on those six
+targets, exercising the recovery without changing the packaged recording's
+initial click. The physical Windows ARM64 worker passed a fresh install/play
+with the same executable used by Jenkins build 27. The archive includes the
+validation details in `automation/provenance/f22-56.json`.
+
+This does not establish a fix for every F22 retry. Build 27's Windows ARM64
+attempt remained on the pre-mission menu, but its final cursor position differs
+from the forced missed-click reproduction. Win32 matched all eight images and
+then failed to exit despite repeated clicks. A separate local run stopped on a
+black screen after returning from flight. Four Win32 and two Windows ARM64 runs
+with bounded timeout stack diagnostics passed without reproducing those stalls.
+Keep the original demo and retain failure artifacts; these remain unresolved
+compatibility or input issues, not demonstrated demo defects.
+
+Three initial local browser runs completed their gameplay checks but failed
+when Windows retained Chrome profile file locks beyond the runner's 30-second
+cleanup deadline. All four forced-click runs and four subsequent normal runs
+completed with successful cleanup. No cleanup timeout or failure check was
+relaxed, and this intermittent host cleanup issue remains unclassified.
+
+Build 27 also reproduced F16's known `0x00567e06` mixer fault on Win64. An
+isolated host-priority experiment introduced a Loading-screen stall; combining
+it with blocking short sleeps passed, but ordinary control runs passed too.
+Those experiments do not establish a mixer fix and are not part of the runtime
+or this archive.
