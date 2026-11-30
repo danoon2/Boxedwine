@@ -4108,13 +4108,17 @@ void JitArmV8CodeGen::readHostValue(JitWidth width, MemPtr mem, RegPtr dest, boo
     } else {
         kpanic_fmt("JitArmV8CodeGen::readMem unexpected width: %d", (U32)width);
     }
-    if (emlulatedMemory && tsoMode == TSOMode::Barrier) {
+    // The checked/unaligned tier uses ordinary LDR/STR instead of LDAPR/STLUR.
+    // Falling back must retain x86 ordering after the load and before stores.
+    if (emlulatedMemory && (tsoMode == TSOMode::Barrier ||
+            (tsoMode == TSOMode::FEAT_LRCPC2 && currentOp->exceptionCount >= MAX_OP_EXCEPTION_COUNT))) {
         compiler.dmb(asmjit::a64::Predicate::DB::kISH);
     }
 }
 
 void JitArmV8CodeGen::writeHost(JitWidth width, MemPtr mem, RegPtr src, bool emlulatedMemory) {
-    if (emlulatedMemory && tsoMode == TSOMode::Barrier) {
+    if (emlulatedMemory && (tsoMode == TSOMode::Barrier ||
+            (tsoMode == TSOMode::FEAT_LRCPC2 && currentOp->exceptionCount >= MAX_OP_EXCEPTION_COUNT))) {
         compiler.dmb(asmjit::a64::Predicate::DB::kISH);
     }
     if(width == JitWidth::b32) {

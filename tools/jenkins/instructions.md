@@ -2283,3 +2283,39 @@ Native Win64 SimCity retried after an unknown exception during exit. Four fresh
 local x64 runs with Wine exception tracing passed; the cause remains unresolved.
 Four local Cinebench CPU-scene replays also passed without reproducing build
 22's fault. Neither failure has been classified as a demo defect.
+
+## Jenkins build 25: native window wake-ups and ARM memory ordering
+
+Build 25 passed all 140 browser cases on their first attempts. Native coverage
+was 215/216 cases: Windows ARM64 World of Goo failed nine play attempts before
+its first image checkpoint. WineD3D reported an invalid command opcode, followed
+by a guest fault at `0x004e1330` or a blocked graphics worker. These are execution
+failures, not reference-image differences. The original demo and filesystem 48
+were retained throughout diagnosis.
+
+Linux x64 Settlers IV also retried after `BadWindow` in `X_SendEvent`. GDB
+reproduced the same failure in World of Goo and identified SDL 2's event
+wake-up. SDL sends that request on a separate X connection; even serializing
+`SDL_PushEvent` with window destruction does not guarantee that the server
+receives the wake-up first. The error can invoke process exit on a guest thread
+while the UI thread waits for SDL's wake-up mutex, preventing recorder timeout
+cleanup too. Commit `6bafd82e5` uses `SDL_PollEvent` with a 1 ms sleep for Linux
+X11 waits, avoiding the transient native wake-up window. Three fresh pairs of
+Settlers IV and World of Goo passed all 12 install/play phases on their first
+attempts with no traced X11 errors.
+
+The ARM comparison used the same executable with normal memory ordering and
+with full barriers: normal ordering reproduced the command corruption, while
+the full-barrier run passed. The narrower correction retains acquire/release
+ordering when an instruction reaches the checked memory tier: ordinary
+`LDR`/`STR` replacements for `LDAPR`/`STLUR` need a barrier after a load and
+before a store. Two fresh World of Goo recordings passed with the diagnostic
+version of this correction. The production build then passed two more fresh
+install/play runs on their first attempts, in 266 and 329 seconds, and all 897
+native ARM unit tests. A separate Wine-style queue stress probe passed both
+before and after the correction; it did not reproduce the game failure.
+
+Disabling Wine's graphics worker (`csmt=0`) also avoided command corruption,
+but its recording missed the name dialog's OK click and timed out. It is not
+used as an automation workaround. No game files, recordings, reference images,
+automation archive, or Wine filesystem were changed for these engine fixes.
