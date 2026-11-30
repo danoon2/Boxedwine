@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation53.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation55.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each 2D test's
@@ -53,8 +53,8 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs all 30 app tests in
-`automation53.zip` across the four recorder-enabled browser targets: ST, MT,
+`run_emscripten_automation.py` runs all 35 app tests in
+`automation55.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -2245,3 +2245,41 @@ an access violation at `0x005c29a3` in `RayMPThread` while rendering `cpu.c4d`.
 The later `0x4603873a` exception is not the original reported fault. The
 Cinebench cause remains under investigation; a crash in the demo's address
 range alone does not establish a demo defect.
+
+## Half-Life Uplink and MDK Performance (automation55)
+
+`automation55.zip` adds `halflife` and `mdkperformance`, bringing the suite to
+35 apps, 140 browser cases, and 216 native cases including Cinebench. Its size
+is 1,482,176,196 bytes and SHA-256 is
+`de632be59298cd58a92a84844df2e03691b8cf16c5fc946c156f8d0fa97c4fbd`.
+The Wine filesystem remains at revision 48. Every prior archive entry is
+preserved byte-for-byte; neither demo's executable or installer was modified.
+
+Half-Life performs a fresh installation, starts a new Easy game using the
+original software renderer, checks the in-game health display, then exits
+through the menus. The recording disables sound and the startup logo. Native
+OpenGL showed incorrect geometry, and the browser GL path reported unsupported
+`glAlphaFunc`; these paths are not qualified by this software-renderer test.
+
+MDK uses `-ddrawOverride /files` and a supplied `ddraw.ini` selecting GDI with
+uncapped timing. It checks the benchmark title and reference labels, renders
+for five more seconds, and exits normally. The changing performance score and
+animation pixels are not compared. It requires engine commit `de4f96a37`, which
+applies CNC-DDraw overrides in Emscripten and preserves the app's existing INI.
+All four browser targets failed before that fix and passed first attempt after
+it; Win32/x64 checks also demonstrated that the custom INI is preserved.
+
+Both demos passed Win32/x64 locally, all four browser targets, and all six
+native Jenkins worker configurations on their first attempts: 24 cases and
+36 phases. MDK's physical-worker checks used the existing native override path;
+its two local native checks and four browser checks also cover the new engine.
+The archive includes input hashes and qualification records in
+`automation/provenance/catalog55.json`.
+
+Build 23's only browser failure was the old RCT1 MT installer completion image.
+All three failures exactly match the unobstructed crop already in automation54;
+three fresh Linux MT repeats with that recording passed both phases first try.
+Native Win64 SimCity retried after an unknown exception during exit. Four fresh
+local x64 runs with Wine exception tracing passed; the cause remains unresolved.
+Four local Cinebench CPU-scene replays also passed without reproducing build
+22's fault. Neither failure has been classified as a demo defect.

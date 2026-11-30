@@ -14,12 +14,12 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in `automation42.zip`.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation52.zip`: 28 app recordings plus the separate
-native Cinebench benchmark. It adds Spherejongg, WinRoids, WinTrek, NetSurf,
-Norse and Nitemare, and excludes the software cursor from F22's post-flight
-briefing checkpoint. Both native and browser runners use these same packaged
+The current bundle is `automation55.zip`: 35 app recordings plus the separate
+native Cinebench benchmark. It adds Half-Life Uplink with its original software
+renderer and the MDK performance demo with the filesystem's CNC-DDraw wrapper.
+Both native and browser runners use these same packaged
 scripts and images; original demo files are unchanged. See the
-[qualification notes](../../jenkins/instructions.md#six-more-catalog-demos-and-f22-cursor-recovery-automation52).
+[qualification notes](../../jenkins/instructions.md#half-life-uplink-and-mdk-performance-automation55).
 
 ## OpenGL recordings
 

@@ -21,6 +21,8 @@ assert declaration.contains('agent none')
     def junitReports = []
     def cleared = []
     def caseWorkers = [:]
+    def workerLabels = ['Linux x64': 'emscripten linux64', 'Linux Arm64 M1': 'emscripten linuxArm64', 'Mac M4': 'emscripten macArmv8']
+    def parallelApps = [] as Set
     def restored = []
     def stageName = ''
     def directory = ''
@@ -33,9 +35,10 @@ assert declaration.contains('agent none')
             if (dispatched) {
                 def app = stageName.split(' / ')[1]
                 assert label == (manifest.agent_labels?.get(app) ?: 'emscripten')
-                assert label in ['emscripten', 'emscripten && (linux64 || macArmv8)']
-                def eligible = label == 'emscripten' ? workers : ['Linux x64', 'Mac M4']
+                assert label in ['emscripten', 'emscripten && (linux64 || macArmv8)', 'emscripten && linuxArm64']
+                def eligible = label == 'emscripten' ? workers : label == 'emscripten && linuxArm64' ? ['Linux Arm64 M1'] : ['Linux x64', 'Mac M4']
                 environment.NODE_NAME = eligible[allocations++ % eligible.size()]
+                environment.NODE_LABELS = workerLabels[environment.NODE_NAME]
                 prepared = false
                 restored.clear()
             } else {
@@ -68,6 +71,8 @@ assert declaration.contains('agent none')
                 assert restored == ['emscripten-app-harness'] + targets.collect { "emscripten-app-${it}".toString() }
                 def app = stageName.split(' / ')[1]
                 assert branches.keySet() == targets.collect { "Emscripten ${it} / ${app}".toString() } as Set
+                assert !(manifest.app_settings?.get(app)?.sequential_labels ?: []).any { environment.NODE_LABELS.split(' ').contains(it) }
+                parallelApps << app
                 groups++
             }
             // Execute in a different order to catch loop-variable capture mistakes.
@@ -99,6 +104,7 @@ assert declaration.contains('agent none')
             try { body() } finally { environment.clear(); environment.putAll(before) }
         },
         timeout: { options, body -> assert nodeDepth == 1; body() },
+        echo: { message -> assert message.startsWith('Running ') && message.contains(' targets sequentially on ') },
         sh: { command ->
             if (command.contains('make automation')) {
                 assert !dispatched
@@ -150,7 +156,7 @@ assert declaration.contains('agent none')
         def setupFailed = scenario in ['restore failure', 'prepare failure']
         def expectedRuns = setupFailed ? expected.findAll { !it.endsWith('/daytona') } as Set : expected
         assert !aborted && allocations == appCount
-        assert groups == (setupFailed ? appCount - 1 : appCount)
+        assert groups == parallelApps.size()
         assert preparations == (scenario == 'restore failure' ? appCount - 1 : appCount)
         assert runs.size() == expectedRuns.size() && (runs as Set) == expectedRuns
         assert (cleared as Set).size() == expectedRuns.size()
@@ -159,6 +165,10 @@ assert declaration.contains('agent none')
         manifest.apps.findAll { !setupFailed || it != 'daytona' }.each { app ->
             assert targets.collect { caseWorkers["${it}/${app}".toString()] }.toSet().size() == 1
             if (app == 'firefight') assert caseWorkers['st/firefight'] != 'Linux Arm64 M1'
+            if (app == 'movies') assert caseWorkers['st/movies'] == 'Linux Arm64 M1'
+            def labels = workerLabels[caseWorkers["st/${app}".toString()]].split(' ')
+            def serial = (manifest.app_settings?.get(app)?.sequential_labels ?: []).any { labels.contains(it) }
+            assert parallelApps.contains(app) == !serial
         }
         assert failures == (scenario == 'success' ? 0 : 1)
     }

@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation54.zip",
-    "size": 1431162884,
-    "sha256": "a1a0cbc7e49566600db0c96b7e3e3f3c4f658b0f8cb74136bcca25e0f67424bd"
+    "url": "https://boxedwine.org/v2/1/automation55.zip",
+    "size": 1482176196,
+    "sha256": "de632be59298cd58a92a84844df2e03691b8cf16c5fc946c156f8d0fa97c4fbd"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
@@ -57,6 +57,8 @@
     "f22",
     "firefight",
     "fulltilt",
+    "halflife",
+    "mdkperformance",
     "movies",
     "netsurf",
     "nitemare",
