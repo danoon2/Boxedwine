@@ -914,6 +914,27 @@ void KNativeInputSDL::updateRelativeMouseMode() {
 #endif
 }
 
+static int waitForSdlEvent(SDL_Event* event, int timeout) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (driver && SDL_strcmp(driver, "x11") == 0) {
+        // SDL 2 wakes X11 waits by sending to a game window on a separate
+        // X connection. The window can be destroyed before that asynchronous
+        // request reaches the server, even when PushEvent/DestroyWindow are
+        // serialized. BadWindow then exits from the posting guest thread.
+        // Use SDL's polling fallback, which never arms that native wake-up.
+        // Sleep between polls so idle waits do not spin.
+        const Uint32 start = SDL_GetTicks();
+        for (;;) {
+            if (SDL_PollEvent(event)) return 1;
+            if (timeout >= 0 && SDL_GetTicks() - start >= (Uint32)timeout) return 0;
+            SDL_Delay(1);
+        }
+    }
+#endif
+    return SDL_WaitEventTimeout(event, timeout);
+}
+
 bool KNativeInputSDL::waitForEvent(U32 ms) {
     sdlStatusBarTick();
     updateRelativeMouseMode();
@@ -921,7 +942,7 @@ bool KNativeInputSDL::waitForEvent(U32 ms) {
     if (fullscreenCaptureWindowId) ms = std::min(ms, (U32)std::max(1, (S32)(fullscreenCaptureAt - SDL_GetTicks())));
 #endif
     SDL_Event e = { 0 };
-    if (SDL_WaitEventTimeout(&e, ms) == 1) {
+    if (waitForSdlEvent(&e, ms) == 1) {
 #ifdef BOXEDWINE_MULTI_THREADED
         if (e.type == sdlCustomEvent) {
             SdlCallback* callback = (SdlCallback*)e.user.data1;
@@ -1182,7 +1203,7 @@ void KNativeInputSDL::processCustomEvents(std::function<bool(bool isKeyDown, int
         kpanic("KNativeInputSDL::processCustomEvents should only be called on main thread");
     }
 #endif
-    while (SDL_WaitEvent(&e)) {
+    while (waitForSdlEvent(&e, -1)) {
         if (e.type == SDL_KEYUP) {
             if (!onKey(false, e.key.keysym.sym, e.key.keysym.sym == SDLK_F11)) {
                 return;
