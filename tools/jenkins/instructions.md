@@ -557,6 +557,18 @@ ST, MT, ST JIT and MT JIT in order within the reserved executor. The next target
 starts only after the previous browser and profile have been cleaned up. The
 suite now contains 88 browser cases.
 
+Daytona also runs its four targets sequentially on Linux ARM64, while retaining
+parallel targets on Linux x64 and Mac. In automation build 19, four concurrent
+Daytona installers exhausted the ARM worker's 16 GB RAM and 8 GB swap. The kernel
+killed the MT JIT Chromium renderer at the same timestamp reported by the
+runner's `renderer_terminated` diagnostic. That target passed on its second
+attempt after the other installers finished. The scheduling setting reduces
+peak memory without changing the demo, recording, references or retry policy.
+An isolated qualification using build 19's exact runtimes and asset pins passed
+all four targets sequentially on this worker, with fresh install/play roots and
+one attempt per target (all eight phases returned 111). The ST run overlapped
+the last Jenkins Movies group; MT, ST JIT and MT JIT ran after that group finished.
+
 The manifest's optional `agent_labels` map constrains individual demo groups.
 Firefight and Deadlock select `emscripten && (linux64 || macArmv8)`: the current Linux x64
 worker has 64 GB RAM and the Mac has 24 GB, while the ARM Linux worker has 16 GB

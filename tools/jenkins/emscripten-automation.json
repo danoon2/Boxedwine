@@ -11,6 +11,11 @@
     "movies": "emscripten && linuxArm64"
   },
   "app_settings": {
+    "daytona": {
+      "sequential_labels": [
+        "linuxArm64"
+      ]
+    },
     "movies": {
       "graphics": "opengl",
       "overlay": "files/game.zip",
