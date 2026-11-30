@@ -76,7 +76,7 @@ def package(source, output, runner):
             assert result.read(name) == content, name
     report.update(output=output.name, bytes=output.stat().st_size, sha256=sha256(output),
                   preserved_content_verified=True, crc_verified=True)
-    output.with_suffix(output.suffix + '.sha256').write_text(report['sha256'] + '  ' + output.name + '\n')
+    output.with_suffix(output.suffix + '.sha256').write_bytes((report['sha256'] + '  ' + output.name + '\n').encode('ascii'))
     output.with_suffix(output.suffix + '.validation.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 

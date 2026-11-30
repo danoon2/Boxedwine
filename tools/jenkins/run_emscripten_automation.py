@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
+import io
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import os
+import platform
 import re
 import secrets
 import shutil
@@ -31,6 +34,31 @@ TARGETS = {
     'jit': 'AutomationJit', 'mtjit': 'AutomationMultiThreadedJit',
 }
 PHASES = ('Install', 'Install2', 'Play')
+PROFILE_CLEANUP_TIMEOUT_SECONDS = 30
+
+
+def graphics_profile(settings):
+    profiles = settings.get('profiles', {})
+    if not profiles:
+        return None
+    key = sys.platform + '-' + platform.machine().lower()
+    profile = os.environ.get('BOXEDWINE_AUTOMATION_GRAPHICS_PROFILE') or profiles.get(key) or profiles.get(sys.platform)
+    if not profile or not re.fullmatch(r'[a-z0-9-]+', profile):
+        raise ValueError('No qualified graphics profile for ' + key)
+    return profile
+
+
+def selected_profiles(manifest):
+    return {app: graphics_profile(settings) for app, settings in manifest.get('app_settings', {}).items()
+            if settings.get('profiles')}
+
+
+def automation_browser_command(chrome, profile, url, graphics):
+    command = build_chrome_command(chrome, profile, url, headless=True)
+    if graphics == 'opengl' and sys.platform.startswith('linux'):
+        # SwiftShader cannot load Movies within its interpreter time budget.
+        command[-1:-1] = ['--enable-gpu', '--use-gl=angle', '--use-angle=gl']
+    return command
 
 
 def load_manifest(path):
@@ -85,8 +113,14 @@ def parse_launch(text, app, phase):
     # Fail closed when the native runner gains options this harness has not
     # qualified. Pass these through verbatim, including affinity and overrides.
     allowed = {'-resolution', '-bpp', '-cpuAffinity', '-env'}
-    if len(options) % 2 or any(option not in allowed for option in options[::2]):
-        raise ValueError(f'{app}/{phase}: unsupported emulator options {options}')
+    index = 0
+    while index < len(options):
+        if options[index] == '-forceRelativeMouse':
+            index += 1
+        elif options[index] in allowed and index + 1 < len(options):
+            index += 2
+        else:
+            raise ValueError(f'{app}/{phase}: unsupported emulator options {options}')
     return dict(cwd=lines[0], program=lines[1], options=options, args=args,
                 script=f'/automation/{phase.lower()}/script.txt')
 
@@ -120,18 +154,35 @@ def prepare(cache, manifest):
         registry = automation_registry(root.read('home/username/.wine/user.reg'))
         for app in apps:
             prefix = f'automation/scripts/{app}/'
+            settings = manifest.get('app_settings', {}).get(app, {})
+            graphics = settings.get('graphics', 'gdi')
+            if graphics not in ('gdi', 'opengl'):
+                raise ValueError('unsupported graphics mode: ' + graphics)
+            profile = graphics_profile(settings)
             launches[app] = []
             with zipfile.ZipFile(cache / (app + '.zip'), 'w', zipfile.ZIP_DEFLATED) as overlay:
-                overlay.writestr('home/username/.wine/user.reg', registry)
+                # GL demos use the pinned filesystem's original GL registry.
+                # The GDI suite's per-test registry must not disable WineD3D.
+                if graphics == 'gdi':
+                    overlay.writestr('home/username/.wine/user.reg', registry)
                 for info in source.infolist():
                     if not info.filename.startswith(prefix) or info.is_dir():
                         continue
                     relative = info.filename[len(prefix):]
-                    if relative in [phase + '.txt' for phase in PHASES]:
+                    if relative in [phase + '.txt' for phase in PHASES] or relative == 'automation.properties':
+                        continue
+                    if relative == settings.get('overlay'):
+                        # Preserve the original installed overlay's paths and
+                        # bytes; do not embed a second copy inside the browser ZIP.
+                        with zipfile.ZipFile(io.BytesIO(source.read(info))) as game:
+                            for member in game.infolist():
+                                if member.filename.startswith('/') or '..' in Path(member.filename).parts or '\\' in member.filename:
+                                    raise ValueError('unsafe game overlay member: ' + member.filename)
+                                overlay.writestr(member, game.read(member))
                         continue
                     if relative.startswith('files/'):
                         destination = relative
-                    elif relative.split('/')[0] in ('install', 'install2', 'play'):
+                    elif relative.split('/')[0] in ('install', 'install2', 'play', 'profiles'):
                         destination = 'automation/' + relative
                     else:
                         raise ValueError('unexpected app asset: ' + info.filename)
@@ -141,13 +192,15 @@ def prepare(cache, manifest):
                 filename = prefix + phase + '.txt'
                 if filename in source.namelist():
                     launch = parse_launch(source.read(filename).decode('utf-8'), app, phase)
-                    if prefix + phase.lower() + '/script.txt' not in source.namelist():
+                    recording = (f'profiles/{profile}/' if profile else '') + phase.lower() + '/script.txt'
+                    if prefix + recording not in source.namelist():
                         raise ValueError('missing recording for ' + filename)
+                    launch.update(script='/automation/' + recording, graphics=graphics)
                     launches[app].append(dict(phase=phase.lower(), **launch))
             if not launches[app] or launches[app][-1]['phase'] != 'play':
                 raise ValueError('missing Play.txt for ' + app)
     (cache / 'launches.json').write_text(json.dumps(launches, indent=2) + '\n')
-    (cache / 'prepared.json').write_text(json.dumps(dict(manifest=manifest, files={
+    (cache / 'prepared.json').write_text(json.dumps(dict(manifest=manifest, profiles=selected_profiles(manifest), files={
         name: digest(cache / name) for name in ['launches.json', 'filesystem.zip', *[app + '.zip' for app in apps]]
     }), indent=2) + '\n')
     return launches
@@ -157,6 +210,8 @@ def read_prepared(cache, manifest):
     prepared = json.loads((cache / 'prepared.json').read_text())
     if prepared['manifest'] != manifest:
         raise ValueError('prepared assets use a different manifest; run --prepare-only')
+    if prepared.get('profiles', {}) != selected_profiles(manifest):
+        raise ValueError('prepared assets use different graphics profiles; run --prepare-only')
     for name, expected in prepared['files'].items():
         if Path(name).name != name or digest(cache / name) != expected:
             raise ValueError('prepared asset changed: ' + name)
@@ -335,7 +390,7 @@ def browser_profile():
         # taskkill can return before Chrome's children release their profile
         # handles on Windows. Retry only this owned profile, with a fixed bound;
         # a persistent cleanup failure must still fail the runner.
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PROFILE_CLEANUP_TIMEOUT_SECONDS
         while True:
             try:
                 profile.cleanup()
@@ -368,7 +423,8 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                             server.phase(launch, folder)
                             start = time.monotonic()
                             if process is None:
-                                command = build_chrome_command(chrome, Path(profile), server.launch_url, headless=True)
+                                command = automation_browser_command(chrome, Path(profile), server.launch_url, launch.get('graphics', 'gdi'))
+                                (attempt_dir / 'browser-command.json').write_text(json.dumps(command, indent=2) + '\n')
                                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                             failure = {}
                             while not server.completed.wait(0.25):
@@ -428,14 +484,14 @@ def main():
     parser.add_argument('--app', action='append')
     parser.add_argument('--chrome', type=Path)
     parser.add_argument('--port', type=int, default=0)
-    parser.add_argument('--timeout', type=int, default=900)
+    parser.add_argument('--timeout', type=int, help='override the per-app phase timeout (default 900 seconds)')
     parser.add_argument('--retries', type=int, default=3)
     args = parser.parse_args()
     manifest = load_manifest(args.manifest)
     apps = manifest['apps']
     if args.app and set(args.app) - set(apps):
         parser.error('unknown app')
-    if args.retries < 1 or args.timeout < 1:
+    if args.retries < 1 or (args.timeout is not None and args.timeout < 1):
         parser.error('retries and timeout must be positive')
     prepare_assets = read_prepared if args.prepared else reuse_prepared if args.reuse_prepared else prepare
     launches = prepare_assets(args.cache.resolve(), manifest)
@@ -457,7 +513,7 @@ def main():
     for target, build in builds.items():
         for app in args.app or apps:
             result = run_app(chrome, build, args.cache.resolve(), app, launches[app], output / target / app,
-                             args.port, args.timeout, args.retries)
+                             args.port, args.timeout or manifest.get('app_settings', {}).get(app, {}).get('timeout', 900), args.retries)
             results.append(dict(target=target, app=app, **result))
             write_results(output, results)
     return 0 if all(result['passed'] for result in results) else 1

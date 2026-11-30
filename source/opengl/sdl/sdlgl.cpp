@@ -32,9 +32,7 @@
 #include "../../source/ui/mainui.h"
 #include "../../platform/sdl/sdlcallback.h"
 #include "../../server/localserver.h"
-#ifdef BOXEDWINE_LOCAL_SERVER
 #include "../../server/screencapture.h"
-#endif
 #ifdef __APPLE__
 #include "../../../platform/mac/macOpenGL.h"
 #endif
@@ -521,7 +519,10 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
     SDL_Window* window = SDL_CreateWindow(title, x, y, windowWidth, windowHeight, sdlFlags);
 
     if (!window) {
-        kwarn_fmt("Couldn't create window: %s", SDL_GetError());
+        kwarn_fmt("Couldn't create OpenGL window: %s (format=%u rgba=%u/%u/%u/%u depth=%u stencil=%u flags=%x)",
+            SDL_GetError(), pixelFormat->id, (U32)pixelFormat->pf.cRedBits, (U32)pixelFormat->pf.cGreenBits,
+            (U32)pixelFormat->pf.cBlueBits, (U32)pixelFormat->pf.cAlphaBits, (U32)pixelFormat->pf.cDepthBits,
+            (U32)pixelFormat->pf.cStencilBits, pixelFormat->pf.dwFlags);
         return nullptr;
     }
 #ifdef __EMSCRIPTEN__
@@ -653,7 +654,7 @@ void KOpenGLSdl::resetGammaRamp(U32 owner) {
 void SDLGlWindow::showWindow(bool show) {
     if (XServer::getServer(true)) {
         XWindowPtr inputWindow = this->inputWindow.lock();
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
         if (!show && inputWindow) {
             ScreenCapture::clearGlFrame(inputWindow->id);
         }
@@ -996,7 +997,7 @@ void SDLGlWindow::paceSwap(S32 interval) {
 }
 #endif
 
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
 #ifndef GL_BGRA
 #define GL_BGRA 0x80E1
 #endif
@@ -1013,9 +1014,17 @@ void SDLGlWindow::paceSwap(S32 interval) {
 #define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
 #endif
 
-// Reads the back buffer of a window about to be swapped, for the local
-// server, and puts back every piece of state it changes so the game sees none.
+// Reads the back buffer for local-server capture and automation, and restores
+// every piece of state it changes so the game sees none.
 static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
+#ifdef BOXEDWINE_RECORDER
+    if (Recorder::instance || Player::instance) {
+        ScreenCapture::enabled = true;
+        if (Recorder::instance) {
+            ScreenCapture::noteDemand();
+        }
+    }
+#endif
     if (!ScreenCapture::onGlSwap() || !pglReadPixels || !pglGetIntegerv || !pglPixelStorei || !pglReadBuffer) {
         return;
     }
@@ -1040,7 +1049,9 @@ static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
     pglGetIntegerv(GL_PACK_SKIP_ROWS, &packSkipRows);
     pglGetIntegerv(GL_PACK_SKIP_PIXELS, &packSkipPixels);
     pglGetIntegerv(GL_READ_BUFFER, &readBuffer);
+#ifndef __EMSCRIPTEN__
     pglGetIntegerv(GL_DOUBLEBUFFER, &doubleBuffer);
+#endif
     if (ext_glBindFramebuffer) {
         pglGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
         if (readFramebuffer) {
@@ -1062,7 +1073,12 @@ static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
     // Reused across swaps: this runs up to about 60 times a second.
     static thread_local std::vector<U8> pixels;
     pixels.resize((size_t)width * height * 4);
+#ifdef __EMSCRIPTEN__
+    // WebGL guarantees RGBA readback; GL_BGRA is a desktop extension.
+    pglReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+#else
     pglReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
+#endif
 
     pglPixelStorei(GL_PACK_ALIGNMENT, packAlignment);
     pglPixelStorei(GL_PACK_ROW_LENGTH, packRowLength);
@@ -1076,7 +1092,13 @@ static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
     }
     pglReadBuffer(readBuffer);
 
-    ScreenCapture::setGlFrame(d->id, x, y, width, height, pixels.data());
+    ScreenCapture::setGlFrame(d->id, x, y, width, height, pixels.data(),
+#ifdef __EMSCRIPTEN__
+        true
+#else
+        false
+#endif
+    );
 }
 #endif
 
@@ -1096,7 +1118,7 @@ void KOpenGLSdl::glSwapBuffers(KThread* thread, const std::shared_ptr<XDrawable>
     }
     if (window) {
         window->showWindow(true);
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
         captureGlFrame(d);
 #endif
 #ifdef __EMSCRIPTEN__
@@ -1208,7 +1230,7 @@ void KOpenGLSdl::glCreateWindow(KThread* thread, const std::shared_ptr<XWindow>&
 }
 
 void KOpenGLSdl::glDestroyWindow(KThread* thread, const std::shared_ptr<XWindow>& wnd) {
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
     ScreenCapture::clearGlFrame(wnd->id);
 #endif
     if (XServer::getServer(true)) {
@@ -1733,15 +1755,17 @@ static void initSdlOpenGL() {
     if (KSystem::openglLib.length()) {
         openGL = KSystem::openglLib.c_str();
     }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
     // -novideo starts SDL with events only. Wine 11 resolves its GL dispatch
     // table before creating a drawable, so SDL's later implicit video init in
     // SDL_CreateWindow is too late: it would leave every core pgl entry null.
     KNativeSystem::getCurrentInput()->runOnUiThread([openGL]() {
         if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO)) {
+#ifdef __APPLE__
             if (KSystem::videoOption == VIDEO_NO_WINDOW) {
                 SDL_SetHintWithPriority(SDL_HINT_MAC_BACKGROUND_APP, "1", SDL_HINT_OVERRIDE);
             }
+#endif
             if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
                 kpanic_fmt("Could not initialize SDL video for OpenGL: %s", SDL_GetError());
             }

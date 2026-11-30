@@ -21,7 +21,7 @@
 
 #include "localserver.h"
 
-#ifdef BOXEDWINE_LOCAL_SERVER
+#if defined(BOXEDWINE_LOCAL_SERVER) || defined(BOXEDWINE_RECORDER)
 
 #include <string>
 #include <vector>

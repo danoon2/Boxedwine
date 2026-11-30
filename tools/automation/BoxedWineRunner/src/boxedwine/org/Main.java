@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Properties;
 import java.util.Vector;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +46,7 @@ public class Main {
     static Vector<String> extraCommands = new Vector<>();
     static boolean verbose = false;
     static String perfName = "Performance";
+    static String graphicsProfile = "native-nvidia";
     static volatile boolean atleastOneFailed = false;
     static Path resultsDirectory;
     static final long DEFAULT_BOXEDWINE_TIMEOUT_SECONDS = TimeUnit.MINUTES.toSeconds(30);
@@ -58,6 +60,41 @@ public class Main {
         int timeToComplete;
         Vector<String> output = new Vector<>();
         Path diagnosticsDirectory;
+    }
+
+    static Properties appSettings(String directory) throws IOException {
+        Properties settings = new Properties();
+        Path path = Paths.get(directory, "automation.properties");
+        if (Files.isRegularFile(path)) {
+            try (java.io.Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                settings.load(reader);
+            }
+        }
+        String graphics = settings.getProperty("graphics", "gdi");
+        if (!graphics.equals("gdi") && !graphics.equals("opengl")) {
+            throw new IOException("Unknown automation graphics mode: " + graphics);
+        }
+        return settings;
+    }
+
+    static Path appOverlay(String directory, Properties settings) throws IOException {
+        String overlay = settings.getProperty("overlay");
+        if (overlay == null) return null;
+        Path base = Paths.get(directory).toAbsolutePath().normalize();
+        Path path = base.resolve(overlay).normalize();
+        if (!path.startsWith(base) || !Files.isRegularFile(path)) {
+            throw new IOException("Invalid installed overlay: " + overlay);
+        }
+        return path;
+    }
+
+    static String recordingDirectory(String directory, String phase, Properties settings) throws IOException {
+        if (!settings.getProperty("graphics", "gdi").equals("opengl")) return phase;
+        String recording = "profiles/" + graphicsProfile + "/" + phase;
+        if (!Files.isRegularFile(Paths.get(directory, recording, "script.txt"))) {
+            throw new IOException("No qualified " + graphicsProfile + " recording for " + directory + "/" + phase);
+        }
+        return recording;
     }
     static public void copyFolder(Path src, Path dest) throws IOException {
         try (Stream<Path> files = Files.walk(src)) {
@@ -116,6 +153,8 @@ public class Main {
     }
 
     public static void runBoxedWine(String name, String directory, String scriptDir, String[] parts, Results results) throws IOException {
+        Properties settings = appSettings(directory);
+        boolean openGl = settings.getProperty("graphics", "gdi").equals("opengl");
         results.exitCode = 1;
         results.scriptFinished = false;
         results.output.clear();
@@ -125,11 +164,16 @@ public class Main {
         List<String> commands = new ArrayList<>();
         commands.add(boxedWineExe);
         commands.add("-automation");
-        commands.add(directory+File.separator+scriptDir);
+        commands.add(directory+File.separator+recordingDirectory(directory, scriptDir, settings));
         commands.add("-root");
         commands.add(directory+File.separator+"root");
         commands.add("-zip");
         commands.add(wineZip);
+        Path overlay = appOverlay(directory, settings);
+        if (overlay != null) {
+            commands.add("-zip");
+            commands.add(overlay.toString());
+        }
         commands.add("-w");
         commands.add(parts[0]);
         int lastIndex = -1;
@@ -141,8 +185,10 @@ public class Main {
             commands.add(parts[i]);
         }
         for (int i=0;i<extraCommands.size();i++) {
-            commands.add(extraCommands.elementAt(i));
+            String option = extraCommands.elementAt(i);
+            if (!openGl || (!option.equals("-novideo") && !option.equals("-hideWindow"))) commands.add(option);
         }
+        if (openGl) commands.add("-hideWindow");
         commands.add("/bin/wine");
         commands.add(parts[1]);
         if (lastIndex > 1) {
@@ -255,6 +301,7 @@ public class Main {
     }
 
     public static void runTest(String name, String filesPath, String path, Results results) throws IOException {
+        Properties settings = appSettings(path);
         Files.deleteIfExists(Paths.get(path, "perf-" + perfName + ".csv"));
         Files.deleteIfExists(Paths.get(path, "perf-" + perfName + ".json"));
         File rootPath = new File(path+File.separator+"root");
@@ -262,13 +309,15 @@ public class Main {
             deleteDir(rootPath);
         }
         rootPath.mkdir();
-        if (userRegistry != null) {
+        if (userRegistry != null && !settings.getProperty("graphics", "gdi").equals("opengl")) {
             Path registry = rootPath.toPath().resolve(PrepareFilesystem.USER_REG);
             Files.createDirectories(registry.getParent());
             Files.copy(userRegistry, registry, REPLACE_EXISTING);
         }
         File copiedFilesPath = new File(path+File.separator+"root"+File.separator+"files");
-        copyFolder(new File(filesPath).toPath(), copiedFilesPath.toPath());
+        if (appOverlay(path, settings) == null) {
+            copyFolder(new File(filesPath).toPath(), copiedFilesPath.toPath());
+        }
 
         String[] installLines = getLines(path + File.separator+"Install.txt");
         String[] installLines2 = getLines(path + File.separator+"Install2.txt");
@@ -451,6 +500,10 @@ public class Main {
                 if (!Files.isRegularFile(userRegistry)) {
                     throw new IllegalArgumentException("Missing automation registry: " + userRegistry);
                 }
+                continue;
+            } else if (args[index].equals("-graphics-profile")) {
+                graphicsProfile = args[++index];
+                if (!graphicsProfile.matches("[a-z0-9-]+")) throw new IllegalArgumentException("Invalid graphics profile");
                 continue;
             } else {
                 break;

@@ -21,6 +21,10 @@
 #include "../../sdl/startupArgs.h"
 #include "../cpu/testCPU.h"
 #include "../../util/stb_image.h"
+#ifdef BOXEDWINE_RECORDER
+#include <SDL.h>
+#include "../../../platform/sdl/knativescreenSDL.h"
+#endif
 
 #ifdef WIN32
 #undef BOOL
@@ -242,8 +246,23 @@ void testScreenCaptureComposite() {
     if (ScreenCapture::onGlSwap()) {
         testFail("GL readback was requested without demand");
     }
-    ScreenCapture::reset();
     ScreenCapture::Frame frame;
+    if (ScreenCapture::getFrameOnce(frame)) {
+        testFail("one-shot capture returned a frame before any present");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!ScreenCapture::onGlSwap()) {
+        testFail("one-shot capture did not request a GL readback");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (ScreenCapture::onGlSwap()) {
+        testFail("playback capture kept reading GL frames after its request");
+    }
+    ScreenCapture::getFrameOnce(frame);
+    if (!ScreenCapture::onGlSwap()) {
+        testFail("a second playback request did not resume GL readback");
+    }
+    ScreenCapture::reset();
     if (ScreenCapture::getFrame(frame)) {
         testFail("a frame was reported before any present");
     }
@@ -309,6 +328,34 @@ void testScreenCaptureComposite() {
     if (pixelAt(frame, 2, 2) != DESKTOP) {
         testFail("hidden GL window stayed in the picture");
     }
+
+#ifdef BOXEDWINE_RECORDER
+    // WebGL supplies bottom-up RGBA, desktop GL supplies BGRA. Recording must
+    // see the rendered layer with the same colors, orientation and crop bounds.
+    const U8 rgbaRows[] = {0, 0, 255, 255, 0, 0, 255, 255,
+                          255, 0, 0, 255, 0, 255, 0, 255};
+    ScreenCapture::setGlFrame(43, 1, 1, 2, 2, rgbaRows, true);
+    {
+        KNativeScreenSDL screen(4, 3, 32, 100, 100, B("0"), 0, 0);
+        U32 pixels[4] = {};
+        if (!screen.partialScreenShot(B(""), 1, 1, 2, 2, (U8*)pixels, sizeof(pixels)) ||
+                pixels[0] != (0xFF000000 | RED) || pixels[1] != (0xFF000000 | GREEN) ||
+                pixels[2] != (0xFF000000 | BLUE) || pixels[3] != (0xFF000000 | BLUE)) {
+            testFail("recorder did not capture and crop the RGBA GL layer");
+        }
+        pixels[0] = 0x12345678;
+        if (screen.partialScreenShot(B(""), 1, 1, 2, 2, (U8*)pixels, sizeof(pixels) - 1) ||
+                screen.partialScreenShot(B(""), 3, 2, 2, 2, (U8*)pixels, sizeof(pixels)) ||
+                pixels[0] != 0x12345678) {
+            testFail("recorder accepted an undersized GL buffer or an out-of-bounds crop");
+        }
+    }
+    ScreenCapture::clearGlFrame(43);
+    ScreenCapture::getFrame(frame, false);
+    if (frame.hasGl) {
+        testFail("destroyed GL layer remained eligible for recorder capture");
+    }
+#endif
 
     // waitForChange returns at once when the sequence already moved on, and
     // after a present on another thread otherwise.

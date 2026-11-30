@@ -1,13 +1,30 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation50.zip",
-    "sha256": "23521c43a42003c3b45a81cfb9034046e120c8c03b0d6df6b127df7c47e11c85",
-    "size": 649733258
+    "url": "https://boxedwine.org/v2/1/automation51.zip",
+    "sha256": "3bd6242ffff769de5dc4db54b29584c539a22d49c2a55c43b441d4df36f17960",
+    "size": 939133014
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
-    "firefight": "emscripten && (linux64 || macArmv8)"
+    "firefight": "emscripten && (linux64 || macArmv8)",
+    "movies": "emscripten && linuxArm64"
+  },
+  "app_settings": {
+    "movies": {
+      "graphics": "opengl",
+      "overlay": "files/game.zip",
+      "timeout": 1800,
+      "sequential_labels": [
+        "linuxArm64"
+      ],
+      "profiles": {
+        "linux-x86_64": "webgl-intel",
+        "linux-aarch64": "webgl-metal-agx",
+        "darwin-arm64": "webgl-metal-agx",
+        "win32": "webgl-d3d11"
+      }
+    }
   },
   "apps": [
     "abiword",
@@ -24,6 +41,7 @@
     "f22",
     "firefight",
     "fulltilt",
+    "movies",
     "opentdd",
     "pharaoh",
     "realdeal",

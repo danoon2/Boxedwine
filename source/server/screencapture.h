@@ -21,13 +21,14 @@
 
 #include "localserver.h"
 
-#ifdef BOXEDWINE_LOCAL_SERVER
+#if defined(BOXEDWINE_LOCAL_SERVER) || defined(BOXEDWINE_RECORDER)
+#define BOXEDWINE_SCREEN_CAPTURE
 
 #include <vector>
 #include <atomic>
 
-// Keeps a copy of what the guest shows, for the local server. Nothing here
-// runs unless ScreenCapture::enabled is set, which only -localServer does.
+// Keeps a copy of what the guest shows for the local server and GL recording.
+// Capture is enabled by -localServer or by an active recorder/player GL swap.
 //
 // GDI output (every X window Wine draws) is composited the same way the SDL
 // screen does it: clear(), putBitsOnWnd() per window, present(). OpenGL output
@@ -42,6 +43,7 @@ public:
     struct Frame {
         U32 width = 0;
         U32 height = 0;
+        bool hasGl = false;
         std::vector<U8> pixels;
         // Counts changes to the picture. Presents that leave it identical don't count.
         U64 changeSeq = 0;
@@ -61,8 +63,8 @@ public:
     // whether a consumer wants this frame, in which case the caller reads the
     // back buffer and passes it to setGlFrame().
     static bool onGlSwap();
-    // rows are bottom-up BGRA, as glReadPixels(GL_BGRA, GL_UNSIGNED_BYTE) returns them.
-    static void setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows);
+    // Bottom-up BGRA on desktop GL, or RGBA when reading WebGL.
+    static void setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba = false);
     static void clearGlFrame(U32 drawableId);
 
     // Consumers. Each call counts as demand for GL frames.
@@ -71,6 +73,9 @@ public:
     // first waits up to 250 ms for a GL frame read after this call. Returns
     // false before the first present.
     static bool getFrame(Frame& frame, bool freshGl = true);
+    // Playback polls once per second. Queue one GL readback and return the
+    // latest completed frame without enabling continuous readback or blocking.
+    static bool getFrameOnce(Frame& frame);
     // Like getFrame without the pixels.
     static bool getInfo(Frame& frame, bool freshGl = true);
     // Waits until changeSeq differs from sinceSeq or the timeout passes.

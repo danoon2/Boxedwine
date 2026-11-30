@@ -91,8 +91,8 @@
         // Match the browser shell's GDI preset. Its default WebGL profile
         // restricts display modes and otherwise prevents paletted apps (AoE)
         // from starting, even when the registry already selects GDI.
-        '-env', 'WINE_D3D_CONFIG=webgl=0,webgl_glsl_es=0',
-        '-nosound', '-novideo', '/bin/wine', config.program, ...config.args
+        '-env', config.graphics === 'opengl' ? 'WINE_D3D_CONFIG=webgl=1,webgl_glsl_es=1' : 'WINE_D3D_CONFIG=webgl=0,webgl_glsl_es=0',
+        '-nosound', config.graphics === 'opengl' ? '-hideWindow' : '-novideo', '/bin/wine', config.program, ...config.args
     ];
     Module.onExit = code => {
         if (finished) return;

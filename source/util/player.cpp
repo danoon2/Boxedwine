@@ -272,7 +272,6 @@ static unsigned char* image_data;
 static U8* output;
 static U32 outputLen;
 
-static const U32 AUTOMATION_TIMEOUT_MS = 5 * 60 * 1000;
 static const U32 SCREENSHOT_WAIT_LOG_MS = 30 * 1000;
 
 #define COMPARING_PIXELS_WAITING 0
@@ -288,14 +287,22 @@ static std::condition_variable comparingCond;
 EM_JS_DEPS(automation_exit_deps, "emscripten_force_exit");
 #endif
 static void finishEmscriptenAutomation(U32 code) {
+    klog_fmt("automation shutdown: result=%u", code);
     emscripten_cancel_main_loop();
     if (Player::instance) {
         Player::instance->quit();
     }
+    klog("automation shutdown: comparison stopped");
     // force_exit runs C++ static destructors before Emscripten terminates its
     // workers. Stop guest threads first: a timed-out guest can still be using
     // the process, memory and decoder tables those destructors release.
     KSystem::destroy();
+    klog("automation shutdown: guest stopped");
+    // force_exit runs static destructors on the browser thread. Release SDL/GL
+    // backends here, while their owning UI worker can still handle cleanup.
+    // Otherwise a destructor can dispatch back to the cancelled main loop.
+    KNativeSystem::shutdown();
+    klog("automation shutdown: native backends stopped");
 #ifdef BOXEDWINE_MULTI_THREADED
     // A synchronous proxy can wake this worker after the browser thread has
     // destroyed the runtime. Queue exit and unwind the worker before that
@@ -338,7 +345,7 @@ static void logScreenshotWait(Player* player, const BString& fileName, bool capt
 }
 
 static bool isAutomationTimedOut(Player* player) {
-    return player->lastCommandWallTime != 0 && KSystem::getMilliesSinceStart() - player->lastCommandWallTime > AUTOMATION_TIMEOUT_MS;
+    return player->lastCommandWallTime != 0 && KSystem::getMilliesSinceStart() - player->lastCommandWallTime > player->commandTimeoutMs;
 }
 
 static void failAutomationTimeout(Player* player, KNativeScreenPtr screen, const BString& nextValue) {
@@ -427,6 +434,22 @@ void Player::runSlice() {
         // This describes the following input event. Publishing it now would
         // report a release while playback is still holding the button/key.
         nextInputModifiers = atoi(nextValue.c_str());
+        instance->readCommand();
+    } else if (this->nextCommand == "TIMEOUT") {
+        char* end = nullptr;
+        long seconds = strtol(nextValue.c_str(), &end, 10);
+        if (end == nextValue.c_str() || *end || seconds < 1 || seconds > 3600) {
+            klog("script: TIMEOUT requires 1..3600 seconds");
+#ifdef __EMSCRIPTEN__
+            finishEmscriptenAutomation(99);
+#else
+            quit();
+            KSystem::destroy();
+            exit(99);
+#endif
+            return;
+        }
+        commandTimeoutMs = (U32)seconds * 1000;
         instance->readCommand();
     } else if (this->nextCommand == "PRESSDURATION") {
         char* end = nullptr;

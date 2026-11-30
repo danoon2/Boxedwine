@@ -56,7 +56,7 @@ void PlatformOpenGL::init() {
     formats.clear();
     hardwareListLoaded = false;
 
-    if (KSystem::videoOption == VIDEO_NORMAL) {
+    if (KSystem::videoOption != VIDEO_NO_WINDOW) {
         int nativeCount = 0;
         void* libx11 = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);        
         if (!libx11) {
@@ -117,6 +117,9 @@ void PlatformOpenGL::init() {
             format->id = i | PIXEL_FORMAT_NATIVE_INDEX_MASK;
             format->nativeId = i;
             format->pf.dwFlags = K_PFD_SUPPORT_OPENGL;
+            if (getGLXFBConfigAttrib(dsp, cfg, GLX_CONFIG_CAVEAT) == GLX_SLOW_CONFIG) {
+                format->pf.dwFlags |= K_PFD_GENERIC_FORMAT;
+            }
             if (getGLXFBConfigAttrib(dsp, cfg, GLX_STEREO)) {
                 format->pf.dwFlags |= K_PFD_STEREO;
             }
@@ -128,7 +131,8 @@ void PlatformOpenGL::init() {
                 format->pf.dwFlags |= K_PFD_DRAW_TO_WINDOW;
             }
             if (drawableType & GLX_PIXMAP_BIT && !doubleBuffer) {
-                format->pf.dwFlags |= K_PFD_DRAW_TO_BITMAP | K_PFD_GENERIC_FORMAT | K_PFD_SUPPORT_GDI;
+                // Pixmap support does not make a hardware GLX format software.
+                format->pf.dwFlags |= K_PFD_DRAW_TO_BITMAP | K_PFD_SUPPORT_GDI;
             }
             if (drawableType & GLX_PBUFFER_BIT) {
                 format->pbuffer = true;

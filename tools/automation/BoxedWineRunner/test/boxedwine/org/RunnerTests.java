@@ -180,6 +180,23 @@ public class RunnerTests {
         checkReaderFailures();
         Path root = Files.createTempDirectory("boxedwine-runner-test-");
         try {
+            Path gl = fixture(root, "graphics").resolve("scripts/app");
+            Files.write(gl.resolve("automation.properties"), Arrays.asList("graphics=opengl", "overlay=files/game.zip"), StandardCharsets.UTF_8);
+            Files.write(gl.resolve("files/game.zip"), new byte[]{1, 2, 3});
+            java.util.Properties settings = Main.appSettings(gl.toString());
+            check(Main.appOverlay(gl.toString(), settings).equals(gl.resolve("files/game.zip")), "wrong installed overlay");
+            Files.createDirectories(gl.resolve("profiles/native-nvidia/play"));
+            Files.write(gl.resolve("profiles/native-nvidia/play/script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+            check(Main.recordingDirectory(gl.toString(), "play", settings).equals("profiles/native-nvidia/play"), "wrong GL recording");
+            try {
+                Main.recordingDirectory(gl.toString(), "install", settings);
+                throw new AssertionError("missing graphics profile silently fell back");
+            } catch (IOException expected) { }
+            settings.setProperty("overlay", "../outside.zip");
+            try {
+                Main.appOverlay(gl.toString(), settings);
+                throw new AssertionError("invalid overlay path accepted");
+            } catch (IOException expected) { }
             FilesystemTests.run(Files.createDirectory(root.resolve("filesystem")));
             checkProcesses(root, Paths.get(args[0]).toAbsolutePath());
         } finally {

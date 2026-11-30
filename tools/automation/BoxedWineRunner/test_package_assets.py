@@ -37,6 +37,8 @@ class AssetPackagingTests(unittest.TestCase):
                 self.assertEqual(archive.read('automation/filesystem.properties'),
                                  (package_assets.HERE / 'filesystem.properties').read_bytes())
             self.assertTrue(report['preserved_content_verified'])
+            self.assertEqual(output.with_suffix('.zip.sha256').read_bytes(),
+                             (report['sha256'] + '  new.zip\n').encode('ascii'))
             with self.assertRaisesRegex(ValueError, 'already exists'):
                 package_assets.package(source, output, runner)
 
@@ -60,8 +62,17 @@ class AssetPackagingTests(unittest.TestCase):
                     rows = [json.loads(line) for line in calls.read_text().splitlines()]
                     self.assertEqual(len(rows), 2)
                     self.assertIn('boxedwine.org.PrepareFilesystem', rows[0])
-                    self.assertEqual(rows[1][2:4], ['-user-reg', str(root / 'fs/user.reg')])
+                    options = rows[1][2:]
+                    if name == 'runall.sh':
+                        self.assertEqual(options[:2], ['-graphics-profile', 'native-nvidia'])
+                        options = options[2:]
+                    self.assertEqual(options[:2], ['-user-reg', str(root / 'fs/user.reg')])
                     self.assertIn('/path with spaces/boxedwine', rows[1])
+                    if name == 'runall.sh':
+                        calls.write_text('')
+                        subprocess.run(['bash', str(script), '/path with spaces/boxedwine', 'native-asahi'], env=env, check=True)
+                        rows = [json.loads(line) for line in calls.read_text().splitlines()]
+                        self.assertEqual(rows[1][2:4], ['-graphics-profile', 'native-asahi'])
                     calls.write_text('')
                     failed = subprocess.run(['bash', str(script)], env=dict(env, FAIL_PREPARE='1'))
                     self.assertEqual(failed.returncode, 23)

@@ -37,6 +37,7 @@ public:
     U32 lastCommandWallTime = 0;
     U64 lastScreenRead = 0;
     U32 lastScreenshotLogTime = 0;
+    U32 commandTimeoutMs = 5 * 60 * 1000;
     BString nextCommand;
     U32 currentInputModifiers = 0;
     U32 scriptLineIndex = 0;

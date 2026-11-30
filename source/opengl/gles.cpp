@@ -154,7 +154,13 @@ static bool eglConfigAttribValue(const CLXFBConfigPtr& cfg, U32 attribute, U32* 
     case EGL_MAX_PBUFFER_WIDTH: *value = cfg->glPixelFormat->pbufferMaxWidth ? cfg->glPixelFormat->pbufferMaxWidth : 4096; return true;
     case EGL_SAMPLES: *value = cfg->glPixelFormat->samples; return true;
     case EGL_SAMPLE_BUFFERS: *value = cfg->glPixelFormat->sampleBuffers ? EGL_TRUE : EGL_FALSE; return true;
-    case EGL_SURFACE_TYPE: *value = EGL_WINDOW_BIT | EGL_PBUFFER_BIT | EGL_PIXMAP_BIT; return true;
+    case EGL_SURFACE_TYPE:
+        // A GLX config without a window visual cannot back an EGL window.
+        // Keep the emulated offscreen surfaces, but do not let Wine select a
+        // pbuffer-only format for its display/context bootstrap window.
+        *value = EGL_PBUFFER_BIT | EGL_PIXMAP_BIT;
+        if (cfg->glPixelFormat->pf.dwFlags & K_PFD_DRAW_TO_WINDOW) *value |= EGL_WINDOW_BIT;
+        return true;
     case EGL_RENDERABLE_TYPE:
     case EGL_CONFORMANT:
         *value = EGL_OPENGL_ES_BIT | EGL_OPENGL_ES2_BIT | EGL_OPENGL_ES3_BIT | EGL_OPENGL_BIT;

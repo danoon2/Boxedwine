@@ -19,7 +19,7 @@
 #include "boxedwine.h"
 #include "encoding.h"
 
-#ifdef BOXEDWINE_LOCAL_SERVER
+#if defined(BOXEDWINE_LOCAL_SERVER) || defined(BOXEDWINE_RECORDER)
 
 #ifdef BOXEDWINE_ZLIB
 // Boxedwine has its own OF macro, see fszip.h.

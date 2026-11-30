@@ -29,9 +29,7 @@
 #include "kopengl.h"
 #include "../../source/x11/x11.h"
 #include "../../source/server/localserver.h"
-#ifdef BOXEDWINE_LOCAL_SERVER
 #include "../../source/server/screencapture.h"
-#endif
 #if defined(BOXEDWINE_NATIVE_RUNTIME) && defined(__linux__)
 #include "../../project/linux/nativeAppIdentity.h"
 #endif
@@ -347,7 +345,7 @@ void KNativeScreenSDL::showWindow(bool show) {
 }
 
 void KNativeScreenSDL::clear() {
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
     ScreenCapture::beginComposite(screenWidth(), screenHeight());
 #endif
 #ifdef BOXEDWINE_RECORDER
@@ -492,7 +490,7 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
     } else if (bitsPerPixel == 16 && wnd->bits) {
         bits = wnd->bits;
     }
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
     // 8 and 16 bit windows were converted to 32 bit above.
     ScreenCapture::blit(bits, (bitsPerPixel == 8 || bitsPerPixel == 16) ? dstPitch : originalSrcPitch, dstX, dstY, width, height);
 #endif
@@ -610,7 +608,7 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
 }
 
 void KNativeScreenSDL::present() {
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
     ScreenCapture::endComposite();
 #endif
     const bool skipRenderer = skipHiddenRenderer(visible, showOnDraw);
@@ -754,6 +752,34 @@ void KNativeScreenSDL::drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U3
 
 bool KNativeScreenSDL::internalScreenShot(const BString& filepath, SDL_Rect* rect, U8* buffer, U32 bufferlen) {
 #ifdef BOXEDWINE_RECORDER
+    if (ScreenCapture::enabled) {
+        ScreenCapture::Frame frame;
+        // The player also runs on single-threaded browser builds. Request the
+        // next GL readback and yield to the guest instead of blocking its swap.
+        if (ScreenCapture::getFrameOnce(frame) && frame.hasGl) {
+            U32 x = rect ? rect->x : 0, y = rect ? rect->y : 0;
+            U32 w = rect ? rect->w : frame.width, h = rect ? rect->h : frame.height;
+            if (x >= frame.width || y >= frame.height || !w || !h ||
+                    w > frame.width - x || h > frame.height - y ||
+                    (buffer && (U64)w * h * 4 > bufferlen)) {
+                return false;
+            }
+            std::vector<U32> pixels((size_t)w * h);
+            for (U32 row = 0; row < h; ++row) {
+                const U32* src = (const U32*)frame.pixels.data() + (size_t)(y + row) * frame.width + x;
+                for (U32 col = 0; col < w; ++col) {
+                    pixels[(size_t)row * w + col] = src[col] | 0xFF000000;
+                }
+            }
+            if (buffer) {
+                memcpy(buffer, pixels.data(), pixels.size() * 4);
+            }
+            return !filepath.length() || saveBmp(filepath, (U8*)pixels.data(), 32, w, h);
+        }
+        if (ScreenCapture::glPresenting()) {
+            return false; // Never match the GDI desktop while awaiting a GL frame.
+        }
+    }
     if (!recordBuffer) {
         if (renderer && bpp == 32) {
             int rendererWidth = 0, rendererHeight = 0;

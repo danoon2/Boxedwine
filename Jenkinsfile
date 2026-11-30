@@ -188,6 +188,7 @@ void runDistributedEmscriptenAutomation() {
                    jit: 'AutomationJit', mtjit: 'AutomationMultiThreadedJit']
     def apps = []
     def agentLabels = [:]
+    def appSettings = [:]
     // Compile once, then release this executor so it can also take queued tests.
     node('emscripten && linux64') {
         ws("${env.WORKSPACE}@EmscriptenAppBuild") {
@@ -207,10 +208,12 @@ void runDistributedEmscriptenAutomation() {
                 def manifest = readJSON(file: 'tools/jenkins/emscripten-automation.json', returnPojo: true)
                 apps = manifest.apps
                 agentLabels = manifest.agent_labels ?: [:]
+                appSettings = manifest.app_settings ?: [:]
                 stash name: 'emscripten-app-harness', includes: [
                     'tools/jenkins/run_emscripten_automation.py',
                     'tools/jenkins/emscripten-automation-client.js',
                     'tools/jenkins/emscripten-automation.json',
+                    'tools/jenkins/opengl-automation-env.sh',
                     'tools/automation/BoxedWineRunner/filesystem.properties',
                     'tools/testing/wine/wineGraphicsBrowser.py',
                     'tools/buildWine/webgl_build_identity.py'
@@ -234,8 +237,8 @@ void runDistributedEmscriptenAutomation() {
                     // One executor reserves this machine for the entire demo.
                     // Its four target branches share this node, with no further
                     // executor requests that could deadlock a one-executor agent.
-                    // Some four-browser groups exceed the 16 GB ARM worker's
-                    // memory. Keep their targets parallel on an eligible host.
+                    // Memory-heavy demos may serialize their targets on selected
+                    // workers while retaining one executor for the whole group.
                     node(agentLabels[caseApp] ?: 'emscripten') {
                         ws("${env.WORKSPACE}@EmscriptenApps") {
                             unstash 'emscripten-app-harness'
@@ -268,6 +271,7 @@ void runDistributedEmscriptenAutomation() {
                                                     timeout(time: 150, unit: 'MINUTES') {
                                                         sh '''#!/bin/bash
                                                             set -euo pipefail
+                                                            source tools/jenkins/opengl-automation-env.sh
                                                             python3 tools/jenkins/run_emscripten_automation.py \
                                                                 --prepared \
                                                                 --target "$BOXEDWINE_AUTOMATION_TARGET" \
@@ -284,7 +288,13 @@ void runDistributedEmscriptenAutomation() {
                                     }
                                 }
                             }
-                            parallel cases
+                            def serialLabels = appSettings[caseApp]?.sequential_labels ?: []
+                            if (serialLabels.any { env.NODE_LABELS.split(' ').contains(it) }) {
+                                echo "Running ${caseApp} targets sequentially on ${env.NODE_NAME}"
+                                cases.each { caseName, runCase -> runCase() }
+                            } else {
+                                parallel cases
+                            }
                         }
                     }
                 }
@@ -465,9 +475,10 @@ pipeline {
                         sh 'java tools/automation/BoxedWineRunner/Build.java tools/automation/BoxedWineRunner automation-runner/bin/BoxedWineRunner.jar --test'
                         script {
                             writeFile file: 'automation-runner/filesystem.properties', text: readFile('tools/automation/BoxedWineRunner/filesystem.properties')
+                            writeFile file: 'automation-runner/opengl-automation-env.sh', text: readFile('tools/jenkins/opengl-automation-env.sh')
                         }
                         dir('automation-runner') {
-                            stash includes: 'bin/BoxedWineRunner.jar,filesystem.properties', name: 'automationRunner'
+                            stash includes: 'bin/BoxedWineRunner.jar,filesystem.properties,opengl-automation-env.sh', name: 'automationRunner'
                         }
                     }
                 }
@@ -771,9 +782,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation50.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation51.zip
                                 rm -rf automation
-                                unzip automation50.zip
+                                unzip automation51.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -783,8 +794,9 @@ pipeline {
                                 killall -9 boxedwine || true
                             '''
                             retry(3) {
-                                sh '''
-                                    java -jar bin/BoxedWineRunner.jar -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/x64/portable/CommandLine/boxedwine\" -nosound -novideo
+                                sh '''#!/bin/bash
+                                    source ./opengl-automation-env.sh
+                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-intel -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/x64/portable/CommandLine/boxedwine\" -nosound -novideo
                                 '''
                             }
                             retryCinebench('Cinebench-Linux-x64') {
@@ -808,9 +820,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation50.zip https://boxedwine.org/v2/1/automation50.zip --output automation50.zip
+                                curl -z automation51.zip https://boxedwine.org/v2/1/automation51.zip --output automation51.zip
                                 rm -rf automation
-                                unzip automation50.zip
+                                unzip automation51.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -826,7 +838,7 @@ pipeline {
                             script { prepareNativeAutomationFilesystem() }
                             retry(3) {
                                 sh '''#!/bin/bash    
-                                    java -jar bin/BoxedWineRunner.jar -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
+                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
                                 '''
                             }
                             retryCinebench('Cinebench-MacOSX') {
@@ -850,9 +862,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation50.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation51.zip
                                 rm -rf automation
-                                unzip automation50.zip
+                                unzip automation51.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -863,7 +875,8 @@ pipeline {
                             '''
                             retry(3) {
                                 sh '''#!/bin/bash
-                                    java -jar bin/BoxedWineRunner.jar -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
+                                    source ./opengl-automation-env.sh
+                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
                                 '''
                             }
                             retryCinebench('Cinebench-Linux-Arm64') {
@@ -886,9 +899,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation50.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation51.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            unzip automation50.zip
+                            unzip automation51.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -900,7 +913,7 @@ pipeline {
                             }
                             retry(3) {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -graphics-profile native-intel -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
                                 '''
                             }
                             retryCinebench('Cinebench-Win64') {
@@ -910,7 +923,7 @@ pipeline {
                             }
                             retry(3) {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -graphics-profile native-intel -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
                                 '''
                             }
                             stash includes: 'perfScripts/cinebench/cinebench/perf*.csv', name: 'windowsPerf'
@@ -928,9 +941,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation50.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation51.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            tar -xf automation50.zip
+                            tar -xf automation51.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -942,7 +955,7 @@ pipeline {
                             }
                             retry(3) {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -graphics-profile native-adreno -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
                                 '''
                             }
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-WinArm64.csv', name: 'windowsARM64Perf'

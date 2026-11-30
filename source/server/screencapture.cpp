@@ -20,7 +20,7 @@
 #include "screencapture.h"
 #include "encoding.h"
 
-#ifdef BOXEDWINE_LOCAL_SERVER
+#ifdef BOXEDWINE_SCREEN_CAPTURE
 
 std::atomic<bool> ScreenCapture::enabled(false);
 
@@ -70,6 +70,7 @@ namespace {
     bool hashValid = false;
 
     std::atomic<U32> demandUntil(0);
+    std::atomic<bool> singleFrameDemand(false);
     std::atomic<U32> lastGlRead(0);
     std::atomic<U32> lastGlSwap(0);
     std::atomic<bool> glSwapSeen(false);
@@ -131,6 +132,7 @@ namespace {
         }
         frame.width = currentWidth;
         frame.height = currentHeight;
+        frame.hasGl = gl.valid;
         frame.changeSeq = changeSeq;
         frame.hash = hash;
         frame.changedAt = changedAt;
@@ -195,17 +197,18 @@ bool ScreenCapture::onGlSwap() {
     U32 now = KSystem::getMilliesSinceStart();
     lastGlSwap = now;
     glSwapSeen = true;
-    if (!timeBefore(now, demandUntil)) {
+    if (!timeBefore(now, demandUntil) && !singleFrameDemand) {
         return false;
     }
     if (now - lastGlRead < GL_READ_INTERVAL_MS) {
         return false;
     }
     lastGlRead = now;
+    singleFrameDemand = false;
     return true;
 }
 
-void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows) {
+void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba) {
     if (!enabled || !width || !height) {
         return;
     }
@@ -221,7 +224,8 @@ void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 wid
         const U32* src = (const U32*)(rows + (size_t)(height - 1 - y) * width * 4);
         U32* dst = &gl.pixels[(size_t)y * width];
         for (U32 x = 0; x < width; x++) {
-            dst[x] = src[x] & 0xFFFFFF;
+            U32 pixel = src[x];
+            dst[x] = rgba ? ((pixel & 0xFF) << 16) | (pixel & 0xFF00) | ((pixel >> 16) & 0xFF) : pixel & 0xFFFFFF;
         }
     }
     glFrames++;
@@ -260,8 +264,7 @@ static void waitForFreshGlFrame(std::unique_lock<std::mutex>& lock) {
     });
 }
 
-bool ScreenCapture::getFrame(Frame& frame, bool freshGl) {
-    noteDemand();
+static bool copyFrame(ScreenCapture::Frame& frame, bool freshGl) {
     std::unique_lock<std::mutex> lock(mutex);
     if (freshGl) {
         waitForFreshGlFrame(lock);
@@ -273,6 +276,16 @@ bool ScreenCapture::getFrame(Frame& frame, bool freshGl) {
     frame.pixels.resize(current.size() * 4);
     memcpy(frame.pixels.data(), current.data(), frame.pixels.size());
     return true;
+}
+
+bool ScreenCapture::getFrame(Frame& frame, bool freshGl) {
+    noteDemand();
+    return copyFrame(frame, freshGl);
+}
+
+bool ScreenCapture::getFrameOnce(Frame& frame) {
+    singleFrameDemand = true;
+    return copyFrame(frame, false);
 }
 
 bool ScreenCapture::getInfo(Frame& frame, bool freshGl) {
@@ -309,6 +322,7 @@ U64 ScreenCapture::presentCount() {
 
 void ScreenCapture::reset() {
     std::lock_guard<std::mutex> lock(mutex);
+    singleFrameDemand = false;
     work.clear();
     workWidth = workHeight = 0;
     gdi.clear();

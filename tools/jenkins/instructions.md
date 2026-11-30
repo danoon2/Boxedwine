@@ -1,11 +1,12 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation50.zip`. Its URL, size, and SHA-256 are
+from the apps and scripts in `automation51.zip`. Its URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
-download and applies the existing GDI renderer settings to each
-writable test root. The downloaded ZIP is unchanged. See the
+download and applies the existing GDI renderer settings to each 2D test's
+writable root. OpenGL demos retain the filesystem's original graphics settings.
+The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
@@ -14,7 +15,7 @@ and uses the same full Wine filesystem pin as native automation. The full root
 includes Gecko and file associations needed by recorded installer flows (for
 example Caesar III's browser bookmarks page). The browser preparer repackages
 each app's files, recordings and captures into an overlay and applies the native
-runner's GDI registry settings. App executables, recordings, and screenshot
+runner's GDI registry settings for 2D apps. App executables, recordings, and screenshot
 references are copied byte-for-byte from the archive, including the installer
 fixes described below. Native and browser automation use the same packaged files.
 
@@ -52,14 +53,16 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs all 21 app tests in
-`automation50.zip` across the four recorder-enabled browser targets: ST, MT,
+`run_emscripten_automation.py` runs all 22 app tests in
+`automation51.zip` across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
 affinity and environment overrides. Like the browser launcher's GDI preset, it
 sets `WINE_D3D_CONFIG=webgl=0,webgl_glsl_es=0` so Wine allows the
-native suite's paletted display modes. It downloads and verifies the bundle and
+native suite's paletted display modes. Movies selects the WebGL profile instead,
+uses a hidden SDL window, and runs playback from its unchanged installed overlay.
+It downloads and verifies the bundle and
 full Wine ZIP using the pinned size and SHA-256 before preparing local overlays.
 
 Each app attempt gets a fresh headless Chrome profile and one tab. Its phases
@@ -194,6 +197,14 @@ unchanged. Native Win32/Win64 probes measured both 100 ms and 1000 ms presses
 and rejected zero, out-of-range and nonnumeric values with exit code 99.
 Recorded mouse, recovery mouse and keyboard checks at 100 ms also passed on
 all four browser targets.
+
+`TIMEOUT=seconds` changes the deadline for subsequent playback commands. The
+default is 300 seconds; accepted values are 1 through 3600. Use it for a measured
+slow loading checkpoint, then restore `TIMEOUT=300` afterward. It does not skip
+screenshots or change the success exit code. The outer Jenkins/browser timeout
+must also allow the complete phase to finish. Native probes checked a one-second
+deadline and rejected zero, negative, excessive, empty and malformed values with
+exit code 99.
 
 The F16 recording uses 100 ms presses only for the two back-menu transitions
 after flight, then restores 1000 ms. Jenkins build 3's Linux x64 and Mac
@@ -532,21 +543,25 @@ an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
 Jenkins builds the four recorder runtimes once on `emscripten && linux64`, then
-releases that executor and queues the 21 demos on the `emscripten` label. The
-next free eligible agent takes one demo and runs its four targets concurrently on that
+releases that executor and queues the 22 demos on the `emscripten` label. The
+next free eligible agent takes one demo and normally runs its four targets concurrently on that
 same machine. The Linux x64, Linux ARM64 and Mac agents each have **one executor**;
 keep this setting so each machine runs at most one demo group (four browsers).
 The target branches reuse the demo's executor rather than requesting more.
 Once all four targets finish, the machine takes the next queued demo.
 Installation, playback and any clean retries stay together within each target.
 Ordinary target or preparation failures mark the build failed while the other
-targets and demos continue; a user abort stops the run.
+targets and demos continue; a user abort stops the run. Movies is pinned to
+`emscripten && linuxArm64`; its `sequential_labels: ["linuxArm64"]` setting runs
+ST, MT, ST JIT and MT JIT in order within the reserved executor. The next target
+starts only after the previous browser and profile have been cleaned up. The
+suite now contains 88 browser cases.
 
 The manifest's optional `agent_labels` map constrains individual demo groups.
 Firefight and Deadlock select `emscripten && (linux64 || macArmv8)`: the current Linux x64
 worker has 64 GB RAM and the Mac has 24 GB, while the ARM Linux worker has 16 GB
 and exhausted both RAM and its 8 GB swap during these groups. All four targets
-still run in parallel on the selected worker. The other 19 demos remain eligible for
+still run in parallel on the selected worker. The 19 ordinary demos remain eligible for
 all three workers. Review this expression when adding or resizing workers;
 it describes the current machines' memory capacity, not a CPU architecture
 requirement of the demo.
@@ -1986,3 +2001,73 @@ also confirmed native gameplay. Multiplayer and native macOS/Linux gameplay
 are untested. The web thumbnail is the native gameplay scene selected by the
 user on November 15, 2026. Jenkins, the local demo site and the homepage demo
 catalogue use that image. No engine or filesystem change is required.
+
+### The Movies: OpenGL automation qualification
+
+Local qualification on November 29, 2026 passed playback in all four browser
+targets (ST, MT, ST JIT and MT JIT) on Windows/NVIDIA, Linux x64/Intel, Linux
+ARM64/Asahi and macOS/Metal: 16 successful cases, each with retries disabled.
+The recording starts a fresh studio, checks a static 100x105 crop of its 3D
+facade, pauses, returns to the menu and quits normally with exit code 111.
+It does not test extended gameplay or sound. The original installer, installed
+game files and revision 48 Wine filesystem are unchanged.
+
+The facade needs references selected by graphics backend/GPU. All four browser
+modes on a host use the same reference; Metal and Asahi WebGL also share one.
+Native Windows and Linux Intel output share a separate reference. Keep the
+existing image comparison tolerance: selecting the correct reference resolves
+the observed rendering differences without relaxing the assertion.
+
+The official runner selects Wine's WebGL profile, `-hideWindow`,
+1024x768 at 32 bpp, `-nosound` and `-forceRelativeMouse`. Browser playback uses
+`TIMEOUT=900` per command and an 1800-second outer phase limit. ST took about
+19 minutes on Windows and 16 minutes on Linux ARM64. Escape recovery skips the
+intro while waiting for the first menu, and stops as soon as that menu matches.
+The default timeout for other recordings remains 300 seconds.
+
+On Linux, the tested headless Chrome command needs `--enable-gpu --use-gl=angle
+--use-angle=gl` plus access to the desktop's `DISPLAY` and `XAUTHORITY`.
+Without that setup, Chrome selected SwiftShader and timed out during the intro.
+Serialize this demo's browser targets on the 16 GB ARM worker: running four at
+once exhausted memory and caused the kernel to kill a browser.
+
+Native installer/playback passed locally on Win32 and Win64. Playback from the
+original installed overlay also passed on the Windows Intel and Adreno workers
+and native Linux x64 and ARM64. Native macOS ARM64 also passed in the logged-in
+Jenkins account and shares the Asahi reference. The Adreno recording uses Escape recovery for
+an intermittent intro timeout, retaining its existing facade reference; it
+passed twice with fresh roots after that change.
+Windows tests must run in an interactive desktop session; the SSH service's
+session 0 did not provide usable OpenGL. macOS must run under the logged-in
+desktop account: SSH as another user failed before rendering (`CGL` invalid
+display; SDL reported no displays). Access to the Jenkins desktop account
+resolved that environment issue without an engine or reference-image change.
+
+Engine fixes cover GL framebuffer capture for recording/playback, WebGL RGBA
+readback, browser GL initialization, MT OffscreenCanvas, Linux window-capable
+pixel formats, and orderly SDL/GL shutdown before Emscripten exits. Playback
+requests individual GL readbacks instead of keeping continuous capture active.
+Windows Chrome profile cleanup allows up to 30 seconds for child processes to
+release cache handles; persistent cleanup failures still fail the run.
+
+`automation51.zip` adds Movies and preserves all 21 existing demos byte-for-byte.
+It embeds the unchanged `the-movies-demo-overlay.zip` as `files/game.zip` and
+includes the tested scripts/images under `profiles/`. Native launchers select
+`-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
+`native-nvidia`; a missing profile fails rather than falling back to another
+GPU's reference. The Java runner mounts the installed overlay and uses a fresh
+writable root for each attempt. Browser preparation expands that same original
+overlay without patching it, selects the host's profile from the manifest, and
+verifies the selection when reusing its cache. For a different qualified browser
+GPU, set `BOXEDWINE_AUTOMATION_GRAPHICS_PROFILE` before both preparation and runs.
+
+Source `tools/jenkins/opengl-automation-env.sh` on Linux before local tests. It
+uses the existing display and authority when supplied, otherwise the desktop's
+`:0`, `~/.Xauthority` or single KDE `xauth_*` file. The browser command enables
+hardware ANGLE only for OpenGL apps on Linux. Store large qualification caches
+on disk: Fedora's memory-backed `/tmp` also enforces a per-user quota.
+
+The archive records the original qualification in `provenance/movies51.json`.
+Detailed local evidence is under `tmp/movies-automation/qualification/` and
+`tmp/movies-automation/release51/`. The Movies change requires the matching
+runtime's GL capture and `TIMEOUT` support and the current Java/browser runners.

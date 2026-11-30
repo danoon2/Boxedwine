@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
+import io
 from http.client import HTTPConnection, IncompleteRead
 import json
 from pathlib import Path
@@ -18,6 +19,44 @@ import run_emscripten_automation as runner
 
 
 class AutomationTests(unittest.TestCase):
+    def test_gl_overlay_preserves_game_and_selects_packaged_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            game = io.BytesIO()
+            with zipfile.ZipFile(game, 'w') as z:
+                z.writestr('home/username/.wine/drive_c/game.exe', b'original-game')
+                z.writestr('home/username/.wine/drive_c/SaveGame/', b'')
+            with zipfile.ZipFile(cache / 'automation-assets.zip', 'w') as z:
+                z.writestr('automation/scripts/app/files/game.zip', game.getvalue())
+                z.writestr('automation/scripts/app/automation.properties', 'graphics=opengl\n')
+                z.writestr('automation/scripts/app/Play.txt', '/files\ngame.exe\n-forceRelativeMouse\n-resolution\n1024x768\n')
+                z.writestr('automation/scripts/app/profiles/test-gl/play/script.txt', 'DONE\n')
+            with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
+                z.writestr('home/username/.wine/user.reg', 'original registry')
+            manifest = dict(assets={}, filesystem={}, apps=['app'], app_settings={'app':
+                dict(graphics='opengl', overlay='files/game.zip', profiles={'linux-x86_64': 'test-gl', 'linux-aarch64': 'other-gl'})})
+            with patch.object(runner.sys, 'platform', 'linux'), patch.object(runner.platform, 'machine', return_value='x86_64'), \
+                    patch.dict(runner.os.environ, {}, clear=True), patch.object(runner, 'download'):
+                launches = runner.prepare(cache, manifest)
+                launch, = launches['app']
+                self.assertEqual(launch['script'], '/automation/profiles/test-gl/play/script.txt')
+                self.assertEqual(launch['graphics'], 'opengl')
+                self.assertEqual(launch['options'][0], '-forceRelativeMouse')
+                self.assertEqual(runner.read_prepared(cache, manifest), launches)
+                with patch.object(runner.platform, 'machine', return_value='aarch64'), self.assertRaisesRegex(ValueError, 'graphics profiles'):
+                    runner.read_prepared(cache, manifest)
+            with zipfile.ZipFile(cache / 'app.zip') as z:
+                self.assertEqual(z.read('home/username/.wine/drive_c/game.exe'), b'original-game')
+                self.assertTrue(z.getinfo('home/username/.wine/drive_c/SaveGame/').is_dir())
+                self.assertNotIn('home/username/.wine/user.reg', z.namelist())
+                self.assertNotIn('files/game.zip', z.namelist())
+
+    def test_hardware_gpu_flags_are_limited_to_linux_gl_apps(self):
+        with patch.object(runner, 'build_chrome_command', return_value=['chrome', 'url']), patch.object(runner.sys, 'platform', 'linux'):
+            self.assertEqual(runner.automation_browser_command(None, None, 'url', 'gdi'), ['chrome', 'url'])
+            self.assertEqual(runner.automation_browser_command(None, None, 'url', 'opengl'),
+                             ['chrome', '--enable-gpu', '--use-gl=angle', '--use-angle=gl', 'url'])
+
     @contextmanager
     def phase_server(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -169,7 +208,9 @@ class AutomationTests(unittest.TestCase):
                 # still closing its cache after taskkill returned.
                 with self.assertRaises(PermissionError):
                     (path / 'chrome-cache-journal').unlink()
-                release = threading.Timer(0.5, handle.close)
+                # Large 3D runs can retain cache handles beyond the former
+                # five-second cleanup budget even after gameplay has passed.
+                release = threading.Timer(6, handle.close)
                 release.start()
             self.assertFalse(path.exists())
         finally:
@@ -181,7 +222,7 @@ class AutomationTests(unittest.TestCase):
         profile.cleanup.side_effect = PermissionError('profile still locked')
         with patch.object(runner.tempfile, 'TemporaryDirectory', return_value=profile), \
                 patch.object(runner.sys, 'platform', 'win32'), \
-                patch.object(runner.time, 'monotonic', side_effect=[0, 6]):
+                patch.object(runner.time, 'monotonic', side_effect=[0, runner.PROFILE_CLEANUP_TIMEOUT_SECONDS + 1]):
             with self.assertRaisesRegex(PermissionError, 'profile still locked'):
                 with runner.browser_profile():
                     pass

@@ -14,6 +14,23 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in `automation42.zip`.
 Recordings and screenshot references come directly from the asset bundle.
 
+## OpenGL recordings
+
+`automation51.zip` adds Movies. Its `automation.properties` selects
+`graphics=opengl` and `overlay=files/game.zip`. The runner mounts that unchanged
+installed overlay, retains the pinned filesystem's original GL settings instead
+of copying the GDI test registry, and uses a hidden window for native OpenGL.
+Each attempt still receives a fresh writable root.
+
+Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
+`native-nvidia` before the filesystem argument to select the packaged
+`profiles/<name>/play` recording. NVIDIA is the local default. Jenkins explicitly
+selects Intel for Windows x86/x64 and Linux x64, Adreno for Windows ARM64, and
+Asahi for Linux ARM64 and macOS ARM64, which share that reference image.
+Missing GL recordings fail; ordinary GDI recordings keep their existing paths.
+Linux runs also source `tools/jenkins/opengl-automation-env.sh` for desktop GL
+access; the helper is included in Jenkins' runner stash.
+
 ## Native filesystem
 
 Native automation downloads the **full** filesystem pinned by URL, byte count,

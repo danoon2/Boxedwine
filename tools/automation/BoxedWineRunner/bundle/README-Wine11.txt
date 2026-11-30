@@ -18,16 +18,25 @@ preserves the source settings and applies these existing automation presets:
   "DirectDrawRenderer"="gdi"
   "renderer"="gdi"
 
-The runner seeds every fresh test root with that registry, including retries.
+The runner seeds every fresh 2D test root with that registry, including retries.
+OpenGL recordings retain the filesystem's original graphics settings and use
+a hidden window. Movies mounts its unchanged installed overlay and chooses a
+packaged GPU-specific recording; it still receives a fresh writable root.
 No mouse override is added. A failed download or hash check stops the launcher.
 
 Windows (Java in PATH):
-  runAll.bat C:\path\to\Boxedwine.exe
+  runAll.bat C:\path\to\Boxedwine.exe native-intel
   runCinebench.bat C:\path\to\Boxedwine.exe
 
 Linux/macOS (Java in PATH):
-  bash runall.sh /path/to/boxedwine
+  bash runall.sh /path/to/boxedwine native-asahi
   bash runCinebench.sh /path/to/boxedwine
+
+The optional second runAll argument selects Movies' graphics reference:
+native-intel for the qualified Windows/Linux Intel workers, native-adreno for
+Windows ARM64, native-asahi for Linux ARM64 and macOS ARM64, or native-nvidia
+for the local Windows NVIDIA machine (default). It does not change 2D tests.
+Run in the desktop account; Linux also needs its DISPLAY and XAUTHORITY.
 
 Jenkins supplies its own Boxedwine build, rebuilt Java runner, and current
 filesystem.properties from the checkout. It downloads the full filesystem

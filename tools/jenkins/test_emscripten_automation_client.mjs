@@ -158,3 +158,12 @@ test('native options and argv retain boundaries', () => {
         '-nosound', '-novideo', '/bin/wine', 'setup.exe', 'with spaces',
     ]);
 });
+
+test('OpenGL apps enable Wine WebGL and retain the SDL window', () => {
+    const h = harness();
+    h.context.AUTOMATION_CONFIG.graphics = 'opengl';
+    const args = Array.from(h.context.getEmulatorParams());
+    assert.ok(args.includes('WINE_D3D_CONFIG=webgl=1,webgl_glsl_es=1'));
+    assert.ok(args.includes('-hideWindow'));
+    assert.ok(!args.includes('-novideo'));
+});
