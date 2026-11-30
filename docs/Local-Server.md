@@ -2,9 +2,10 @@
 
 The local server is available only in automation builds, compiled with
 `BOXEDWINE_AUTOMATION`. Normal builds, including the Mac App Store runtime, omit
-the server, capture code and `-localServer` option. `BOXEDWINE_RECORDER` alone
-does not enable the server. Automation builds still require `-localServer` at
-runtime; building them does not start a listener.
+the server and `-localServer` option. Builds with `BOXEDWINE_RECORDER` retain
+screen capture and PNG encoding for screenshot comparisons, including OpenGL,
+but that flag alone does not enable the server. Automation builds still require
+`-localServer` at runtime; building them does not start a listener.
 
 ## Building
 
