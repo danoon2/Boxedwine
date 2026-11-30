@@ -1094,6 +1094,29 @@ Run artifacts are retained at:
 
 ## Development checks
 
+`glContextShutdown.c` is a focused browser teardown regression. Build its
+32-bit Windows executable with MinGW:
+
+```sh
+i686-w64-mingw32-gcc -O2 tools/testing/wine/glContextShutdown.c -o glContextShutdown.exe -lopengl32 -lgdi32
+```
+
+Run it under Wine in an OpenGL browser automation phase with a recording
+containing `VERSION=3` and `DONE`. Check both its `two live contexts` output
+and the phase result: exit code 111, no browser errors, and successful
+filesystem synchronization. The output alone does not test backend shutdown.
+Before the fix, the JIT runtime reached the output and then aborted in the
+second `GL.deleteContext` call during `KOpenGLSdl` destruction. The focused
+probe passes on ST, MT, JIT and MTJIT after context-handle deduplication.
+
+World of Goo exposed a separate MT presentation/input issue: WineD3D's
+hidden helper context became the input window between a button press and
+release. Browser GL windows now become visible on swap, so binding or
+flushing a helper does not select it for presentation. Full original-demo
+install/play/exit recordings passed Win32, Win64 and all four browser targets
+without retries after this change and the shutdown fix. These recordings
+also allow one second for hover feedback before pressing a button.
+
 ```powershell
 python -m unittest tools/testing/wine/tests/test_run_wine_graphics_tests.py -v
 python -m unittest tools/testing/wine/tests/test_run_wine_graphics_integration.py -v

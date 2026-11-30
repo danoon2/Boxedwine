@@ -59,6 +59,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5_webgl.h>
 #include <string>
+#include <unordered_set>
 #endif
 
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_WEBGL_COUNTERS)
@@ -358,11 +359,10 @@ static void resizeWebGLCanvas(SDL_Window* window, U32 cx, U32 cy) {
 }
 
 static bool deferGlWindowShowUntilSwap() {
-#ifdef BOXEDWINE_MULTI_THREADED
-    return false;
-#else
+    // WineD3D also binds hidden resource/probe windows on its worker threads.
+    // Binding or flushing those contexts must not redirect presentation/input
+    // away from the window whose frame is actually visible in the browser.
     return true;
-#endif
 }
 
 static bool useDirectEmscriptenWebGLContext(U32 width, U32 height, const XWindowPtr& wnd) {
@@ -605,9 +605,19 @@ KOpenGLSdl::~KOpenGLSdl() {
 #endif
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
+#ifdef __EMSCRIPTEN__
+        std::unordered_set<SDL_GLContext> deletedContexts;
+#endif
         for (auto& context : contextsById) {
 #ifdef __APPLE__
             macOpenGLDestroyContext(context.value->context);
+#elif defined(__EMSCRIPTEN__)
+            // SDL's Emscripten EGL shim returns the same opaque handle for
+            // multiple guest contexts. A second delete dereferences the
+            // already-cleared WebGL record and aborts normal guest shutdown.
+            if (deletedContexts.insert(context.value->context).second) {
+                BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DeleteContext(context.value->context));
+            }
 #else
             BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DeleteContext(context.value->context));
 #endif
