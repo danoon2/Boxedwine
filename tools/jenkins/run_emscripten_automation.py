@@ -112,7 +112,7 @@ def parse_launch(text, app, phase):
         options, args = options[:index], options[index + 1:]
     # Fail closed when the native runner gains options this harness has not
     # qualified. Pass these through verbatim, including affinity and overrides.
-    allowed = {'-resolution', '-bpp', '-cpuAffinity', '-env'}
+    allowed = {'-resolution', '-bpp', '-cpuAffinity', '-env', '-ddrawOverride'}
     index = 0
     while index < len(options):
         if options[index] == '-forceRelativeMouse':

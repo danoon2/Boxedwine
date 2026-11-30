@@ -29,7 +29,7 @@ class AutomationTests(unittest.TestCase):
             with zipfile.ZipFile(cache / 'automation-assets.zip', 'w') as z:
                 z.writestr('automation/scripts/app/files/game.zip', game.getvalue())
                 z.writestr('automation/scripts/app/automation.properties', 'graphics=opengl\n')
-                z.writestr('automation/scripts/app/Play.txt', '/files\ngame.exe\n-forceRelativeMouse\n-resolution\n1024x768\n')
+                z.writestr('automation/scripts/app/Play.txt', '/files\ngame.exe\n-forceRelativeMouse\n-resolution\n1024x768\n-ddrawOverride\n/files\n')
                 z.writestr('automation/scripts/app/profiles/test-gl/play/script.txt', 'DONE\n')
             with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
                 z.writestr('home/username/.wine/user.reg', 'original registry')
@@ -43,6 +43,7 @@ class AutomationTests(unittest.TestCase):
                 self.assertEqual(launch['graphics'], 'opengl')
                 self.assertIs(launch['webgl_thread_canvas'], False)
                 self.assertEqual(launch['options'][0], '-forceRelativeMouse')
+                self.assertEqual(launch['options'][-2:], ['-ddrawOverride', '/files'])
                 self.assertEqual(runner.read_prepared(cache, manifest), launches)
                 with patch.object(runner.platform, 'machine', return_value='aarch64'), self.assertRaisesRegex(ValueError, 'graphics profiles'):
                     runner.read_prepared(cache, manifest)

@@ -721,9 +721,9 @@ bool StartUpArgs::apply() {
             Fs::addFileNode(parent->path + "/" + pName, webglParent->path + "/" + pName, webglParent->nativePath + "/" + pName, false, parent);
         }
     }
-#else
+#endif
     if (!this->ddrawOverridePath.isEmpty()) {
-        envValues.push_back(B("WINEDLLOVERRIDES=ddraw=n,b"));
+        addWineDllOverrides(envValues, "ddraw=n,b");
         std::shared_ptr<FsNode> parent = Fs::getNodeFromLocalPath(BString::empty, this->ddrawOverridePath, true);
         if (!parent) {
             klog_fmt("-ddrawOverride %s not found", this->ddrawOverridePath.c_str());
@@ -734,9 +734,13 @@ bool StartUpArgs::apply() {
         }
         if (parent && ddrawParent) {
             Fs::addFileNode(this->ddrawOverridePath + "/ddraw.dll", B("/home/username/.wine/drive_c/ddraw/ddraw.dll"), ddrawParent->nativePath.stringByApppendingPath("ddraw.dll"), false, parent);
-            Fs::addFileNode(this->ddrawOverridePath + "/ddraw.ini", B("/home/username/.wine/drive_c/ddraw/ddraw.ini"), ddrawParent->nativePath.stringByApppendingPath("ddraw.ini"), false, parent);
+            // Keep an app's renderer and timing settings when it supplies them.
+            if (!Fs::getNodeFromLocalPath(BString::empty, this->ddrawOverridePath + "/ddraw.ini", true)) {
+                Fs::addFileNode(this->ddrawOverridePath + "/ddraw.ini", B("/home/username/.wine/drive_c/ddraw/ddraw.ini"), ddrawParent->nativePath.stringByApppendingPath("ddraw.ini"), false, parent);
+            }
         }
     }
+#ifndef __EMSCRIPTEN__
     if (this->enableDXVK) {
         envValues.push_back(B("DXVK_LOG_LEVEL=warn"));
         addWineDllOverrides(envValues, "d3d11,d3d10core,d3d9,d3d8,dxgi=n,b");
