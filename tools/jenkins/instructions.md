@@ -2193,3 +2193,55 @@ setting: worker-owned canvases stall before its first intro. With the shared
 context and corrected guest-thread selection, its original installer and
 playback pass all four browser targets without retries. Other apps retain
 the default context mode.
+
+## World of Goo, Diablo II and Settlers IV (automation54)
+
+`automation54.zip` adds these three original catalog demos, bringing the suite
+to 33 apps and 132 browser cases. Native Jenkins runs 204 cases across its six
+platforms, including the separate Cinebench benchmark. All three use
+`graphics=opengl`; Settlers IV also selects the shared browser context described
+above. Native recordings passed on every worker using the same reference pixels.
+
+World of Goo installs the original demo, creates a player, opens the first
+chapter and level, drags a goo ball, returns through the menus, and exits.
+Hover waits and 300 ms presses let the game's button feedback settle. Its
+browser run requires the hidden-helper-window and aliased-context shutdown
+fixes described in the graphics testing guide.
+
+Diablo II installs the original demo, runs its video test and chooses DirectDraw,
+creates a character, enters the game, opens the inventory, moves the equipped
+weapon into the backpack, and saves/exits. Its installer path check excludes
+the list of drive letters, which differs between native and browser prefixes.
+The retained title/prompt pixels match the earlier failed browser captures
+exactly. Gameplay uses the worker-canvas resize fix when changing resolution.
+
+Settlers IV installs the original demo, declines the optional software, starts
+the tutorial, checks its first two lessons, ends the game, and exits. Its slow
+installer checkpoint allows 600 seconds; the remaining checkpoints retain the
+300-second limit. The browser uses the original installer, not an installed
+replacement package.
+
+RCT1's Mac MT retry in build 22 reached the completed installer, but its
+self-extractor remained above the middle of the completion reference. Clicking
+the completion title activated the window without removing that obstruction;
+clicking Cancel was also ineffective. The final check uses the original
+Uninstall/Exit-button crop at `(362,414)`, size `282x22`. Every retained pixel
+matches both failed screenshots exactly. The recording still closes the
+completed installer with Exit and requires normal shutdown. No recovery clicks
+are included. Both native Windows targets, all four browser targets, and three
+fresh Mac MT install/play runs passed on their first attempts.
+
+The release contains 24 passing local cases for these four recordings, plus
+six native worker runs for each new demo and the three Mac RCT1 repeats. Its
+provenance is `automation/provenance/catalog54.json`. Every automation53 entry
+is preserved byte-for-byte except RCT1's installer script and cropped reference.
+Original demo executables and DLLs are unchanged; the Wine filesystem stays at
+version 48.
+
+Build 22 completed all 186 native and 120 browser cases from automation53.
+Besides the corrected RCT1 retry, native Win64 retried F16 once with the known
+`0x00567e06` mixer NULL read. Cinebench also retried once: its report identifies
+an access violation at `0x005c29a3` in `RayMPThread` while rendering `cpu.c4d`.
+The later `0x4603873a` exception is not the original reported fault. The
+Cinebench cause remains under investigation; a crash in the demo's address
+range alone does not establish a demo defect.

@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation53.zip",
-    "size": 1159880530,
-    "sha256": "d5e398ae950efc7439bf45a7342ab9ab88b34de6f93e7378a7bdbd032eb849f0"
+    "url": "https://boxedwine.org/v2/1/automation54.zip",
+    "size": 1431162884,
+    "sha256": "a1a0cbc7e49566600db0c96b7e3e3f3c4f658b0f8cb74136bcca25e0f67424bd"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
@@ -29,6 +29,16 @@
         "darwin-arm64": "webgl-metal-agx",
         "win32": "webgl-d3d11"
       }
+    },
+    "worldofgoo": {
+      "graphics": "opengl"
+    },
+    "diablo2": {
+      "graphics": "opengl"
+    },
+    "settlers4": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
     }
   },
   "apps": [
@@ -41,6 +51,7 @@
     "contraptions",
     "daytona",
     "deadlock",
+    "diablo2",
     "drowned",
     "f16",
     "f22",
@@ -55,12 +66,14 @@
     "rct1",
     "realdeal",
     "rtc2",
+    "settlers4",
     "simcity",
     "simtower",
     "spherejongg",
     "swgb",
     "tropico",
     "winroids",
-    "wintrek"
+    "wintrek",
+    "worldofgoo"
   ]
 }
