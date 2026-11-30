@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation52.zip",
-    "sha256": "a05d2c919193a86fc76520ec504283c5b4244f88d420cedd82f7114cfd8e07a0",
-    "size": 959181996
+    "url": "https://boxedwine.org/v2/1/automation53.zip",
+    "size": 1159880530,
+    "sha256": "d5e398ae950efc7439bf45a7342ab9ab88b34de6f93e7378a7bdbd032eb849f0"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
@@ -52,12 +52,14 @@
     "norse",
     "opentdd",
     "pharaoh",
+    "rct1",
     "realdeal",
     "rtc2",
     "simcity",
     "simtower",
     "spherejongg",
     "swgb",
+    "tropico",
     "winroids",
     "wintrek"
   ]
