@@ -790,6 +790,11 @@ void testNativeThreadAffinity() {
         testFail("could not read the test process CPU mask");
         return;
     }
+    GROUP_AFFINITY launcherAffinity = {};
+    if (!GetThreadGroupAffinity(GetCurrentThread(), &launcherAffinity)) {
+        testFail("could not read the launcher CPU mask");
+        return;
+    }
     auto expectedMask = [&](U32 count) {
         DWORD_PTR mask = count ? 0 : available;
         U32 selected = 0;
@@ -818,11 +823,22 @@ void testNativeThreadAffinity() {
         selfPassed = checkMask(GetCurrentThread(), 1);
         KThread::setCurrentThread(nullptr);
     };
-    S32 result = platformStartThread(child, [](void* arg) -> void* {
-        threadStartTestEntry(static_cast<CPU*>(arg));
-        return nullptr;
-    });
-    bool passed = result == 0;
+    S32 result;
+    {
+        // Initial process launch selects the guest for memory setup before
+        // starting its host thread. TLS selection is not host-thread identity.
+        ChangeThread selected(child);
+        result = platformStartThread(child, [](void* arg) -> void* {
+            threadStartTestEntry(static_cast<CPU*>(arg));
+            return nullptr;
+        });
+    }
+    GROUP_AFFINITY launcherAfter = {};
+    bool launcherUnchanged = GetThreadGroupAffinity(GetCurrentThread(), &launcherAfter) &&
+        launcherAfter.Group == launcherAffinity.Group && launcherAfter.Mask == launcherAffinity.Mask;
+    // Restore even on failure so a regression cannot pin the unit-test worker.
+    bool restored = SetThreadGroupAffinity(GetCurrentThread(), &launcherAffinity, nullptr) != 0;
+    bool passed = result == 0 && launcherUnchanged && restored;
     if (!result) {
         HANDLE handle = ((std::thread*)child->cpu->nativeHandle)->native_handle();
         passed &= checkMask(handle, 1);

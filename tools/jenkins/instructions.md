@@ -373,6 +373,18 @@ test also passes. Caesar III is the only packaged app using this option; two
 fresh install/play runs on each of Win32 and Win64 passed with the corrected
 runtime and the unchanged automation41 recordings.
 
+A second startup case selects the new guest thread in TLS before creating its
+host thread. Treating that TLS selection as host-thread identity applied the
+initial mask to the launcher instead of the new guest. The Windows helper now
+prefers the published native handle while startup owns it, then uses the current
+host thread after detach clears that handle. The regression recreates this
+startup ordering and checks both the guest mask and the unchanged launcher mask;
+it failed before the fix and passes on Win32, x64 and physical Windows ARM64.
+All 902 native x64 unit tests passed. Fresh Caesar III installation/playback
+passed first attempt on Win32 and x64 with the host restricted to CPU 1, using
+the original automation55 inputs and filesystem48. This fixes affinity setup;
+it does not implement the priority scheduling still missing for F16.
+
 ### Other native observations
 
 One old Win64 F16 installer process exited with host status `0xc0000409`, before

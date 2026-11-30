@@ -858,15 +858,21 @@ void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
         if (available & bit) { mask |= bit; ++selected; }
     }
     HANDLE handle;
-    if (thread == KThread::currentThread()) {
-        handle = GetCurrentThread();
-    } else {
+    if (thread->cpu->nativeHandle) {
+        // Startup selects the guest in TLS before creating its host thread.
+        // Prefer the published handle while the creator still owns it; TLS
+        // alone would apply the initial mask to the launcher instead.
 #ifdef __TEST
         handle = ((std::thread*)thread->cpu->nativeHandle)->native_handle();
 #else
         // The creator only uses this borrowed handle before detaching.
         handle = (HANDLE)thread->cpu->nativeHandle;
 #endif
+    } else if (thread == KThread::currentThread()) {
+        handle = GetCurrentThread();
+    } else {
+        kwarn_fmt("Could not set thread %u CPU affinity without a native handle", thread->id);
+        return;
     }
     if (!SetThreadAffinityMask(handle, mask)) {
         kwarn_fmt("Could not set thread %u CPU affinity: %u", thread->id, GetLastError());
