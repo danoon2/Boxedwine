@@ -306,6 +306,21 @@ layout.
 
 ## Development checks
 
+The recorder fixture `tests/while-waiting-reset/script.txt` disables both key
+and mouse recovery actions with the documented `WHILEWAITING=0` command. Run
+it with a recorder build and an isolated root:
+
+```sh
+BoxedWine -automation tools/testing/wine/tests/while-waiting-reset \
+  -root /tmp/boxedwine-recorder-reset -zip /path/to/filesystem.zip \
+  -novideo -nosound /bin/sleep 2
+```
+
+Successful playback exits with code 111. Before the reset fix, Win32 and x64
+both crashed when the preceding action was `KEY`, because the recorder read
+a nonexistent third field. The same fixture also passes with all four browser
+recorder builds, using `cmd.exe /c exit` as the guest command.
+
 The unit tests use temporary files and fake subprocesses; they do not download
 artifacts or build BoxedWine:
 

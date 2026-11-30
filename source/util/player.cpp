@@ -471,7 +471,10 @@ void Player::runSlice() {
         std::vector<BString> items;
         this->nextValue.split(',', items);
         timerWhileWaiting = atoi(items[0].c_str());
-        if (items.size() > 1) {
+        if (!timerWhileWaiting) {
+            // A bare WHILEWAITING=0 disables the previous action.
+            waitCommand = BString::empty;
+        } else if (items.size() > 1) {
             waitCommand = items[1];
         }
         if (waitCommand == "LBUTTON") {
