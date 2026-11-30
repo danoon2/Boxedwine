@@ -85,6 +85,7 @@ void testX11MonochromeCopy();
 void testX11ImageReadback();
 void testX11PalettedDrawing();
 void testX11PatternFills();
+void testX11ImageRasterOperations();
 void testX11PaletteInvalidation();
 void testX11HiddenWindowInvalidation();
 void testX11DialogFocusRevert();
@@ -1161,6 +1162,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11ImageReadback, "Test X11 window readback and cursor save/restore"},
     {testX11PalettedDrawing, "Test X11 paletted drawing and clipping"},
     {testX11PatternFills, "Test X11 tiled and stippled rectangle fills"},
+    {testX11ImageRasterOperations, "Test X11 image raster operations and clipping"},
     {testX11PaletteInvalidation, "Test X11 shared palette invalidation"},
     {testX11HiddenWindowInvalidation, "Test X11 hidden window redraw invalidation"},
     {testX11DialogFocusRevert, "Test X11 focus returns to a closing dialog's owner"},

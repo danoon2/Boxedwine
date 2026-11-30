@@ -716,6 +716,75 @@ void testX11PalettedDrawing() {
     server->removePixmap(drawable->id);
 }
 
+void testX11ImageRasterOperations() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto thread = testContext().thread;
+    const U32 results[] = {0, 0x12, 0x84, 0x96, 0x48, 0x5a, 0xcc, 0xde,
+        0xffffff21, 0xffffff33, 0xffffffa5, 0xffffffb7, 0xffffff69,
+        0xffffff7b, 0xffffffed, 0xffffffff};
+    for (U32 bits : {1u, 8u, 16u, 32u}) {
+        auto visual = std::make_shared<Visual>(); visual->bits_per_rgb = bits;
+        auto target = server->createNewPixmap(5, 3, bits, visual);
+        auto gc = server->createGC(target);
+        U32 limit = bits == 32 ? 0xffffffff : (1u << bits) - 1;
+        U32 pitch = target->getBytesPerLine();
+        auto write = [&](U8* data, U32 x, U32 y, U32 value) {
+            if (bits == 1) {
+                U8 mask = (U8)(1 << (x & 7));
+                U8& pixel = data[y * pitch + x / 8];
+                pixel = (pixel & ~mask) | ((value & 1) << (x & 7));
+            } else memcpy(data + y * pitch + x * (bits / 8), &value, bits / 8);
+        };
+        auto pixel = [&](U32 x, U32 y) {
+            const U8* row = target->getData() + y * pitch;
+            if (bits == 1) return (U32)((row[x / 8] >> (x & 7)) & 1);
+            U32 value = 0; memcpy(&value, row + x * (bits / 8), bits / 8); return value;
+        };
+        std::vector<U8> source(target->getDataSize(), 0);
+        for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(source.data(), x, y, 0x96);
+        thread->memory->memcpy(TEST_HEAP_ADDRESS, source.data(), (U32)source.size());
+        XImage image{};
+        image.data = TEST_HEAP_ADDRESS; image.bytes_per_line = pitch; image.bits_per_pixel = bits;
+        for (U32 mask : {0xffffffffu, 0x3cu}) for (U32 op = 0; op < 16; ++op) {
+            for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(target->getData(), x, y, 0x5a);
+            gc->values.function = op; gc->values.plane_mask = mask;
+            if (target->putImage(thread, gc, &image, 1, 1, 1, 1, 3, 1) != Success)
+                testFail("%u-bit image raster operation %u rejected", bits, op);
+            U32 expected = ((0x5a & ~mask) | (results[op] & mask)) & limit;
+            for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) {
+                if (pixel(x, y) != (y == 1 && x >= 1 && x < 4 ? expected : 0x5a & limit))
+                    testFail("%u-bit image raster operation %u mask %x at %u,%u", bits, op, mask, x, y);
+            }
+        }
+        // Clipping must use destination coordinates, including a negative
+        // destination and a source bitmap that starts between byte boundaries.
+        for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(target->getData(), x, y, 0x5a);
+        gc->values.function = GXcopy; gc->values.plane_mask = 0xffffffff;
+        XRectangle clip; clip.x = 2; clip.y = 1; clip.width = 1; clip.height = 1;
+        gc->hasClipRects = true; gc->clip_rects = {clip};
+        if (target->putImage(thread, gc, &image, 0, 0, -1, 1, 5, 1) != Success)
+            testFail("%u-bit clipped image upload rejected", bits);
+        if (pixel(1, 1) != (0x5a & limit) || pixel(2, 1) != (0x96 & limit) || pixel(3, 1) != (0x5a & limit))
+            testFail("%u-bit image upload ignored GC clipping", bits);
+        if (bits == 1) {
+            // An unaligned bitmap copy must preserve neighboring bits and
+            // must not round the source offset up to the next byte.
+            gc->hasClipRects = false;
+            source.assign(source.size(), 0);
+            source[pitch] = 0x12;
+            thread->memory->memcpy(TEST_HEAP_ADDRESS, source.data(), (U32)source.size());
+            memset(target->getData(), 0xff, target->getDataSize());
+            target->putImage(thread, gc, &image, 1, 1, 0, 0, 4, 1);
+            if (target->getData()[0] != 0xf9 || target->getData()[pitch] != 0xff)
+                testFail("monochrome image upload lost bit alignment or neighboring pixels");
+        }
+        server->removeGC(gc->id); server->removePixmap(target->id);
+    }
+}
+
 void testX11PatternFills() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     initPaletteTestServer();

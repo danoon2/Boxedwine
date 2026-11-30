@@ -115,10 +115,10 @@ void XDrawable::setSize(U32 width, U32 height) {
 	}
 }
 
+static U32 readPixel(const U8* row, U32 x, U32 bits);
+static void writePixel(U8* row, U32 x, U32 bits, U32 value);
+
 int XDrawable::putImage(KThread* thread, const std::shared_ptr<XGC>& gc, XImage* image, S32 src_x, S32 src_y, S32 dest_x, S32 dest_y, U32 width, U32 height) {
-	if (gc->values.function != GXcopy) {
-		kwarn_fmt("XPixmap::putImage function not supported %d", gc->values.function);
-	}
 	return copyImageData(thread, gc, image->data, image->bytes_per_line, image->bits_per_pixel, src_x, src_y, dest_x, dest_y, width, height);
 }
 
@@ -126,10 +126,39 @@ int XDrawable::copyImageData(KThread* thread, const std::shared_ptr<XGC>& gc, U3
 	if (bits_per_pixel != this->visual->bits_per_rgb) {
 		return BadMatch;
 	}
-	if (gc && (gc->clip_rects.size() || gc->values.clip_mask || gc->values.clip_x_origin || gc->values.clip_y_origin)) {
-		//klog("XDrawable::copyImageData clipping not implemented");
-	}
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+	if (!this->data || !width || !height) return Success;
+	if (bits_per_pixel == 1 || (gc && (gc->values.function != GXcopy ||
+		gc->values.plane_mask != 0xffffffff || gc->hasClipRects || gc->values.clip_mask))) {
+		if (bits_per_pixel != 1 && bits_per_pixel != 8 && bits_per_pixel != 16 &&
+			bits_per_pixel != 24 && bits_per_pixel != 32) return BadMatch;
+		// Wine uses AND/XOR image uploads for paletted text and sprites. Apply
+		// the same raster operation, plane mask and clipping as other GC drawing.
+		S64 left = std::max<S64>(0, std::max(-(S64)src_x, -(S64)dst_x));
+		S64 top = std::max<S64>(0, std::max(-(S64)src_y, -(S64)dst_y));
+		S64 right = std::min<S64>(width, std::min((S64)w - dst_x,
+			(S64)bytes_per_line * 8 / bits_per_pixel - src_x));
+		S64 bottom = std::min<S64>(height, (S64)h - dst_y);
+		if (left >= right || top >= bottom) return Success;
+		U64 firstByte = (U64)(src_x + left) * bits_per_pixel / 8;
+		U64 lastByte = ((U64)(src_x + right) * bits_per_pixel + 7) / 8;
+		U32 length = (U32)(lastByte - firstByte);
+		std::vector<U8> row(length);
+		for (S64 y = top; y < bottom; ++y) {
+			U64 address = (U64)data + (U64)(src_y + y) * bytes_per_line + firstByte;
+			if (address > 0xffffffff || address + length > 0x100000000ull ||
+				!thread->memory->canRead((U32)address, length)) return BadValue;
+			thread->memory->memcpy(row.data(), (U32)address, length);
+			for (S64 x = left; x < right; ++x) {
+				U32 sourcePixel = (U32)(((U64)(src_x + x) * bits_per_pixel - firstByte * 8) / bits_per_pixel);
+				U32 value = readPixel(row.data(), sourcePixel, bits_per_pixel);
+				if (gc) drawPixel(*gc, (S32)(dst_x + x), (S32)(dst_y + y), value);
+				else writePixel(this->data + (dst_y + y) * this->bytes_per_line, (U32)(dst_x + x), bits_per_pixel, value);
+			}
+		}
+		setDirty();
+		return Success;
+	}
 	U32 src = data + bytes_per_line * src_y + (bits_per_pixel * src_x + 7) / 8;
 	U8* dst = this->data + this->bytes_per_line * dst_y + (bits_per_pixel * dst_x + 7) / 8;
 	KMemory* memory = thread->memory;
@@ -147,27 +176,13 @@ int XDrawable::copyImageData(KThread* thread, const std::shared_ptr<XGC>& gc, U3
 	}
 	U32 copyPerLine = (bits_per_pixel * width + 7) / 8;
 
-	if (!gc || gc->values.function == GXcopy) {
-		for (U32 y = 0; y < height; y++) {
-			if (!memory->canRead(src, copyPerLine)) {
-				return BadValue;
-			}
-			memory->memcpy(dst, src, copyPerLine);
-			src += bytes_per_line;
-			dst += this->bytes_per_line;
+	for (U32 y = 0; y < height; y++) {
+		if (!memory->canRead(src, copyPerLine)) {
+			return BadValue;
 		}
-	} else if (gc->values.function == GXxor && bits_per_pixel == 32) {
-		for (U32 y = 0; y < height; y++) {
-			if (!memory->canRead(src, copyPerLine)) {
-				return BadValue;
-			}
-			U32* dstPixel = (U32*)dst;
-			for (U32 x = 0; x < width; x++) {
-				dstPixel[x] ^= memory->readd(src + x * 4);
-			}			
-			src += bytes_per_line;
-			dst += this->bytes_per_line;
-		}
+		memory->memcpy(dst, src, copyPerLine);
+		src += bytes_per_line;
+		dst += this->bytes_per_line;
 	}
 	setDirty();
 	return Success;
