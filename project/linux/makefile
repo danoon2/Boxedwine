@@ -166,6 +166,9 @@ endif
 
 ifeq ($(AUTOMATION),0)
 SRCS := $(filter-out $(PROJDIR)/source/server/% $(PROJDIR)/source/test/server/%,$(SRCS))
+# The recorder is also compiled into normal builds. Its GL screenshots need
+# capture/encoding even when the automation server is excluded.
+SRCS += $(PROJDIR)/source/server/screencapture.cpp $(PROJDIR)/source/server/encoding.cpp
 endif
 
 OBJS := $(SRCS:%=$(BUILD_DIR)/%.o)

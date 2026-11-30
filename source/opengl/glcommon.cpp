@@ -2711,7 +2711,10 @@ void callOpenGL(CPU* cpu, U32 index) {
         // Guest-current state is thread-local, but WebGL's current binding is
         // shared by every cooperatively scheduled guest thread in ST builds.
         // Keep binding/lifetime controls callable even if an old context is gone.
-        if ((!isThreadWebGLControlCallback(index) || index == kXSwapBuffers || index == kEglSwapBuffers)
+        // With no guest context there is nothing to restore. In particular,
+        // callback-only CPU tests must not bootstrap SDL without a screen.
+        if (cpu->thread->currentContext
+                && (!isThreadWebGLControlCallback(index) || index == kXSwapBuffers || index == kEglSwapBuffers)
                 && !KNativeSystem::getOpenGL()->glRestoreCurrentContext(cpu->thread)) {
             if (index == kEglSwapBuffers) {
                 cpu->thread->eglLastError = 0x3006; // EGL_BAD_CONTEXT
