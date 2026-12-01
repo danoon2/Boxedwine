@@ -148,8 +148,11 @@ def prepare(cache, manifest):
     download(manifest['filesystem'], filesystem)
     launches = {}
     with zipfile.ZipFile(assets) as source, zipfile.ZipFile(filesystem) as root:
-        apps = sorted({n.split('/')[2] for n in source.namelist() if n.startswith('automation/scripts/') and n.count('/') > 3})
-        if apps != sorted(manifest['apps']):
+        archived_apps = sorted({n.split('/')[2] for n in source.namelist() if n.startswith('automation/scripts/') and n.count('/') > 3})
+        apps = sorted(manifest['apps'])
+        # The shared archive also carries explicitly classified native-only
+        # games. Validate its complete inventory, but prepare only browser apps.
+        if archived_apps != sorted(apps + manifest.get('native_only_apps', [])):
             raise ValueError('asset suite differs from the pinned app list')
         registry = automation_registry(root.read('home/username/.wine/user.reg'))
         for app in apps:

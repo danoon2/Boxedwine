@@ -1,10 +1,13 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation59.zip",
-    "size": 1859657422,
-    "sha256": "f0b1e2a50a874867326eac4e6cd34d501326a74643afb9ac543543c35097c54a"
+    "url": "https://boxedwine.org/v2/1/automation60.zip",
+    "size": 1859697285,
+    "sha256": "be794a77a7ac5c31d4db19b5d48c3c6003903a57f57e5b98c7faf99c203547ca"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
+  "native_only_apps": [
+    "alice"
+  ],
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
     "firefight": "emscripten && (linux64 || macArmv8)",

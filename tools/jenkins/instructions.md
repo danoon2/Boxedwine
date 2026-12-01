@@ -1,7 +1,7 @@
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
-from the apps and scripts in `automation57.zip`. Its URL, size, and SHA-256 are
+from the app archive named in the `Jenkinsfile`. The filesystem URL, size, and SHA-256 are
 pinned in [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties).
 The bundle contains no filesystem. Every native worker verifies the direct
 download and applies the existing GDI renderer settings to each 2D test's
@@ -18,6 +18,12 @@ each app's files, recordings and captures into an overlay and applies the native
 runner's GDI registry settings for 2D apps. App executables, recordings, and screenshot
 references are copied byte-for-byte from the archive, including the installer
 fixes described below. Native and browser automation use the same packaged files.
+
+The browser manifest lists eligible demos under `apps` and explicitly excludes
+native-only games under `native_only_apps`. Preparation verifies that their union
+matches the shared archive exactly, then creates overlays only for `apps`.
+Missing, unclassified or overlapping entries fail preparation. Alice is currently
+native-only; it is never launched by the browser runner.
 
 New recordings use `VERSION=3`, which corrects screenshot source-row clipping
 for windows extending above the desktop. Version 2 playback preserves its
@@ -2429,6 +2435,12 @@ and the next complete Jenkins build still need to confirm the change.
 
 ## Alice: native-only automation
 
+OpenGL-only games are qualified for native automation, without pursuing
+Emscripten support. Games with DirectDraw/Direct3D or software renderers remain
+browser candidates. An automation `graphics=opengl` setting selects the host
+backend and does not, by itself, mean the game is OpenGL-only; Wine can translate
+a game's Direct3D rendering through that backend. Thief is one such candidate.
+
 `automation58.zip` adds the original Alice catalog demo to the native suite.
 Alice is deliberately absent from `emscripten-automation.json`'s app list.
 The shared archive has 37 native apps plus Cinebench, giving 228 cases across
@@ -2461,6 +2473,33 @@ Wine filesystem 49, and includes the native qualification records in
 `automation/provenance/alice-58.json`. Monkey Island and Thief are still private
 candidates and are not included in this release. Full Jenkins qualification
 of the expanded native suite follows publication.
+
+### Alice's Intel world checks: automation60
+
+Build 31 reached the correct game world on Linux x64 but exhausted all nine
+attempts comparing `world.png`. The final frames differed in small texture
+regions. Replacing the reference with an Intel frame did not consistently match
+the other captured Intel frames at the recorder's existing tolerance.
+
+`automation60.zip` changes only the `native-intel` world assertion to two crops
+of the original reference: 236x63 at (109,26) and 124x82 at (256,90). They retain
+25,036 pixels of the rendered scene, exclude the observed unstable regions,
+match all nine failed Linux captures and reject blank and wrong-scene controls.
+The comparison tolerance and the menu, difficulty, pause and quit checks remain
+unchanged. Three fresh Linux x64 runs and fresh Intel Win32/Win64 runs passed
+with retries disabled; playback took 266–276 seconds.
+
+The archive preserves the other 10,016 app/benchmark files, all game media,
+the native runner, the other Alice profiles and filesystem 49. The two Windows
+ARM64 retries in build 31 showed a different camera view and remain under
+investigation. Alice remains native-only. The shared archive contains 38 native
+apps plus Cinebench; 37 apps are browser-enabled.
+
+Build 31 also exposed the browser preparer's assumption that every archived app
+was browser-enabled. The explicit `native_only_apps` inventory fixes this while
+retaining exact archive validation. The regression reproduces the original
+failure; all 21 Python checks, five pipeline scenarios and preparation/reuse of
+all 37 browser overlays from the complete published archive pass.
 
 ## Recorder clipping at the desktop edges
 

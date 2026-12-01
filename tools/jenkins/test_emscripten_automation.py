@@ -19,6 +19,31 @@ import run_emscripten_automation as runner
 
 
 class AutomationTests(unittest.TestCase):
+    def test_shared_archive_prepares_browser_apps_and_excludes_native_only_apps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with zipfile.ZipFile(cache / 'automation-assets.zip', 'w') as z:
+                z.writestr('automation/scripts/browser/Play.txt', '/files\ngame.exe\n')
+                z.writestr('automation/scripts/browser/play/script.txt', 'DONE\n')
+                # Native-only recordings need not use browser-supported options.
+                z.writestr('automation/scripts/native/Play.txt', '/files\ngame.exe\n-native-only-option\n')
+                z.writestr('automation/scripts/native/play/script.txt', 'DONE\n')
+            with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
+                z.writestr('home/username/.wine/user.reg', 'original registry')
+            manifest = dict(assets={}, filesystem={}, apps=['browser'], native_only_apps=['native'])
+            with patch.object(runner, 'download'):
+                launches = runner.prepare(cache, manifest)
+                self.assertEqual(set(launches), {'browser'})
+                self.assertFalse((cache / 'native.zip').exists())
+                self.assertEqual(runner.read_prepared(cache, manifest), launches)
+                # Keep exact archive inventory validation: do not silently skip
+                # an unclassified app, a missing app, or an overlapping entry.
+                for apps, native in [(['browser'], []), (['browser', 'missing'], ['native']),
+                                     (['browser'], ['native', 'missing']),
+                                     (['browser', 'native'], ['native'])]:
+                    with self.subTest(apps=apps, native=native), self.assertRaises(ValueError):
+                        runner.prepare(cache, dict(manifest, apps=apps, native_only_apps=native))
+
     def test_gl_overlay_preserves_game_and_selects_packaged_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
