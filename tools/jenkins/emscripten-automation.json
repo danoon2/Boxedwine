@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation58.zip",
-    "size": 1736723835,
-    "sha256": "bec04eb2ad5a83bcf20442f62e0f373e2cc8625bd4d29f36fcd97a6fae43053b"
+    "url": "https://boxedwine.org/v2/1/automation59.zip",
+    "size": 1859657422,
+    "sha256": "f0b1e2a50a874867326eac4e6cd34d501326a74643afb9ac543543c35097c54a"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "agent_labels": {
@@ -45,6 +45,9 @@
     },
     "links2003": {
       "graphics": "opengl"
+    },
+    "monkeyisland": {
+      "graphics": "opengl"
     }
   },
   "apps": [
@@ -66,6 +69,7 @@
     "halflife",
     "links2003",
     "mdkperformance",
+    "monkeyisland",
     "movies",
     "netsurf",
     "nitemare",

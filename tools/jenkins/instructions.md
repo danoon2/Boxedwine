@@ -2493,3 +2493,51 @@ exited normally each time. Local Win32 also passed fresh setup and playback;
 x64 had already passed the width correction before the additional 16-bit fix.
 All four browser targets compile with the complete correction. No Wine or
 filesystem update is involved.
+
+## Monkey Island and Contraptions recovery: automation59
+
+`automation59.zip` adds Escape from Monkey Island to native automation and all
+four browser targets. The suite now contains 38 native apps plus Cinebench
+(234 cases across six native configurations), and 37 browser apps (148 cases).
+Alice remains native-only. Thief remains a private candidate.
+
+Monkey Island installs from the original installer media. Its 61 files were
+extracted from the original self-extractor's ZIP streams and verified
+byte-for-byte; the original launcher and README are retained. The self-extractor
+remains in the source download and private backup. Running the original
+`INSTALL/setup.exe` directly avoids the self-extractor's severe slowdown.
+Playback starts `Monkey4.exe -cd`, checks interaction and dialogue, opens the
+pause and quit menus, and exits normally. Five image assertions cover that
+sequence. The OpenGL automation setting selects the host graphics backend;
+the demo files are unchanged.
+
+The browser installer allows 1,800 seconds at the file-copy checkpoint, then
+restores the 600-second checkpoint limit. The interpreter had reached only 59%
+of the copy at the former timeout and was still progressing. All four browser
+targets passed the final recording on their first attempts, including a
+796-second interpreter installation. The six physical native configurations
+passed their unchanged native profiles. Windows ARM passed three fresh
+setup/playback pairs after the recorder clipping fix; local Win32 also passed
+with that correction. The archive requires that engine fix and retains Wine
+filesystem revision 49.
+
+Contraptions now checks its existing cheese-placement image immediately after
+placing the cheese, before selecting the cat. If the check does not match,
+recovery clicks cycle through the inventory, cheese destination and an inert
+border location. Recovery stops as soon as the image matches. The 100 ms press
+duration, all reference images and original media remain unchanged. Build 30's
+Mac failure showed cheese at the cat's destination; an earlier missed pickup
+or placement is the likely explanation, but the image cannot identify which
+click was missed.
+
+Both normal playback and a control that deliberately omits the initial pickup
+passed on local Win32/x64, the affected Mac worker, and all four browser
+targets. The controls verified the recovery clicks and are excluded from the
+archive. No retry was needed in these qualification runs.
+
+The archive is 1,859,657,422 bytes, SHA-256
+`f0b1e2a50a874867326eac4e6cd34d501326a74643afb9ac543543c35097c54a`.
+It preserves all 9,861 other existing app and benchmark files byte-for-byte.
+Original-media hashes, tested inputs and qualification results are embedded in
+`automation/provenance/catalog59.json`. The full expanded Jenkins matrix is
+qualified after publication; local results do not establish its outcome.
