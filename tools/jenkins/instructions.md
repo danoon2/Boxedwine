@@ -2541,3 +2541,40 @@ It preserves all 9,861 other existing app and benchmark files byte-for-byte.
 Original-media hashes, tested inputs and qualification results are embedded in
 `automation/provenance/catalog59.json`. The full expanded Jenkins matrix is
 qualified after publication; local results do not establish its outcome.
+
+## Windows OpenGL backing-buffer lifetime
+
+The private Thief recording exposed an invalid WGL backing DC after the menu's
+rendering thread exited and a different thread started gameplay. On Windows
+ARM, the same cached handle changed from pixel format 37 to an invalid format;
+binding it failed, Wine could not create its DirectDraw swapchain, and the
+demo subsequently faulted at `00542F38`. Reacquiring the DC from the old pbuffer
+also failed with an invalid-window error.
+
+Pbuffer creation, DC acquisition, release and destruction now run synchronously
+on the persistent SDL UI thread. Binding and rendering remain on the guest's
+GL thread. The dispatcher uses the SDL event path directly so shutdown does
+not depend on an already-destroyed screen object. Allocation errors are saved
+on the thread that reported them before cleanup can overwrite them.
+
+The regression draws green pixels on a worker thread, exits that thread, then
+rebinds and reads the original pixels. The unchanged engine fails this check
+on both Intel Windows and Windows ARM; the correction passes both single- and
+double-buffer cases on those workers and local NVIDIA Win32/x64. The test uses
+explicit RGBA8/depth24 attributes: Intel's minimal default SDL format also
+fails double-buffered pbuffer binding with the unchanged engine.
+
+Run the focused check with
+`tools/testing/test_windows_opengl_fullscreen.ps1 -PbufferLifetimeOnly` (select
+`-Platform Win32` or `ARM64` as appropriate). The complete suite passes locally
+on NVIDIA Win32/x64. Its existing threaded fullscreen checks still fail on
+Intel and ARM with both the baseline and correction: Intel reports a GL error,
+and ARM reads black at the expected green host pixel. These separate failures
+are retained for investigation, not counted as passing qualification.
+
+A normal Windows ARM Release build with the UI-owned backing buffer completed
+fresh Thief setup and playback without a retry (18.7 and 179.3 seconds), using
+the original demo and unchanged references. Thief is still excluded from the
+published archive: a separate intermittent Win32 pause failure now reproduces
+with a Wine critical-section wait and remains under investigation. No Wine
+filesystem or demo file changes are part of the lifetime correction.

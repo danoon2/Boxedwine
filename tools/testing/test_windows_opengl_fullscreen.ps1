@@ -5,7 +5,8 @@ param(
     [switch]$CompileOnly,
     [string]$OpenGLLibrary,
     [ValidateSet('d3d12','llvmpipe','zink')][string]$GalliumDriver,
-    [switch]$LoadSystemOpenGL
+    [switch]$LoadSystemOpenGL,
+    [switch]$PbufferLifetimeOnly
 )
 $ErrorActionPreference = 'Stop'
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -46,6 +47,7 @@ if (-not $CompileOnly) {
             if ($LoadSystemOpenGL) { $arguments += '--load-system-opengl' }
         }
         if ($GalliumDriver) { $env:GALLIUM_DRIVER = $GalliumDriver }
+        if ($PbufferLifetimeOnly) { $arguments += '--pbuffer-lifetime' }
         & (Join-Path $output 'fullscreen.exe') @arguments
         if ($LASTEXITCODE) { throw 'Windows OpenGL presentation check failed.' }
     } finally {

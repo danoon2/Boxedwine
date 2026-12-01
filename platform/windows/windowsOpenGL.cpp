@@ -85,12 +85,22 @@ struct Presentation {
     bool doubleBuffered = true;
     bool warned = false;
     WindowsGammaPresenter gamma;
+    WindowsOpenGLDispatch dispatch;
 
-    Presentation(int width, int height, bool aspect) : width(width), height(height), aspect(aspect) {}
+    Presentation(int width, int height, bool aspect, const WindowsOpenGLDispatch& dispatch) : width(width), height(height), aspect(aspect), dispatch(dispatch) {}
+    void onWindowThread(std::function<void()> callback) {
+        dispatch(std::move(callback));
+    }
+    void releaseBacking(HANDLE buffer, HDC dc) {
+        if (!buffer && !dc) return;
+        onWindowThread([&] {
+            if (dc) releaseDC(buffer, dc);
+            if (buffer) destroy(buffer);
+        });
+    }
     ~Presentation() { release(); }
     void release() {
-        if (backingDC) releaseDC(backing, backingDC);
-        if (backing) destroy(backing);
+        releaseBacking(backing, backingDC);
         backing = nullptr;
         backingDC = nullptr;
     }
@@ -140,12 +150,22 @@ struct Presentation {
         if (backing) query(backing, pbufferLost, &lost);
         if (!backing || backingWidth != width || backingHeight != height || lost) {
             const int attributes[] = {0};
-            HANDLE next = create(windowDC, gl.getPixelFormat(windowDC), width, height, attributes);
-            HDC nextDC = next ? getDC(next) : nullptr;
+            HANDLE next = nullptr;
+            HDC nextDC = nullptr;
+            DWORD allocationError = 0;
+            int format = gl.getPixelFormat(windowDC);
+            // Some WGL drivers invalidate the pbuffer DC when its creating
+            // thread exits, even if another guest thread needs the drawable.
+            // Keep its lifetime tied to the persistent UI thread instead.
+            onWindowThread([&] {
+                next = create(windowDC, format, width, height, attributes);
+                nextDC = next ? getDC(next) : nullptr;
+                if (!nextDC) allocationError = GetLastError();
+            });
             if (!nextDC || !makeCurrent(nextDC, nextDC, (HGLRC)context)) {
-                if (nextDC) releaseDC(next, nextDC);
-                if (next) destroy(next);
-                SDL_SetError("Could not allocate/bind the %dx%d OpenGL fullscreen backing buffer (Windows error %lu)", width, height, GetLastError());
+                DWORD error = nextDC ? GetLastError() : allocationError;
+                releaseBacking(next, nextDC);
+                SDL_SetError("Could not allocate/bind the %dx%d OpenGL fullscreen backing buffer (Windows error %lu)", width, height, error);
                 return false;
             }
             release();
@@ -253,14 +273,14 @@ Presentation* presentation(SDL_Window* window) {
 }
 }
 
-void windowsOpenGLConfigureFullscreen(SDL_Window* window, int width, int height, bool aspect) {
-    SDL_SetWindowData(window, presentationKey, new Presentation(width, height, aspect));
+void windowsOpenGLConfigureFullscreen(SDL_Window* window, int width, int height, bool aspect, const WindowsOpenGLDispatch& dispatch) {
+    SDL_SetWindowData(window, presentationKey, new Presentation(width, height, aspect, dispatch));
 }
 
-void windowsOpenGLPrepareWindow(SDL_Window* window, int width, int height) {
+void windowsOpenGLPrepareWindow(SDL_Window* window, int width, int height, const WindowsOpenGLDispatch& dispatch) {
     // Publish once, before a guest GL thread can use the window. Windowed GL
     // continues directly until the user first requests scaled fullscreen.
-    auto p = new Presentation(width, height, true);
+    auto p = new Presentation(width, height, true, dispatch);
     p->enabled = false;
     p->runtimeManaged = true;
     SDL_SetWindowData(window, presentationKey, p);

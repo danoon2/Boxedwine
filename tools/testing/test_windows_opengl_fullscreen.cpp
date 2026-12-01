@@ -7,8 +7,13 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <atomic>
 #include <thread>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <vector>
 
 // Test rendering must use the driver that owns the selected context.
 struct GLFunctions {
@@ -61,6 +66,30 @@ struct GLFunctions {
     }
 };
 static GLFunctions api;
+static DWORD uiThread;
+static std::mutex uiMutex;
+static std::vector<std::function<void()>> uiCalls;
+
+static void runOnUiThread(std::function<void()> callback) {
+    if (GetCurrentThreadId() == uiThread) { callback(); return; }
+    std::promise<void> completed;
+    auto result = completed.get_future();
+    {
+        std::lock_guard<std::mutex> lock(uiMutex);
+        uiCalls.emplace_back([&] { callback(); completed.set_value(); });
+    }
+    result.get();
+}
+
+static void pumpUiEvents() {
+    SDL_PumpEvents();
+    std::vector<std::function<void()>> pending;
+    {
+        std::lock_guard<std::mutex> lock(uiMutex);
+        pending.swap(uiCalls);
+    }
+    for (auto& callback : pending) callback();
+}
 
 static void pixel(int x, int y, int red, int green, int blue = -1) {
     unsigned char color[4] = {};
@@ -72,6 +101,8 @@ static void pixel(int x, int y, int red, int green, int blue = -1) {
 }
 
 int main(int argc, char** argv) {
+    const bool lifetimeOnly = argc > 1 && std::strcmp(argv[argc - 1], "--pbuffer-lifetime") == 0;
+    if (lifetimeOnly) --argc;
     // Optionally reproduce a process with both the system driver and Mesa loaded.
     // The engine itself must not import the system library when using Mesa.
     if (argc > 2) {
@@ -80,6 +111,7 @@ int main(int argc, char** argv) {
         wcscat_s(library, L"\\opengl32.dll");
         assert(LoadLibraryW(library));
     }
+    uiThread = GetCurrentThreadId();
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
@@ -91,7 +123,7 @@ int main(int argc, char** argv) {
     // and releasing a DC on other threads must not replace/invalidate it.
     // A common DC (the old SDL_RegisterApp default) violates that contract.
     {
-        auto window = SDL_CreateWindow("Native drawing handle", 0, 0, 100, 100, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+        auto window = SDL_CreateWindow("Native drawing handle", 0, 0, 100, 100, SDL_WINDOW_OPENGL | (lifetimeOnly ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN));
         assert(window);
         SDL_SysWMinfo info = {};
         SDL_VERSION(&info.version);
@@ -116,6 +148,48 @@ int main(int argc, char** argv) {
         SDL_DestroyWindow(window);
         std::puts("Native drawing handle survives borrowing and thread teardown.");
     }
+    // A menu rendering thread may exit before the gameplay thread binds the
+    // same drawable. The backing buffer and its contents must outlive it.
+    for (int doubleBuffer : {0, 1}) {
+        SDL_GL_ResetAttributes();
+        // Use explicit RGBA8/depth24 attributes. Intel's default SDL format
+        // fails double-buffered pbuffer binding even before this lifetime fix.
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, doubleBuffer);
+        auto window = SDL_CreateWindow("Rendering thread exit", 0, 0, 100, 100, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        assert(window);
+        windowsOpenGLPrepareWindow(window, 100, 100, runOnUiThread);
+        windowsOpenGLEnableFullscreen(window);
+        auto context = SDL_GL_CreateContext(window);
+        assert(context);
+        api.load();
+        auto finish = reinterpret_cast<decltype(&::glFinish)>(SDL_GL_GetProcAddress("glFinish"));
+        assert(finish && SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+        std::atomic<bool> finished{false};
+        std::thread creator([&] {
+            assert(windowsOpenGLMakeCurrent(window, context));
+            api.glClearColor(0, 1, 0, 1);
+            api.glClear(GL_COLOR_BUFFER_BIT);
+            finish();
+            assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+            finished = true;
+        });
+        while (!finished) { pumpUiEvents(); SDL_Delay(1); }
+        creator.join();
+        assert(windowsOpenGLMakeCurrent(window, context));
+        api.glReadBuffer(doubleBuffer ? GL_BACK : GL_FRONT);
+        pixel(0, 0, 0, 255, 0);
+        assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+        SDL_GL_DeleteContext(context);
+        windowsOpenGLDestroyWindow(window);
+        SDL_DestroyWindow(window);
+    }
+    std::puts("Pbuffer pixels survive the creating rendering thread's exit.");
+    if (lifetimeOnly) { SDL_Quit(); return 0; }
     // Wine can resize/rebind a drawable on one thread while its rendering
     // thread keeps another context current to the previous backing surface.
     for (int doubleBuffer : {0, 1}) {
@@ -123,7 +197,7 @@ int main(int argc, char** argv) {
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, doubleBuffer);
         auto window = SDL_CreateWindow("Threaded fullscreen resize", 80, 90, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
         assert(window);
-        windowsOpenGLPrepareWindow(window, 640, 480);
+        windowsOpenGLPrepareWindow(window, 640, 480, runOnUiThread);
         auto resizeContext = SDL_GL_CreateContext(window);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
@@ -154,7 +228,7 @@ int main(int argc, char** argv) {
                 auto wait = [&](int value) {
                     Uint32 started = SDL_GetTicks();
                     while (phase < value && SDL_GetTicks() - started < 10000) {
-                        SDL_PumpEvents();
+                        pumpUiEvents();
                         SDL_Delay(1);
                     }
                     assert(phase >= value);
@@ -190,7 +264,7 @@ int main(int argc, char** argv) {
         SDL_GL_ResetAttributes();
         auto window = SDL_CreateWindow("Runtime fullscreen", 80, 90, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
         assert(window);
-        windowsOpenGLPrepareWindow(window, 640, 480);
+        windowsOpenGLPrepareWindow(window, 640, 480, runOnUiThread);
         auto context = SDL_GL_CreateContext(window);
         assert(context && windowsOpenGLMakeCurrent(window, context));
         api.load();
@@ -272,7 +346,7 @@ int main(int argc, char** argv) {
             pixel(10, 10, 255, 0);
             api.glReadBuffer(GL_BACK);
             std::printf("OpenGL %s; aspect=%d\n", api.glGetString(GL_VERSION), aspect);
-            windowsOpenGLConfigureFullscreen(window, 320, 240, aspect);
+            windowsOpenGLConfigureFullscreen(window, 320, 240, aspect, runOnUiThread);
             if (!windowsOpenGLMakeCurrent(window, context)) {
                 std::fprintf(stderr, "%s\n", SDL_GetError());
                 return 1;
@@ -409,7 +483,7 @@ int main(int argc, char** argv) {
     auto context = SDL_GL_CreateContext(window);
     assert(window && context);
     api.load();
-    windowsOpenGLConfigureFullscreen(window, 320, 240, true);
+    windowsOpenGLConfigureFullscreen(window, 320, 240, true, runOnUiThread);
     assert(windowsOpenGLMakeCurrent(window, context));
     api.glDrawBuffer(GL_FRONT);
     api.glClearColor(0, 1, 0, 1);

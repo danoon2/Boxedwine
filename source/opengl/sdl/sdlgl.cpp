@@ -532,8 +532,13 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
     else if (wnd) macOpenGLPrepareWindow(window, cx, cy);
 #elif defined(BOXEDWINE_MSVC)
     windowsAppSetWindowIcon(window);
-    if (fullscreen) windowsOpenGLConfigureFullscreen(window, cx, cy, screen->fullScreen == FULLSCREEN_ASPECT);
-    else windowsOpenGLPrepareWindow(window, cx, cy);
+    auto dispatch = [](std::function<void()> callback) {
+        DISPATCH_MAIN_THREAD_BLOCK_BEGIN
+            callback();
+        DISPATCH_MAIN_THREAD_BLOCK_END
+    };
+    if (fullscreen) windowsOpenGLConfigureFullscreen(window, cx, cy, screen->fullScreen == FULLSCREEN_ASPECT, dispatch);
+    else windowsOpenGLPrepareWindow(window, cx, cy, dispatch);
 #elif defined(__linux__)
     if (!(fullscreen ? linuxOpenGLConfigureFullscreen(window, cx, cy, screen->fullScreen == FULLSCREEN_ASPECT) :
             linuxOpenGLPrepareWindow(window, cx, cy))) {
