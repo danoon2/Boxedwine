@@ -11,17 +11,17 @@ Run this command from the repository root. The Java installation must include
 Omit `--test` to only build the JAR. The runner uses Java 8 APIs and bytecode.
 
 Jenkins builds and tests this JAR from the current checkout, then distributes it
-to the native automation workers over the JAR bundled in `automation42.zip`.
+to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation57.zip`: 36 app recordings plus the separate
-native Cinebench benchmark. It adds Links 2003 with its original installer and
-an OpenGL gameplay recording, and pins Wine filesystem revision 49. It retains
-Half-Life Uplink's original software renderer, the MDK performance demo with the
-filesystem's CNC-DDraw wrapper, and automation56's F22 menu recovery.
-Both native and browser runners use these same packaged
-scripts and images; original demo files are unchanged. See the
-[qualification notes](../../jenkins/instructions.md#links-2003-automation57).
+The current bundle is `automation64.zip`: 46 native app recordings plus the
+separate native Cinebench benchmark. Browser automation covers 44 apps; Alice
+and Alone in the Dark use native OpenGL and are native-only. This bundle adds
+Alone, MechWarrior 3, Steel Soldiers, and Max Payne, and improves Tomb Raider
+III's passport readiness check. Wine filesystem revision 49 remains pinned.
+Both runners use the packaged scripts and images; original demo files are
+unchanged. See the
+[qualification notes](../../jenkins/instructions.md#additional-catalog-demos-and-tomb-raider-readiness-automation64).
 
 ## OpenGL recordings
 
@@ -35,7 +35,10 @@ Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
 `native-nvidia` before the filesystem argument to select the packaged
 `profiles/<name>/play` recording. NVIDIA is the local default. Jenkins explicitly
 selects Intel for Windows x86/x64 and Linux x64, Adreno for Windows ARM64, and
-Asahi for Linux ARM64 and macOS ARM64, which share that reference image.
+Asahi for Linux ARM64. macOS selects `native-metal,native-asahi`: a dedicated
+Metal profile when the app provides one, otherwise its qualified shared Asahi
+profile. Comma-separated profiles are tried in order. Once a profile directory
+is selected, a missing phase fails instead of mixing recordings across profiles.
 Missing GL recordings fail; ordinary GDI recordings keep their existing paths.
 Linux runs also source `tools/jenkins/opengl-automation-env.sh` for desktop GL
 access; the helper is included in Jenkins' runner stash.

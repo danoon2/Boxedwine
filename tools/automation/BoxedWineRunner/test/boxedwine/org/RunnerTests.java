@@ -96,11 +96,13 @@ public class RunnerTests {
         return dir;
     }
 
-    private static String run(Path fixture, Path jar, Path executable, int expected) throws Exception {
+    private static String run(Path fixture, Path jar, Path executable, int expected, String... options) throws Exception {
         Path log = fixture.resolve("runner.log");
         String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
-        Process process = new ProcessBuilder(java, "-Xmx32m", "-Dboxedwine.runner.timeout.seconds=1", "-jar", jar.toString(),
-                fixture.resolve("unused.zip").toString(), fixture.resolve("scripts").toString(), executable.toString())
+        List<String> command = new java.util.ArrayList<>(Arrays.asList(java, "-Xmx32m", "-Dboxedwine.runner.timeout.seconds=1", "-jar", jar.toString()));
+        command.addAll(Arrays.asList(options));
+        command.addAll(Arrays.asList(fixture.resolve("unused.zip").toString(), fixture.resolve("scripts").toString(), executable.toString()));
+        Process process = new ProcessBuilder(command)
                 .directory(fixture.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             check(process.waitFor(20, TimeUnit.SECONDS), "runner hung: " + fixture);
@@ -131,6 +133,22 @@ public class RunnerTests {
         check(executable.toFile().setExecutable(true), "cannot make fake child executable");
         output = run(ok, jar, executable, 0);
         check(output.contains("OK     app"), "successful child failed");
+
+        Path profiles = fixture(root, "profile-options");
+        Path app = profiles.resolve("scripts/app");
+        Files.write(app.resolve("automation.properties"), Arrays.asList("graphics=opengl"), StandardCharsets.UTF_8);
+        Path fallback = Files.createDirectories(app.resolve("profiles/native-asahi/play"));
+        Files.write(fallback.resolve("script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+        output = run(profiles, jar, executable, 0, "-graphics-profile", "native-metal,native-asahi");
+        check(output.contains("OK     app"), "profile list failed through command line");
+        try (Stream<Path> runs = Files.list(profiles.resolve("automation-results"))) {
+            Path command = runs.findFirst().get().resolve("app/attempt-1/play/command.txt");
+            check(new String(Files.readAllBytes(command), StandardCharsets.UTF_8).contains("profiles/native-asahi/play"), "child used wrong fallback recording");
+        }
+        for (String invalid : Arrays.asList("native-metal,", ",native-asahi", "native-metal,,native-asahi", "native-metal,../outside")) {
+            output = run(profiles, jar, executable, 1, "-graphics-profile", invalid);
+            check(output.contains("Invalid graphics profile"), "invalid profile list accepted: " + invalid);
+        }
 
         Path retry = fixture(root, "retries");
         Path count = retry.resolve("attempts");
@@ -192,6 +210,24 @@ public class RunnerTests {
                 Main.recordingDirectory(gl.toString(), "install", settings);
                 throw new AssertionError("missing graphics profile silently fell back");
             } catch (IOException expected) { }
+            Main.graphicsProfile = "native-metal,native-nvidia";
+            check(Main.recordingDirectory(gl.toString(), "play", settings).equals("profiles/native-nvidia/play"), "explicit fallback not selected");
+            Files.createDirectories(gl.resolve("profiles/native-metal/play"));
+            Files.write(gl.resolve("profiles/native-metal/play/script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+            check(Main.recordingDirectory(gl.toString(), "play", settings).equals("profiles/native-metal/play"), "preferred profile not selected");
+            Files.createDirectories(gl.resolve("profiles/native-nvidia/install"));
+            Files.write(gl.resolve("profiles/native-nvidia/install/script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+            try {
+                Main.recordingDirectory(gl.toString(), "install", settings);
+                throw new AssertionError("incomplete preferred profile used another profile's phase");
+            } catch (IOException expected) { }
+            Main.graphicsProfile = "native-missing,native-absent";
+            try {
+                Main.recordingDirectory(gl.toString(), "play", settings);
+                throw new AssertionError("unlisted profile selected");
+            } catch (IOException expected) { }
+            check(Main.recordingDirectory(gl.toString(), "play", new java.util.Properties()).equals("play"), "GDI recording changed");
+            Main.graphicsProfile = "native-nvidia";
             settings.setProperty("overlay", "../outside.zip");
             try {
                 Main.appOverlay(gl.toString(), settings);

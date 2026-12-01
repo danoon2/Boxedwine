@@ -2790,3 +2790,62 @@ Six fresh MT runs on the same Linux x64 worker with the exact build-35 browser
 runtime and harness, original recordings, and `WINEDEBUG=+seh` all passed on
 their first attempt (124.08 to 124.95 seconds). Those diagnostic runs did not
 reproduce the exit exception and do not establish a fix.
+
+### Additional catalog demos and Tomb Raider readiness: automation64
+
+This release adds MechWarrior 3, Steel Soldiers, and Max Payne to native and
+browser automation, and Alone in the Dark to native automation only. Alice and
+Alone are excluded from the browser manifest because these original demos use
+OpenGL directly. The other three demos use Direct3D through WineD3D in the
+browser, with `webgl_thread_canvas: false`.
+
+All original demo payloads are retained: Alone's 1,519 files, MechWarrior's
+original self-extracting installer, Steel Soldiers' ten installer files, and
+Max Payne's 75 supplied archive members. No demo executable, emulator, Wine,
+or filesystem change is included. Filesystem revision 49 remains pinned.
+
+MechWarrior uses Windows 98 compatibility and verifies the graphics device,
+mission preparation, cockpit, pause menu, and mission results before leaving
+through the game's promotional screen. Windows ARM uses longer mouse presses
+and conditional menu recovery. Back and Accept recovery wait for their final
+menu, because repeating those buttons can pass through an intermediate menu.
+Options and enemy selection remain checked elsewhere in the flow.
+
+Steel Soldiers checks mission selection, its HUD, a paused 3D building, and
+normal exit. Its settings helper requires MFC42.DLL, which is absent from the
+current filesystem; the original game runs using its defaults. References
+account for the observed Intel, Adreno, Asahi, and Metal rendering differences.
+The Mac worker requests `native-metal,native-asahi`: the runner selects the
+first profile directory present, and requires every phase in that profile.
+Existing apps retain their qualified Asahi recordings. Unit tests and a fresh
+Tomb Raider run exercise this fallback, while Steel Soldiers uses Metal.
+
+Max Payne checks its launcher, Tutorial scene, and quit confirmation. The exit
+reference excludes the area that the game's cursor can cover. Alone checks its
+launcher, menu, difficulty, and 3D scene. Its Windows ARM recording allows for
+the observed slow introductory sequence.
+
+Tomb Raider III replaces the fixed passport-animation wait with an image check
+for the fully opened passport, then sends one 500 ms Enter press. Build 36's
+failed native Windows and Mac browser attempts had reached that passport but
+did not start the game. Original reference images are retained; only the
+readiness image and recordings are added or changed.
+
+Qualification details and original-media hashes are embedded in
+`automation/provenance/catalog64.json`. The release verifier requires a first
+attempt pass on all six physical native configurations, both local NVIDIA
+builds, and all four browser targets for each browser-eligible addition. It
+also verifies that reused qualifications have byte-identical effective files.
+Three extra fresh Mac ST runs validate Tomb Raider's readiness change.
+MechWarrior also passed a second fresh Windows ARM run without retries.
+
+Jenkins 36 completed successfully with all 258 native cases, 164 browser cases,
+and 32 JIT unit-test batches passing. F16's native Linux retries still show the
+known mixer NULL read at `00567E06`. SimCity's Mac MTJIT retry matched its final
+quit-confirmation image, then displayed the same Unknown Exception seen on
+Linux MT in build 35. Neither issue is claimed fixed by this release.
+
+The suite now contains 46 native apps plus Cinebench (282 native cases) and
+44 browser apps (176 browser cases). Archive: `automation64.zip`,
+2,431,847,971 bytes, SHA-256
+`138dcc4916ef9b68b6b976343d82b6b1afad3d0fb75340c6623df25ee5ec99b7`.

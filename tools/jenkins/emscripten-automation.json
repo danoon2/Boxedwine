@@ -1,12 +1,13 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation63.zip",
-    "size": 2112417204,
-    "sha256": "77c9713fbfa7ad5f21c7f3e1e12f254e7392fffbb76e61ba9a7f0535efc2affe"
+    "url": "https://boxedwine.org/v2/1/automation64.zip",
+    "size": 2431847971,
+    "sha256": "138dcc4916ef9b68b6b976343d82b6b1afad3d0fb75340c6623df25ee5ec99b7"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
-    "alice"
+    "alice",
+    "aloneinthedark"
   ],
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
@@ -69,6 +70,18 @@
     "tombraider3": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
+    },
+    "mechwarrior3": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
+    },
+    "steelsoldiers": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
+    },
+    "maxpayne": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
     }
   },
   "apps": [
@@ -90,7 +103,9 @@
     "fulltilt",
     "halflife",
     "links2003",
+    "maxpayne",
     "mdkperformance",
+    "mechwarrior3",
     "monkeyisland",
     "movies",
     "netsurf",
@@ -105,6 +120,7 @@
     "simcity",
     "simtower",
     "spherejongg",
+    "steelsoldiers",
     "swgb",
     "systemshock2",
     "thief",

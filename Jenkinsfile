@@ -782,9 +782,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation63.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation64.zip
                                 rm -rf automation
-                                unzip automation63.zip
+                                unzip automation64.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -820,9 +820,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation63.zip https://boxedwine.org/v2/1/automation63.zip --output automation63.zip
+                                curl -z automation64.zip https://boxedwine.org/v2/1/automation64.zip --output automation64.zip
                                 rm -rf automation
-                                unzip automation63.zip
+                                unzip automation64.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -838,7 +838,7 @@ pipeline {
                             script { prepareNativeAutomationFilesystem() }
                             retry(3) {
                                 sh '''#!/bin/bash    
-                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
+                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-metal,native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
                                 '''
                             }
                             retryCinebench('Cinebench-MacOSX') {
@@ -862,9 +862,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation63.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation64.zip
                                 rm -rf automation
-                                unzip automation63.zip
+                                unzip automation64.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -899,9 +899,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation63.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation64.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            unzip automation63.zip
+                            unzip automation64.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -941,9 +941,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation63.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation64.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            tar -xf automation63.zip
+                            tar -xf automation64.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

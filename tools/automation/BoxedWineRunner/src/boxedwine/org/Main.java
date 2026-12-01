@@ -90,11 +90,17 @@ public class Main {
 
     static String recordingDirectory(String directory, String phase, Properties settings) throws IOException {
         if (!settings.getProperty("graphics", "gdi").equals("opengl")) return phase;
-        String recording = "profiles/" + graphicsProfile + "/" + phase;
-        if (!Files.isRegularFile(Paths.get(directory, recording, "script.txt"))) {
-            throw new IOException("No qualified " + graphicsProfile + " recording for " + directory + "/" + phase);
+        for (String profile : graphicsProfile.split(",")) {
+            Path profileDirectory = Paths.get(directory, "profiles", profile);
+            if (!Files.exists(profileDirectory)) continue;
+            String recording = "profiles/" + profile + "/" + phase;
+            if (!Files.isRegularFile(Paths.get(directory, recording, "script.txt"))) {
+                // Once selected, every phase must come from this profile.
+                throw new IOException("No qualified " + profile + " recording for " + directory + "/" + phase);
+            }
+            return recording;
         }
-        return recording;
+        throw new IOException("No qualified " + graphicsProfile + " recording for " + directory + "/" + phase);
     }
     static public void copyFolder(Path src, Path dest) throws IOException {
         try (Stream<Path> files = Files.walk(src)) {
@@ -503,7 +509,7 @@ public class Main {
                 continue;
             } else if (args[index].equals("-graphics-profile")) {
                 graphicsProfile = args[++index];
-                if (!graphicsProfile.matches("[a-z0-9-]+")) throw new IllegalArgumentException("Invalid graphics profile");
+                if (!graphicsProfile.matches("[a-z0-9-]+(,[a-z0-9-]+)*")) throw new IllegalArgumentException("Invalid graphics profile");
                 continue;
             } else {
                 break;
