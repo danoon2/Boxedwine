@@ -2711,3 +2711,82 @@ candidate while its Intel Win32 loading behavior is investigated.
 
 Archive: `automation62.zip`, 2,027,660,837 bytes, SHA-256
 `a632b8c2dbe6b95db01e14a62f1b5b34f8bee8e59676ef867ebaeca132d48c0e`.
+
+### Monkey Island browser memory on ARM Linux
+
+Build 35 ran Monkey Island's four browser targets together on the ARM Linux
+worker. All four first installation attempts exceeded 900 seconds. During the
+second attempts, the host exhausted its 16 GB of RAM and 8 GB of swap; kernel
+logs record Chromium OOM kills at 01:17:40 and 01:18:54 on December 1. SSH
+authentication also stalled. MTJIT reported `renderer_terminated`; JIT's next
+play phase timed out. All four eventually passed after other attempts stopped.
+
+Monkey Island now uses `sequential_labels: ["linuxArm64"]`, like Daytona and
+Diablo II. Jenkins retains one worker allocation for the demo and runs its four
+targets one at a time on ARM Linux. Linux x64 and Mac retain parallel execution.
+The demo, recordings, Wine filesystem, runtime, and retry limits are unchanged.
+The 21 runner tests and five mocked pipeline scenarios pass. A fresh sequential
+ARM replay with the exact build-35 runtime and assets retained at least 4.16 GiB
+of available RAM. ST, JIT, and MTJIT each passed installation and playback on
+their first attempt, with no renderer termination or memory-guard abort.
+
+MT exposed a separate installer lock wait: Wine thread `00ec` repeatedly waited
+for `Win16Mutex` at `10F0E520`, owned by thread `0140`, before the first installer
+checkpoint. The recording timed out after 605.78 seconds with memory available.
+This is not established to be a demo defect. Serial scheduling addresses the
+observed host memory pressure; it does not fix or suppress this Wine lock wait.
+
+### System Shock 2 and Tomb Raider III: automation63
+
+Both demos retain their complete original installer payloads: 61 System Shock 2
+files and 14 Tomb Raider III files. Each recording checks installation, launches
+the installed game, reaches a 3D scene, and exits through the guest. Each passed
+on the first attempt on all six physical native configurations, local NVIDIA
+Win32/x64, and all four browser targets. The browser runs use WineD3D with
+`webgl_thread_canvas: false`. Alice remains native-only.
+
+System Shock 2's installer requires Windows 98 compatibility, but playback needs
+Windows XP compatibility: Wine's Windows 98 self-`SuspendThread` behavior prevents
+the game's resource-queue handshake. An independent handshake probe reproduces
+the failure in Windows 98 mode and passes in XP mode. The installer phase uses
+`cmd /c start /wait setup.exe && winecfg /v winxp`, so the version changes only
+after the original installer finishes.
+
+System Shock 2 also has an audio-mixer lock cycle. The captured main thread waits
+for the mixer, while the mixer waits for an allocator owned by the main thread
+with recursion count `ffffffff`. The origin of that counter value remains
+unresolved. The original game options `+sfx_no_asynch +sfx_no_asynch_all` alone
+did not prevent it. Adding the original `+sfx_mixer_timeout -1` option prevents
+creation of the mixer worker; this was verified in the running game's memory.
+Six additional fresh local runs, an extra local x64 run, and two additional
+physical Intel Win32 runs passed without retries. No CPU affinity is forced.
+
+Tomb Raider III checks its main menu, New Game selection, Controls, inventory,
+and paused 3D scene before a normal Alt+F4 exit. The passport animation needs a
+seven-second wait. Retrying Enter while waiting for Controls dismissed that
+overlay on slower targets, so the final recording sends that Enter only once.
+
+The final ARM Linux qualifications ran after Jenkins 35 finished and passed all
+three phases on their first attempt: 183.11 seconds for System Shock 2 and
+140.09 seconds for Tomb Raider III. All 10,675 existing app and benchmark
+members are byte-identical to automation62. No emulator, Wine, demo executable,
+or filesystem patch is included; filesystem revision 49 remains pinned.
+Qualification and original-media hashes are embedded in
+`automation/provenance/catalog63.json`.
+
+The suite now contains 42 native apps plus Cinebench (258 native cases) and
+41 browser apps (164 browser cases). Archive: `automation63.zip`,
+2,112,417,204 bytes, SHA-256
+`77c9713fbfa7ad5f21c7f3e1e12f254e7392fffbb76e61ba9a7f0535efc2affe`.
+
+Jenkins 35 completed successfully with all 246 native cases on their first
+attempt, all 156 browser cases passing, and all 32 JIT unit-test batches passing.
+Its F16 MT Linux x64 retry was the known mixer NULL read at `00567E06`.
+SimCity's MT Linux x64 retry matched every checkpoint, including exit
+confirmation, then displayed an "Exception Encountered" / "??? Unknown
+Exception" dialog while exiting. That exit exception remains unresolved;
+automation63 does not change or dismiss it.
+Six fresh MT runs on the same Linux x64 worker with the exact build-35 browser
+runtime and harness, original recordings, and `WINEDEBUG=+seh` all passed on
+their first attempt (124.08 to 124.95 seconds). Those diagnostic runs did not
+reproduce the exit exception and do not establish a fix.

@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation62.zip",
-    "size": 2027660837,
-    "sha256": "a632b8c2dbe6b95db01e14a62f1b5b34f8bee8e59676ef867ebaeca132d48c0e"
+    "url": "https://boxedwine.org/v2/1/automation63.zip",
+    "size": 2112417204,
+    "sha256": "77c9713fbfa7ad5f21c7f3e1e12f254e7392fffbb76e61ba9a7f0535efc2affe"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -50,12 +50,23 @@
       "graphics": "opengl"
     },
     "monkeyisland": {
-      "graphics": "opengl"
+      "graphics": "opengl",
+      "sequential_labels": [
+        "linuxArm64"
+      ]
     },
     "brokensword": {
       "graphics": "opengl"
     },
     "thief": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
+    },
+    "systemshock2": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
+    },
+    "tombraider3": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
     }
@@ -95,7 +106,9 @@
     "simtower",
     "spherejongg",
     "swgb",
+    "systemshock2",
     "thief",
+    "tombraider3",
     "tropico",
     "winroids",
     "wintrek",
