@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation64.zip",
-    "size": 2431847971,
-    "sha256": "138dcc4916ef9b68b6b976343d82b6b1afad3d0fb75340c6623df25ee5ec99b7"
+    "url": "https://boxedwine.org/v2/1/automation65.zip",
+    "size": 2513988077,
+    "sha256": "ae2cdd2ac692611c2387b69448ec56d57dbc9e0105103072de176a2930937a17"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -82,6 +82,10 @@
     "maxpayne": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
+    },
+    "forcecommander": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
     }
   },
   "apps": [
@@ -100,6 +104,7 @@
     "f16",
     "f22",
     "firefight",
+    "forcecommander",
     "fulltilt",
     "halflife",
     "links2003",

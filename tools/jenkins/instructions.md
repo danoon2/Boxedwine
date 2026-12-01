@@ -2849,3 +2849,43 @@ The suite now contains 46 native apps plus Cinebench (282 native cases) and
 44 browser apps (176 browser cases). Archive: `automation64.zip`,
 2,431,847,971 bytes, SHA-256
 `138dcc4916ef9b68b6b976343d82b6b1afad3d0fb75340c6623df25ee5ec99b7`.
+
+### Force Commander and window composition: automation65
+
+Force Commander uses its original 69-file demo distribution and installer.
+The recording sets Windows 98, installs the demo, and selects 800x600 through
+the game's normal registry setting. It enters Single Player, checks the
+briefing and objectives, pauses the 3D scene, ends the mission, and exits
+normally. Browser playback waits for the briefing menu before sending Escape;
+otherwise a missed initial click can open the main-menu exit confirmation.
+
+All six physical native configurations, local NVIDIA Win32/Win64, and all four
+browser targets passed from fresh roots on their first attempt. Native profile
+files in final candidate 65c are byte-identical to qualified candidate 65b.
+The 206-pixel-wide 3D crop excludes one renderer-dependent edge pixel; the exit
+text crop excludes the cursor. Neither demo files nor Wine files are patched.
+Qualification logs, input hashes, and original-media hashes are recorded in
+`automation/provenance/catalog65.json`.
+
+The threaded browser installer exposed a Boxedwine compositor defect. A second
+pass over dirty windows drew the setup background above a clean, mapped README
+dialog. `XServer::draw` now composites every mapped window once in stacking
+order, including cached foreground windows. The overlapping-window probe in
+`tools/buildWine/probes/popup-composition.py` fails on both old threaded builds
+and passes on both fixed builds. Full Tomb Raider installer/playback runs also
+pass on MT and MTJIT, covering the dialog flow that motivated the old second
+pass. Force Commander MT and MTJIT qualification uses the corrected runtime.
+
+Jenkins 37 exposed a separate extraction problem before any Intel Windows app
+tests started: the worker's 32-bit UnZip 5.51 rejected the 2.4 GB automation64
+archive. The downloaded size and SHA-256 were correct. Windows' built-in tar
+successfully extracted all 12,484 files in an isolated directory, so both
+Windows stages now use `tar -xf`. Linux and Mac retain their working extractors.
+
+This release preserves every existing app and Cinebench file byte for byte and
+keeps Wine filesystem revision 49. The suite contains 47 native apps plus
+Cinebench (288 native cases) and 45 browser apps (180 browser cases). Alice and
+Alone in the Dark remain native-only.
+
+Archive: `automation65.zip`, 2,513,988,077 bytes, SHA-256
+`ae2cdd2ac692611c2387b69448ec56d57dbc9e0105103072de176a2930937a17`.
