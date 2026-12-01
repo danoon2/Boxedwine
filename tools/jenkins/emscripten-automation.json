@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation60.zip",
-    "size": 1859697285,
-    "sha256": "be794a77a7ac5c31d4db19b5d48c3c6003903a57f57e5b98c7faf99c203547ca"
+    "url": "https://boxedwine.org/v2/1/automation61.zip",
+    "size": 2027640871,
+    "sha256": "9a578ab918d2c26e5f1a2d6c04ddf0f50b83c73cc80b4c8ba1951896b6ac64e4"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -51,6 +51,13 @@
     },
     "monkeyisland": {
       "graphics": "opengl"
+    },
+    "brokensword": {
+      "graphics": "opengl"
+    },
+    "thief": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false
     }
   },
   "apps": [
@@ -58,6 +65,7 @@
     "aoe",
     "bang",
     "basstour",
+    "brokensword",
     "caesar3",
     "castle",
     "contraptions",
@@ -87,6 +95,7 @@
     "simtower",
     "spherejongg",
     "swgb",
+    "thief",
     "tropico",
     "winroids",
     "wintrek",

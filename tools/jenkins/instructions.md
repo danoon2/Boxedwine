@@ -2617,3 +2617,60 @@ the original demo and unchanged references. Thief is still excluded from the
 published archive: a separate intermittent Win32 pause failure now reproduces
 with a Wine critical-section wait and remains under investigation. No Wine
 filesystem or demo file changes are part of the lifetime correction.
+
+
+### Thief, Broken Sword, and Alice ARM: automation61
+
+The archive adds Thief and Broken Sword to all six native configurations and all
+four browser targets. It contains 40 native apps plus Cinebench (246 cases),
+and 39 browser apps (156 cases). Alice remains native-only; OpenGL-only games
+are not candidates for browser qualification. Thief supports Direct3D/software
+rendering. Broken Sword uses DirectDraw; its `graphics=opengl` setting selects
+Boxedwine/Wine's backend, not an OpenGL-only game renderer.
+
+Thief's recording checks the main menu, difficulty, training briefing, gameplay
+HUD, movement, pause menu, return to the main menu, and natural exit. Its original
+`+sfx_no_asynch +sfx_no_asynch_all` options disable asynchronous sound. A baseline
+Win32 dump showed Wine thread `0024` waiting for a critical section held by thread
+`0124`, while `0124` waited for the game allocator owned by `0024`. The allocator's
+recursion counter was `ffffffff`; the underlying cause has not been established.
+The live game flags changed from 1/1 to 0/0 with these supported options. No game
+file was edited. The Windows pbuffer lifetime correction described above is
+also required. Browser MT/MTJIT use `webgl_thread_canvas=false`.
+
+All six native configurations and all four browser targets passed without
+retries. Four additional browser controls omitted the initial Escape and
+verified that the pause recovery actually ran. The current Win32 engine at
+`bc9cfa643` passed 24 fresh runs, in groups of three concurrent cases. An older
+runtime without the final pbuffer correction passed 10/12 with the same options;
+two cases stalled at the loading screen. One captured dump showed the main
+thread pumping loading-progress messages, with no allocator lock cycle. Those
+older stalls remain unexplained; the 24 passing current-engine runs do not prove
+their cause or guarantee they cannot recur.
+
+Broken Sword checks the opening street scene, the control panel, and the quit
+confirmation before natural exit. Space recovery waits for the opening scene.
+The exact existing catalog 11+ payload is preserved, including its September 2026
+WINSWORD quit fix, original `.BAK`, and patch notes. This task adds no demo patch.
+All 554 catalog files are byte-identical. Local NVIDIA Win32/x64, six physical
+native configurations, and all four browser targets passed on their first
+attempt with the same reference pixels.
+
+Alice's Adreno world checkpoint now allows 900 seconds instead of 600, then
+restores 600 for subsequent checks. Images, launch options, and all other native
+profiles are unchanged, including automation60's Intel crops. Three fresh ARM
+Windows runs matched every original checkpoint without retries: playback took
+725.59, 723.77, and 835.45 seconds. The third ran while Jenkins was also using the
+worker. This supports allowing more time for the transition; its exact timing
+cause is not established. The production runner's 1800-second phase limit still
+bounds the full playback. Jenkins 33's old 600-second ARM checkpoint timed out
+after matching the menu and difficulty. Its Win32 F16 retry was the previously
+observed mixer NULL read at `00567E06`, not an image mismatch.
+
+No Wine filesystem change is needed; revision 49 remains pinned. Every existing
+app and benchmark member is preserved except Alice's Adreno playback script.
+Qualification and original-media hashes are embedded in
+`automation/provenance/catalog61.json`.
+
+Archive: `automation61.zip`, 2,027,640,871 bytes, SHA-256
+`9a578ab918d2c26e5f1a2d6c04ddf0f50b83c73cc80b4c8ba1951896b6ac64e4`.
