@@ -2674,3 +2674,40 @@ Qualification and original-media hashes are embedded in
 
 Archive: `automation61.zip`, 2,027,640,871 bytes, SHA-256
 `9a578ab918d2c26e5f1a2d6c04ddf0f50b83c73cc80b4c8ba1951896b6ac64e4`.
+
+### Broken Sword and Deadlock retry fixes: automation62
+
+Jenkins 34 exposed three significant pixel differences at the right edge of
+Broken Sword's Adreno street checkpoint. Its crop is now 230 by 188 instead of
+245 by 188; the retained pixels are unchanged. The compiled recorder matcher
+reports three differences before the crop and zero afterward on the captured
+failure. A fresh crop-only test then stayed on the street after missing Escape.
+All five playback scripts now retry Escape every five seconds while waiting
+for the control panel, and stop the recovery once that checkpoint matches.
+
+The final Broken Sword recording passed three fresh Windows ARM runs, the other
+five physical native configurations, local NVIDIA Win32/x64, and all four
+browser targets without retries. The Windows ARM playback times were 107.16,
+111.48, and 108.01 seconds.
+
+Deadlock's ARM Linux retry was blocked by a "Message from the Human" diplomacy
+dialog. Its File-menu checkpoint now retries the dialog's OK button followed by
+the File menu every five seconds. Reference images are unchanged. Fresh native
+Linux x64/ARM and local Windows Win32/x64 runs passed, as did all four browser
+targets, without retries. A separate diagnostic added a wait and a checkpoint
+for the random diplomacy message; the message did not appear and that diagnostic
+timed out. It is neither shipped nor counted as proof that the recovery ran.
+
+The archive changes only the six Broken Sword recording files and Deadlock's
+playback script. All other 10,668 app and benchmark members are byte-identical
+to automation61. Original demo files, Wine filesystem revision 49, and the
+inventory of 246 native and 156 browser cases are unchanged. Alice remains
+native-only. Evidence is embedded in `automation/provenance/retry62.json`.
+
+Jenkins 34 also retried F16 after the known mixer NULL read at `00567E06`, and
+F22 after a black frame following its flight. These issues remain unresolved;
+this release does not claim to fix them. System Shock 2 remains a private
+candidate while its Intel Win32 loading behavior is investigated.
+
+Archive: `automation62.zip`, 2,027,660,837 bytes, SHA-256
+`a632b8c2dbe6b95db01e14a62f1b5b34f8bee8e59676ef867ebaeca132d48c0e`.
