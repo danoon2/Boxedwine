@@ -22,8 +22,13 @@ fixes described below. Native and browser automation use the same packaged files
 The browser manifest lists eligible demos under `apps` and explicitly excludes
 native-only games under `native_only_apps`. Preparation verifies that their union
 matches the shared archive exactly, then creates overlays only for `apps`.
-Missing, unclassified or overlapping entries fail preparation. Alice is currently
-native-only; it is never launched by the browser runner.
+Missing, unclassified or overlapping entries fail preparation. Alice and Alone
+in the Dark are native-only; the browser runner never launches them.
+
+The `graphics=opengl` setting selects the test's graphics backend, not the
+original game's API. Direct3D games such as Thief use WineD3D's WebGL path in
+the browser and remain eligible for all four targets. Games that require native
+OpenGL are kept in the native suite.
 
 New recordings use `VERSION=3`, which corrects screenshot source-row clipping
 for windows extending above the desktop. Version 2 playback preserves its
@@ -59,8 +64,8 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs all 36 app tests in
-`automation57.zip` across the four recorder-enabled browser targets: ST, MT,
+`run_emscripten_automation.py` runs the 45 eligible app tests in the pinned
+automation archive across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
 original working directories, program arguments, resolution, bit depth, CPU
@@ -279,6 +284,11 @@ Boxedwine, Wine or the demo. RealDeal MT was build 14's only failed browser case
 the other 83 passed first attempt, and all 132 native runs eventually passed.
 
 ### F16 audio mixer race
+
+Automation66 disables the Wine audio device only for F16's isolated automation
+root, avoiding this mixer path. The original game and screenshots are unchanged,
+and the scheduling defect remains unresolved. See the [release notes](#retry-corrections-and-gpu-references-automation66)
+for the reduced audio coverage and qualification evidence.
 
 The original F16 demo executable has SHA-256
 `a64e184baa19ad1b1bffb9076c665ad52f6c76c2351bdcd787d6387f84beaad5`.
@@ -2928,8 +2938,8 @@ capture after Present, row orientation, and odd-width A8R8G8B8, X8R8G8B8 and
 RGB565 render targets. Filesystem 49 has a separate WineD3D framebuffer
 red/blue conversion defect: fixing presentation alone changes four black
 corner failures into two channel-order failures. Both fixes are needed for
-all checks to pass. The candidate full/web filesystem 50 passed all four
-browser modes; its game qualification and publication are still pending.
+all checks to pass. The published full/web filesystem 50 passed all four
+browser modes; its qualification is described below.
 
 Real MT/MTJIT builds passed the probe. Fresh Force Commander MT and Tomb Raider
 III MTJIT installer/playback runs also passed with unchanged filesystem 49 and
@@ -2963,3 +2973,83 @@ and local web build default select 50. Full Jenkins app qualification follows
 the new pin. Evidence and source/build records are under
 `tmp/filesystem-v50-release`; 3DMark's Windows Intel white-sunglasses issue remains
 unresolved and no demo files have been modified.
+
+Further installed-root Intel Win64 diagnostics generated all four original
+quality BMPs with `csmt=0`, and separately with `MaxVersionGL=0x30003`. Both still
+show white sunglasses: the affected crop differs from the NVIDIA reference by
+2,189 pixels. The alternate `shader_backend=glsl-vkd3d` also loses other textures
+and is not a usable workaround. These runs reached normal exit but are
+diagnostics, not image-quality qualification. The cause remains unisolated;
+the incorrect output has not been accepted as a new reference. Evidence is in
+`tmp/catalog-automation/3dmark66b-intel-csmt0-generated`,
+`3dmark66-intel-gl33-generated`, and `3dmark66-intel-vkd3d-generated`.
+
+### Retry corrections and GPU references: automation66
+
+Automation66 preserves all original demo files and updates six existing tests.
+The app list remains 47 native apps plus Cinebench (288 native cases), with
+45 browser apps (180 cases). Alice and Alone in the Dark remain native-only;
+Thief uses Direct3D through WineD3D and retains all four browser targets.
+The bundled filesystem pin advances to 50, matching Jenkins' separate pin.
+
+* MechWarrior 3's Windows ARM recording now retries the mission Launch and
+  result-screen Exit clicks until their existing image checkpoints match.
+* Force Commander's Windows ARM recording confirms the briefing menu before
+  pressing Escape. It retries Single Player while waiting for that checkpoint.
+* Tomb Raider III's Windows ARM recording uses a short Enter press and retries
+  it until a stable portion of the unpaused 3D world is visible. A transient
+  controls overlay proved unsuitable: another Enter could dismiss it before
+  capture. The subsequent inventory and paused-world checks remain.
+* Monkey Island's Windows ARM recording moves down until the Quit selection
+  is visible before pressing Enter. Fixed menu-step counts could select Resume.
+  The quit-confirmation image is an exact narrower crop of the previous image,
+  excluding one background pixel. All other profiles are unchanged.
+* Steel Soldiers now selects browser references for Intel, Metal and Asahi,
+  with a separate default browser profile. The Intel native/browser and Asahi
+  browser recordings check the headquarters while the game is running, then
+  open its menu with a short Escape press. The old pause/unpause sequence could leave it paused
+  and waiting for a menu that never appeared. All existing reference images
+  are preserved; browser profiles reuse the qualified GPU-specific pixels.
+  Its browser phase limit is 1500 seconds, matching qualification: the ARM MT
+  installer successfully completed after 737 seconds. Screenshot deadlines
+  and success criteria are unchanged.
+* F16 imports a separate registry file setting
+  `HKCU\Software\Wine\Drivers\Audio` to an empty string in its isolated root.
+  Wine then exposes no audio device. This is a silent automation mitigation:
+  audio-device and mixer coverage are excluded, and the scheduling issue
+  remains unresolved. No original F16 file, recording or reference is changed.
+
+Wine's [audio initialization](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/mmdevapi/main.c)
+treats that empty Audio value as an explicit choice of no driver.
+
+Qualification details are embedded in `automation/provenance/catalog66.json`.
+All four Windows ARM recording changes passed fresh normal and control runs.
+Controls omit the initial action, or change Monkey Island's initial selection;
+logs verify that recovery input actually occurred. Steel Soldiers passed
+Win32/Win64/Linux native and all four browser targets on each of the three
+browser workers. Two additional fresh Win64 runs passed with crash-dump capture
+enabled; no new crash dump appeared. F16 passed fresh Win32/Win64, all four
+local browser targets, and ARM browser MT. Every qualification used one attempt. Native and physical
+browser tests used filesystem 49; local F16 browser tests used 50. Regular Wine
+is unchanged between those filesystems. Full Jenkins coverage follows the new
+archive and filesystem pins.
+
+Paired F16 diagnostic traces also retain the 25 ms game timer in both cases,
+but create the 100 ms mixer timer at `0x0043bd80` only with audio enabled. That
+callback calls `0x0043bda0`, which calls the mixer at `0x00567d9c`. Both diagnostic
+runs passed all ten original checkpoints. Those traces establish removal of the
+faulting timer path, not a repair of priority scheduling or an audio regression
+test. The untouched F16 executable retains SHA-256
+`a64e184baa19ad1b1bffb9076c665ad52f6c76c2351bdcd787d6387f84beaad5`.
+
+Jenkins 38 also exposed two unresolved failures. A Win64 Steel Soldiers attempt
+crashed in Intel `igxelpicd64.dll` 31.0.101.4502 at offset `0x62a47`; another exited
+early without a failed screenshot or Windows crash event. The driver location
+alone does not establish a driver defect. A separate attempt visibly remained
+paused, which motivated the recording correction above. Contraptions' first
+Win64 attempt stayed on its main menu despite repeated Play clicks and timed
+out; the second attempt passed. Its cause is not yet isolated. Neither issue
+is claimed fixed by a passing qualification, and no demo has been patched.
+
+Archive: `automation66.zip`, 2,514,180,731 bytes, SHA-256
+`2d8b5f97211c1d0d80a65383adaa51742fac3be31eb09727631666f61cfa3da9`.

@@ -782,9 +782,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation65.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation66.zip
                                 rm -rf automation
-                                unzip automation65.zip
+                                unzip automation66.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -820,9 +820,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation65.zip https://boxedwine.org/v2/1/automation65.zip --output automation65.zip
+                                curl -z automation66.zip https://boxedwine.org/v2/1/automation66.zip --output automation66.zip
                                 rm -rf automation
-                                unzip automation65.zip
+                                unzip automation66.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -862,9 +862,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation65.zip
+                                wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation66.zip
                                 rm -rf automation
-                                unzip automation65.zip
+                                unzip automation66.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -899,9 +899,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation65.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation66.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            tar -xf automation65.zip
+                            tar -xf automation66.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -941,9 +941,9 @@ pipeline {
                     }
                     steps {
                         bat '''
-                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation65.zip
+                            wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation66.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            tar -xf automation65.zip
+                            tar -xf automation66.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

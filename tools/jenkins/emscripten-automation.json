@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation65.zip",
-    "size": 2513988077,
-    "sha256": "ae2cdd2ac692611c2387b69448ec56d57dbc9e0105103072de176a2930937a17"
+    "url": "https://boxedwine.org/v2/1/automation66.zip",
+    "size": 2514180731,
+    "sha256": "2d8b5f97211c1d0d80a65383adaa51742fac3be31eb09727631666f61cfa3da9"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -80,7 +80,14 @@
     },
     "steelsoldiers": {
       "graphics": "opengl",
-      "webgl_thread_canvas": false
+      "webgl_thread_canvas": false,
+      "profiles": {
+        "linux-x86_64": "webgl-intel",
+        "linux-aarch64": "webgl-asahi",
+        "darwin-arm64": "webgl-metal",
+        "win32": "webgl-default"
+      },
+      "timeout": 1500
     },
     "maxpayne": {
       "graphics": "opengl",
