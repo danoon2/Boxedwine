@@ -2406,9 +2406,11 @@ The archive is 1,652,925,958 bytes with SHA-256
 The hosted archive was downloaded in full and verified before changing the
 consumer pins. It contains qualification records under
 `automation/provenance/links2003-57.json`. The suite now has 36 apps, 144 browser
-cases and 222 native cases including Cinebench. Full Jenkins qualification of
-this combined archive/filesystem update is pending; the local and prototype
-results above do not substitute for the six native worker configurations.
+cases and 222 native cases including Cinebench. Build 29 subsequently passed
+all 222 native cases on their first attempts, including Links on all six native
+configurations. Links also passed all four browser targets on the Mac. The
+complete browser matrix finished 143/144; Diablo II JIT failed under the ARM
+memory pressure described below. F16 MTJIT retried its known mixer fault once.
 
 ## Diablo II browser memory on ARM Linux
 
@@ -2424,3 +2426,38 @@ runs them one at a time. Linux x64 and Mac retain parallel execution. No demo,
 recording, runtime or filesystem bytes change. The Python runner checks and the
 five mocked Jenkins pipeline scenarios pass. The sequential ARM browser replay
 and the next complete Jenkins build still need to confirm the change.
+
+## Alice: native-only automation
+
+`automation58.zip` adds the original Alice catalog demo to the native suite.
+Alice is deliberately absent from `emscripten-automation.json`'s app list.
+The shared archive has 37 native apps plus Cinebench, giving 228 cases across
+the six native configurations; the browser suite remains 36 apps and 144 cases.
+
+The setup phase runs Wine's `reg.exe` to set
+`HKCU\Software\Wine\X11 Driver\UseEGL` to `N`, matching the catalog's existing
+`UseEGL=false` setting. This must be applied to the writable prefix: native ZIP
+mounts give the first ZIP precedence, so adding a registry to an app overlay
+after the Wine filesystem does not override its registry. No runner, Wine,
+filesystem or game binary change is needed.
+
+The recording starts a new Easy game, lets the introductory sequence finish,
+checks a rendered part of the game world, opens the pause and quit menus, and
+exits normally. It checks five images. The NVIDIA, Intel, Asahi and Adreno
+profiles all use the same reference images; the original 29 demo files are
+unchanged. Playback took roughly 4.6 to 10.9 minutes on the qualified workers,
+so the recording retains a 600-second timeout for each checkpoint.
+
+Fresh setup and playback passed on their first attempts on native Win32,
+Win64, Windows ARM64, Linux x64, Linux ARM64 and macOS ARM64, plus local NVIDIA
+Win32 and x64 builds: eight cases and sixteen phases. These results qualify
+desktop OpenGL only. Alice's browser work was stopped at the user's request;
+no WebGL support is claimed or enabled.
+
+The archive is 1,736,723,835 bytes with SHA-256
+`bec04eb2ad5a83bcf20442f62e0f373e2cc8625bd4d29f36fcd97a6fae43053b`.
+It preserves all 9,795 existing app and benchmark files byte-for-byte, retains
+Wine filesystem 49, and includes the native qualification records in
+`automation/provenance/alice-58.json`. Monkey Island and Thief are still private
+candidates and are not included in this release. Full Jenkins qualification
+of the expanded native suite follows publication.
