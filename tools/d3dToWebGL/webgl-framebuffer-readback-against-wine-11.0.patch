@@ -1,0 +1,53 @@
+diff --git a/dlls/wined3d/surface.c b/dlls/wined3d/surface.c
+--- a/dlls/wined3d/surface.c
++++ b/dlls/wined3d/surface.c
+@@ -1120,14 +1120,21 @@
+     }
+ 
+     /* Setup pixel store pack state -- to glReadPixels into the correct place */
+-    gl_info->gl_ops.gl.p_glPixelStorei(GL_PACK_ROW_LENGTH, row_pitch / format_gl->f.byte_count);
++    gl_info->gl_ops.gl.p_glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+     checkGLcall("glPixelStorei");
+ 
+     width = wined3d_texture_get_level_width(texture, level);
+     height = wined3d_texture_get_level_height(texture, level);
+     profile_start = wined3d_profile_enabled() ? wined3d_profile_now_us() : 0;
+-    gl_info->gl_ops.gl.p_glReadPixels(0, 0, width, height,
+-            format_gl->format, format_gl->type, offset);
++    /* WebGL stores BGRA D3D surfaces as RGBA. Convert framebuffer downloads
++     * just like texture downloads, before flipping rows or copying to a BO. */
++    if (!wined3d_settings.webgl || !wined3d_texture_gl_read_pixels_webgl_color(gl_info,
++            resource->format, width, height, row_pitch, offset))
++    {
++        gl_info->gl_ops.gl.p_glPixelStorei(GL_PACK_ROW_LENGTH, row_pitch / format_gl->f.byte_count);
++        gl_info->gl_ops.gl.p_glReadPixels(0, 0, width, height,
++                format_gl->format, format_gl->type, offset);
++    }
+     if (profile_start)
+     {
+         ULONGLONG elapsed_us = wined3d_profile_now_us() - profile_start;
+diff --git a/dlls/wined3d/texture_gl.c b/dlls/wined3d/texture_gl.c
+--- a/dlls/wined3d/texture_gl.c
++++ b/dlls/wined3d/texture_gl.c
+@@ -2409,7 +2409,7 @@
+     free(temporary_mem);
+ }
+ 
+-static bool wined3d_texture_gl_read_pixels_webgl_color(const struct wined3d_gl_info *gl_info,
++bool wined3d_texture_gl_read_pixels_webgl_color(const struct wined3d_gl_info *gl_info,
+         const struct wined3d_format *format, unsigned int width, unsigned int height,
+         unsigned int row_pitch, uint8_t *dst)
+ {
+diff --git a/dlls/wined3d/wined3d_gl.h b/dlls/wined3d/wined3d_gl.h
+--- a/dlls/wined3d/wined3d_gl.h
++++ b/dlls/wined3d/wined3d_gl.h
+@@ -1070,6 +1070,9 @@
+ HRESULT wined3d_texture_gl_init(struct wined3d_texture_gl *texture_gl, struct wined3d_device *device,
+         const struct wined3d_resource_desc *desc, unsigned int layer_count, unsigned int level_count,
+         uint32_t flags, void *parent, const struct wined3d_parent_ops *parent_ops);
++bool wined3d_texture_gl_read_pixels_webgl_color(const struct wined3d_gl_info *gl_info,
++        const struct wined3d_format *format, unsigned int width, unsigned int height,
++        unsigned int row_pitch, uint8_t *dst);
+ void wined3d_texture_gl_prepare_texture(struct wined3d_texture_gl *texture_gl,
+         struct wined3d_context_gl *context_gl, bool srgb);
+ void wined3d_texture_gl_set_compatible_renderbuffer(struct wined3d_texture_gl *texture_gl,

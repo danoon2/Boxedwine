@@ -15,8 +15,21 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 49 is published at `/v2/49/`; `/v2/latest` and the legacy catalog
-select this revision. Regular Wine DirectDraw now uses its CPU vertex-buffer
+Revision 50 is published at `/v2/50/`; `/v2/latest` and the legacy catalog
+select this revision. WebGL framebuffer downloads now use the existing color
+conversion used for texture downloads, correcting red/blue reversal in
+3DMark2001 SE image-quality output. Only `C:/webgl/wined3d.dll`, `version.txt`,
+and `changes.txt` differ from 49. Regular Wine, all other runtime files, prefix
+settings, and ZIP metadata are preserved. All eight WebGL DLLs were rebuilt
+from source series v59. Both variants pass the 60-check framebuffer probe in
+all four browser modes, filesystem smoke checks, and 62 native UI integration
+checks. The original 3DMark installer and image-quality flow also pass all four
+browser modes. Full Jenkins application qualification follows the new pin.
+Threaded browser engines need `5d15301fd` or later for preserved framebuffer
+pixels after presentation. Build, test and source records are retained in
+`tmp/filesystem-v50-release`.
+
+Revision 49 remains available at `/v2/49/`. Regular Wine DirectDraw uses its CPU vertex-buffer
 path for D3D7, preserving retained Lock pointers and uploading current vertex
 colors for each draw. This fixes Links 2003's native course-loading fault.
 Only `ddraw.dll.so`, `version.txt`, and `changes.txt` differ from revision 48;
@@ -283,7 +296,7 @@ python3 /mnt/c/Boxedwine2/tools/buildWine/build_filesystem.py \
 The profile is [`filesystem_wine11.json`](filesystem_wine11.json). It pins
 Wine 11.0, Gecko 2.47.4 x86, DXVK 3.1.1 x32, CNC DDraw 6.9 with the OpenGL
 loader fix, psVoodoo `67fcb0a` with the saturated W-depth cockpit fix, the
-v58 WebGL series, and LLVM-MinGW. psVoodoo is built from a private source snapshot
+v59 WebGL series, and LLVM-MinGW. psVoodoo is built from a private source snapshot
 with the profile's local patches applied. Its build cache checks the base revision,
 patch hashes, and toolchain pin. The filesystem includes the patched source archive,
 patches, and build manifest; the manifest's revision identifies the local snapshot.
@@ -304,13 +317,13 @@ then run under Wine with `WINE_D3D_CONFIG=renderer=gdi`. It must print
 `DDRAW_FLIP_PASS`; the unpatched Wine 11 build faults during the first iteration.
 The separate PE32 WineD3D in `C:/webgl` includes the same lifetime fix, pinned by
 [`webgl_filesystems.json`](webgl_filesystems.json) and the
-[v58 patch manifest](../testing/wine/webgl-test-divergences-v58.json). To test that
+[v59 patch manifest](../testing/wine/webgl-test-divergences-v59.json). To test that
 copy, place the probe in `C:/webgl` and set `WINEDLLOVERRIDES=ddraw,wined3d=n`.
 Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v49` and `web-v49` profiles. The complete filesystem is
+archives in its `full-v50` and `web-v50` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

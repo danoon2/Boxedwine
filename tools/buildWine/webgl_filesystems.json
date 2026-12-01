@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v49-native-vertex-lifetime-20261130",
+  "manifest_id": "wine11-webgl-filesystems-v50-framebuffer-readback-20261201",
   "wine_version": "11.0",
-  "build_date": "2026-11-30",
+  "build_date": "2026-12-01",
   "source_date_epoch": 1768319767,
   "wine_source_commit": "db11d0fe6a169c457e23d007e20404643d067aa8",
   "patch_manifest": {
-    "path": "tools/testing/wine/webgl-test-divergences-v58.json",
-    "sha256": "91f346b1f1b456e0feebb8a4b8631c32120ac4e646d0ad2044fc8f021a584f50"
+    "path": "tools/testing/wine/webgl-test-divergences-v59.json",
+    "sha256": "c209d4fb8127331a821b87f5ddfb524c3ef95ef8859a35771d37850dc25e6f48"
   },
   "webgl_directory": "home/username/.wine/drive_c/webgl",
   "dlls": {
@@ -62,8 +62,8 @@
       ]
     },
     "wined3d.dll": {
-      "size": 3995571,
-      "sha256": "5fd3aa5c89ea7216f4242d8959fa854c0c83d0706e57ca479eb05772964c6bda",
+      "size": 3999667,
+      "sha256": "c7c8c3f3dfff72e34b3997a4a9f90db791772972f824882f850978d9c69f94b5",
       "required_imports": [
         "opengl32.dll"
       ]
@@ -118,21 +118,21 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v49": {
+    "full-v50": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "49",
+      "filesystem_version": "50",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216616676,
-      "sha256": "dcca94dfa0ef07da06071745e788fe452de15e9dcee246bec8d087732516721d"
+      "size": 216616766,
+      "sha256": "2397060eab1504f2e76532883f31221d8f1cc3fc2b8af721abc3a977df546020"
     },
-    "web-v49": {
+    "web-v50": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "49",
+      "filesystem_version": "50",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96629190,
-      "sha256": "5aa313e6fe17c5aa4b343ef4f71593f807dfd0eed469d2be00b4f5d32830dada"
+      "size": 96629280,
+      "sha256": "eb290f5210f46682eda1805085528bc6871939fcaf99480f200858192e88f837"
     }
   }
 }

@@ -1,10 +1,21 @@
 # Wine 11 DirectX-to-WebGL patch series
 
 The current filesystem release source series is pinned by
-[`webgl-test-divergences-v58.json`](../testing/wine/webgl-test-divergences-v58.json).
-It contains 80 production patches and one separate Wine graphics-test adaptation.
-The [v58 inventory](../testing/wine/webgl-patch-inventory-v58.json) records the ordered
+[`webgl-test-divergences-v59.json`](../testing/wine/webgl-test-divergences-v59.json).
+It contains 81 production patches and one separate Wine graphics-test adaptation.
+The [v59 inventory](../testing/wine/webgl-patch-inventory-v59.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
+
+Filesystem revision 50 adds
+[framebuffer color readback](webgl-framebuffer-readback-against-wine-11.0.patch).
+It reuses the texture-download conversion for framebuffer downloads, fixing
+red/blue reversal in 3DMark2001 SE's original image-quality output. Conversion
+preserves the destination row pitch and runs before row flipping or buffer copies.
+All eight WebGL DLLs were rebuilt; only `C:/webgl/wined3d.dll` changes from 49.
+Both archives are published at `/v2/50/`. Threaded browser presentation also needs
+engine commit `5d15301fd` or later to retain framebuffer pixels after presentation.
+The [60-check probe](../buildWine/probes/d3d8-framebuffer-readback.c) covers back and
+front buffers, presentation, and odd-sized 32-bit and RGB565 render targets.
 
 Filesystem revision 48 uses source series v58, which updates the existing
 [RGB565 upload](webgl-rgb565-upload-scaling-against-wine-11.0.patch) and
@@ -21,8 +32,8 @@ The [v58 manifest](../testing/wine/webgl-test-divergences-v58.json) and
 production patches with updated hashes and the same Wine test adaptation.
 Recover previous patch contents and their matching manifests from Git when
 reproducing an older source series. Both full and web revision 48 archives
-remain published at `/v2/48/`. The current filesystem release manifest selects
-revision 49 at `/v2/49/`, which preserves all eight WebGL DLLs byte-for-byte and
+remain published at `/v2/48/`. Revision 49 at `/v2/49/` preserves all eight
+WebGL DLLs byte-for-byte and
 applies the vertex-buffer lifetime fix to regular Wine DirectDraw too.
 MechCommander 2 also needs the engine presentation fix in `39a6f6599` or later
 and `BOXEDWINE_WEBGL_THREAD_CANVAS=0`.
@@ -38,7 +49,7 @@ receipts are in `tmp/filesystem-v44-release`. Both ZIPs are published at `/v2/44
 and their versioned URLs remain available. Filesystem revisions 45 and 46 retain
 all eight DLLs byte-for-byte. They update the regular Wine X11 driver for
 captured mouse input and the helper's message-queue handoff, respectively.
-The current filesystem manifest selects revision 46.
+Those historical archives remain available at their versioned URLs.
 
 Filesystem revision 43 remains available at `/v2/43/`. It adds
 [WebGL DirectDraw CPU vertex buffers](webgl-ddraw-vertex-buffer-sysmem-against-wine-11.0.patch)

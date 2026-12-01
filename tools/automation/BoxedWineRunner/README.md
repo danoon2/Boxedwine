@@ -14,14 +14,14 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation64.zip`: 46 native app recordings plus the
-separate native Cinebench benchmark. Browser automation covers 44 apps; Alice
+The current bundle is `automation65.zip`: 47 native app recordings plus the
+separate native Cinebench benchmark. Browser automation covers 45 apps; Alice
 and Alone in the Dark use native OpenGL and are native-only. This bundle adds
-Alone, MechWarrior 3, Steel Soldiers, and Max Payne, and improves Tomb Raider
-III's passport readiness check. Wine filesystem revision 49 remains pinned.
+Force Commander and retains the earlier recordings. Jenkins downloads Wine
+filesystem revision 50 independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the
-[qualification notes](../../jenkins/instructions.md#additional-catalog-demos-and-tomb-raider-readiness-automation64).
+[qualification notes](../../jenkins/instructions.md).
 
 ## OpenGL recordings
 

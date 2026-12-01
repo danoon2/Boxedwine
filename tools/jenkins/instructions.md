@@ -732,7 +732,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v49 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
+   - The web v50 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/50/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -929,14 +929,14 @@ This command requires each referenced root filename to have an exact profile in
 `tools/buildWine/webgl_filesystems.json`. If the public downloads are older than the pinned
 profiles, upload the current roots first; do not bypass the validation.
 
-Revision 49 is published and verified at `/v2/49/`; the default URL is ready for use.
+Revision 50 is published and verified at `/v2/50/`; the default URL is ready for use.
 The public `/v2/latest` symlink and hosted legacy catalog also select revision 49.
 It extends the Links 2003 vertex-buffer lifetime fix to regular Wine DirectDraw;
 the separate WebGL DLLs remain unchanged from revision 48.
 To test locally, serve `tmp/filesystem-v49-release` with a local HTTP server and set
 `BOXEDWINE_ZIP_URL=http://127.0.0.1:<port>/TinyCore15Wine11.0-web.zip` when running
 `local-build-site.sh`. The default manifest still verifies the exact release
-hash. Newly generated build pages derive `/v2/49/` from that same manifest.
+hash. Newly generated build pages derive `/v2/50/` from that same manifest.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
 changing the filesystem alone does not update an older browser engine.
@@ -971,13 +971,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the version and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/50/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/49/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/50/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1027,7 +1027,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/49/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/50/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -2937,3 +2937,29 @@ recordings. A local RTX 4070 SUPER/ANGLE microbenchmark measured roughly
 0.20–0.25 ms extra per frame for the copy at 640x480 through 1024x768. This
 measures canvas transfer/copy under concurrent load, not game frame rate or
 performance on the other workers.
+
+## WebGL framebuffer color readback: filesystem 50
+
+The full and web Wine 11 filesystems at `/v2/50/` use source series v59.
+Framebuffer downloads now reuse WineD3D's WebGL color conversion for texture
+downloads. This corrects red/blue reversal in 3DMark2001 SE's original generated
+image-quality BMPs while preserving row pitch and row orientation. Only
+`C:/webgl/wined3d.dll`, `version.txt`, and `changes.txt` differ from filesystem 49;
+regular Wine and all other runtime content and ZIP metadata are preserved.
+Threaded browser engines also need `5d15301fd` or later for the drawing-buffer
+preservation fix described above. Existing published engine builds remain pinned.
+
+Both packages passed CRC/PE/GL/cache validation, Temp/URI smoke checks, and all
+eight combinations of the 60-check readback probe and four browser modes.
+The full package also passed Gecko and 62 native UI integration checks. The
+original 3DMark installer and all four image-quality scenes completed in all
+four browser modes. ST/MT used recording 66f; JIT/MTJIT used 66g's smaller second
+image crop to exclude three edge-pixel differences whose cause remains open.
+That recording adjustment is separate from the color conversion fix.
+
+Fresh HTTPS downloads and both `/v2/latest` aliases matched the tested hashes.
+The shared native catalog, hosted legacy catalog, native/browser automation pin,
+and local web build default select 50. Full Jenkins app qualification follows
+the new pin. Evidence and source/build records are under
+`tmp/filesystem-v50-release`; 3DMark's Windows Intel white-sunglasses issue remains
+unresolved and no demo files have been modified.
