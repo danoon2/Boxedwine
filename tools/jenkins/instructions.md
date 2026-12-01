@@ -2461,3 +2461,35 @@ Wine filesystem 49, and includes the native qualification records in
 `automation/provenance/alice-58.json`. Monkey Island and Thief are still private
 candidates and are not included in this release. Full Jenkins qualification
 of the expanded native suite follows publication.
+
+## Recorder clipping at the desktop edges
+
+The private Monkey Island candidate exposed a host access violation on Windows
+ARM64 during normal exit. Its 640x480 window moved to (-1,-1) on an 800x600
+desktop. The recorder skipped the hidden source column but still copied 640
+pixels per row. The crash dump and matching symbols showed the final copy
+reading four bytes beyond the window's allocation in `putBitsOnWnd`.
+
+Recorder copies now reduce the visible width when clipping the left edge,
+apply the right limit to the clipped destination, and skip empty rectangles.
+They copy pixel bytes without row padding; rounding a clipped 16-bit row up to
+four bytes could also read and paint one extra pixel. Row strides retain their
+normal alignment. Version-2 playback retains its historical top-edge source
+row convention.
+
+`Test recorder window clipping` exercises partially and completely off-screen
+windows, windows spanning both edges, 16/32-bit pixels and recording versions
+2/3. Its padded source makes an overread observable as an incorrect pixel.
+The original code fails the test; reducing the width alone still fails the
+16-bit cases; the complete correction passes. This test requires a test build
+with both the recorder and local-server support enabled. On MSVC, use the
+`Test` configuration with `BoxedwineAutomation=true` and compile with
+`CL=/DBOXEDWINE_RECORDER` (rebuild when changing that environment option).
+
+With the complete correction, three fresh Windows ARM64 setup/playback pairs
+passed without retries using the normal Release configuration and the original
+Monkey Island files, recording and images. Playback took 176–179 seconds and
+exited normally each time. Local Win32 also passed fresh setup and playback;
+x64 had already passed the width correction before the additional 16-bit fix.
+All four browser targets compile with the complete correction. No Wine or
+filesystem update is involved.

@@ -223,6 +223,9 @@ void testServerEncodings();
 void testServerPngRoundTrip();
 void testServerRequestParsing();
 void testScreenCaptureComposite();
+#ifdef BOXEDWINE_RECORDER
+void testRecorderWindowClipping();
+#endif
 void testAudioCaptureMix();
 void testLocalServerEndToEnd();
 void testStartupArgsLocalServerOption();
@@ -1307,6 +1310,9 @@ const TestEntry TEST_ENTRIES[] = {
     {testServerPngRoundTrip, "Test local server PNG round trip"},
     {testServerRequestParsing, "Test local server request parsing"},
     {testScreenCaptureComposite, "Test screen capture compositing", TEST_ENTRY_SERIAL},
+#ifdef BOXEDWINE_RECORDER
+    {testRecorderWindowClipping, "Test recorder window clipping", TEST_ENTRY_SERIAL},
+#endif
     {testAudioCaptureMix, "Test audio capture mixing", TEST_ENTRY_SERIAL},
     {testLocalServerEndToEnd, "Test local server end to end", TEST_ENTRY_SERIAL},
     {testStartupArgsLocalServerOption, "Test startup args local server option", TEST_ENTRY_SERIAL},

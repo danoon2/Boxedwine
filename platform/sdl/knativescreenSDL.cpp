@@ -529,16 +529,23 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
         }
         if (left < 0) {
             srcLeftAdjust = -left;
+            // Skip hidden pixels in both the source offset and copy width.
+            // Otherwise the last row reads past the window's pixel buffer.
+            wndWidth += left;
             left = 0;
         }
         if (top + wndHeight > (S32)screenHeight()) {
             wndHeight = screenHeight() - top;
         }
 
-        if (dstX + wndWidth > (S32)screenWidth()) {
+        if (left + wndWidth > (S32)screenWidth()) {
             wndWidth = screenWidth() - left;
         }
-        int copyPitch = (wndWidth * ((this->bpp + 7) / 8) + 3) & ~3;
+        if (wndWidth <= 0 || wndHeight <= 0) {
+            return;
+        }
+        // Row strides include padding; a clipped rectangle's copy does not.
+        int copyPitch = wndWidth * bytesPerPixel;
         for (int y = 0; y < wndHeight; y++) {
             S32 offset = recorderPitch * (y + top) + (left * bytesPerPixel);
             if (offset<0 || offset + copyPitch>(S32)recordBufferSize || copyPitch < 0) {

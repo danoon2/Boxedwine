@@ -24,6 +24,7 @@
 #ifdef BOXEDWINE_RECORDER
 #include <SDL.h>
 #include "../../../platform/sdl/knativescreenSDL.h"
+#include "player.h"
 #endif
 
 #ifdef WIN32
@@ -239,6 +240,64 @@ void testServerRequestParsing() {
         testFail("JSON escaping was wrong");
     }
 }
+
+#ifdef BOXEDWINE_RECORDER
+void testRecorderWindowClipping() {
+    // Monkey Island moves its 640x480 window to (-1,-1) during shutdown.
+    // A padded source makes an overread visible as a wrong pixel, rather than
+    // relying on the host allocator to place an inaccessible page after it.
+    const S32 windows[][4] = {{-1,-1,4,3}, {-3,1,4,3}, {2,-1,4,3}, {6,4,4,3},
+        {-4,0,4,3}, {0,-3,4,3}, {8,0,4,3}, {0,6,4,3}, {-2,-2,4,3}, {-1,-1,10,8}};
+    for (U32 bitsPerPixel : {16u, 32u}) for (const char* version : {"2", "3"}) {
+        for (const auto& position : windows) {
+            const S32 width = position[2], height = position[3];
+            std::vector<U32> source(width * height + width, 0xFFABCDEF);
+            for (S32 i = 0; i < width * height; ++i) source[i] = 0xFF010000 + i;
+            std::vector<U16> source16(width * height + width, 0xFFFF);
+            for (S32 i = 0; i < width * height; ++i) {
+                source16[i] = ((i & 1) ? 0xF800 : 0) | ((i & 2) ? 0x07E0 : 0) | ((i & 4) ? 0x001F : 0);
+            }
+            if (bitsPerPixel == 16 && SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGB565,
+                    source16.data(), width * 2, SDL_PIXELFORMAT_ARGB8888, source.data(), width * 4)) {
+                testFail("Could not convert the unclipped reference pixels");
+            }
+            U32 pixels[8 * 6] = {};
+            Player player;
+            player.version = B(version);
+            auto savedPlayer = Player::instance;
+            auto savedVideo = KSystem::videoOption;
+            bool savedCapture = ScreenCapture::enabled;
+            Player::instance = &player;
+            KSystem::videoOption = VIDEO_NO_WINDOW;
+            ScreenCapture::enabled = false;
+            bool captured;
+            {
+                KNativeScreenSDL screen(8, 6, bitsPerPixel, 100, 100, B("0"), 0, 0);
+                screen.clear();
+                screen.putBitsOnWnd(1, bitsPerPixel == 16 ? (U8*)source16.data() : (U8*)source.data(),
+                    bitsPerPixel, width * (bitsPerPixel / 8), position[0], position[1], width, height, nullptr, true);
+                captured = screen.screenShot(B(""), (U8*)pixels, sizeof(pixels));
+            }
+            Player::instance = savedPlayer;
+            KSystem::videoOption = savedVideo;
+            ScreenCapture::enabled = savedCapture;
+            if (!captured) testFail("Recorder clipping frame was unavailable");
+            for (S32 y = 0; y < 6; ++y) for (S32 x = 0; x < 8; ++x) {
+                U32 expected = bitsPerPixel == 16 ? 0xFF000000 : 0xFF3A6EA5;
+                if (x >= position[0] && x < position[0] + width && y >= position[1] && y < position[1] + height) {
+                    S32 sourceY = y - position[1];
+                    // Preserve the historical version-2 top-edge convention.
+                    if (version[0] == '2' && position[1] < 0) sourceY = y;
+                    expected = source[sourceY * width + x - position[0]];
+                }
+                if (pixels[y * 8 + x] != expected) {
+                    testFail("Recorder %u-bit v%s window (%d,%d) pixel (%d,%d): %08x expected %08x", bitsPerPixel, version, position[0], position[1], x, y, pixels[y * 8 + x], expected);
+                }
+            }
+        }
+    }
+}
+#endif
 
 void testScreenCaptureComposite() {
     ScreenCapture::reset();
