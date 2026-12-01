@@ -901,7 +901,7 @@ pipeline {
                         bat '''
                             wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation64.zip
                             IF EXIST "automation" rmdir /q /s "automation"
-                            unzip automation64.zip
+                            tar -xf automation64.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
