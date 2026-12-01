@@ -2889,3 +2889,14 @@ Alone in the Dark remain native-only.
 
 Archive: `automation65.zip`, 2,513,988,077 bytes, SHA-256
 `ae2cdd2ac692611c2387b69448ec56d57dbc9e0105103072de176a2930937a17`.
+
+### MechWarrior browser memory pressure on ARM
+
+Run MechWarrior 3's four browser targets sequentially on `linuxArm64`, retaining
+one executor for the demo. Jenkins 37's concurrent ST, MT and MTJIT installers
+timed out while still copying files, at 22–40% progress in retained screenshots.
+A worker snapshot showed about 330 MB available RAM and essentially all 8 GB of
+swap in use. This is separate from the Windows ARM recording's missed mission
+Launch click. Other browser workers keep parallel targets. All five pipeline
+simulation scenarios pass with this manifest; actual ARM serial qualification
+must still confirm the effect on these installer stalls.

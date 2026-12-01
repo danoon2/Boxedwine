@@ -73,7 +73,10 @@
     },
     "mechwarrior3": {
       "graphics": "opengl",
-      "webgl_thread_canvas": false
+      "webgl_thread_canvas": false,
+      "sequential_labels": [
+        "linuxArm64"
+      ]
     },
     "steelsoldiers": {
       "graphics": "opengl",
