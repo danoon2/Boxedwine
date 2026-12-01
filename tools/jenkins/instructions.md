@@ -2900,3 +2900,40 @@ swap in use. This is separate from the Windows ARM recording's missed mission
 Launch click. Other browser workers keep parallel targets. All five pipeline
 simulation scenarios pass with this manifest; actual ARM serial qualification
 must still confirm the effect on these installer stalls.
+
+### Framebuffer readback after browser presentation
+
+The threaded WebGL presenter now copies the render canvas before transferring
+an ImageBitmap to the main thread. Transferring the render canvas itself clears
+its drawing buffer even when `preserveDrawingBuffer` is enabled. D3D8 front-buffer
+readback after Present therefore returned black in MT and MTJIT. The copy keeps
+the guest's rendered pixels available; main-thread presentation is unchanged.
+
+Build the regression probe with MinGW and run it against a browser build and
+an explicit filesystem:
+
+```bash
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+  tools/buildWine/probes/d3d8-framebuffer-readback.c \
+  -o /tmp/framebuffer-readback.exe -ld3d8 -lgdi32 -luser32
+python3 tools/buildWine/probes/d3d8-framebuffer-readback.py \
+  --build project/emscripten/Build/AutomationMultiThreaded \
+  --filesystem /path/to/TinyCore15Wine11.0.zip \
+  --exe /tmp/framebuffer-readback.exe --output /tmp/framebuffer-check
+```
+
+It requires 60 successful HRESULT/color checks, a green result image, and
+normal recorder exit. Coverage includes back-buffer locking, front-buffer
+capture after Present, row orientation, and odd-width A8R8G8B8, X8R8G8B8 and
+RGB565 render targets. Filesystem 49 has a separate WineD3D framebuffer
+red/blue conversion defect: fixing presentation alone changes four black
+corner failures into two channel-order failures. Both fixes are needed for
+all checks to pass. The candidate full/web filesystem 50 passed all four
+browser modes; its game qualification and publication are still pending.
+
+Real MT/MTJIT builds passed the probe. Fresh Force Commander MT and Tomb Raider
+III MTJIT installer/playback runs also passed with unchanged filesystem 49 and
+recordings. A local RTX 4070 SUPER/ANGLE microbenchmark measured roughly
+0.20–0.25 ms extra per frame for the copy at 640x480 through 1024x768. This
+measures canvas transfer/copy under concurrent load, not game frame rate or
+performance on the other workers.

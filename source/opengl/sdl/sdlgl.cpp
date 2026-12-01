@@ -293,7 +293,16 @@ EM_JS(void, boxedwinePresentCurrentWebGLFrame, (int requestedWidth, int requeste
         return;
     }
     try {
-        var bitmap = source.transferToImageBitmap();
+        // Transferring the render canvas itself replaces its drawing buffer
+        // with a blank image, even with preserveDrawingBuffer enabled. Keep
+        // that buffer available for guest readback after SwapBuffers.
+        var presentation = Module.__boxedwinePresentationCopy;
+        if (!presentation || presentation.width !== source.width || presentation.height !== source.height) {
+            presentation = Module.__boxedwinePresentationCopy = new OffscreenCanvas(source.width, source.height);
+        }
+        var copyContext = presentation.getContext('2d', { alpha: false });
+        copyContext.drawImage(source, 0, 0);
+        var bitmap = presentation.transferToImageBitmap();
         postMessage({
             cmd: bwCallHandlerCmd,
             handler: 'boxedwinePresentFrame',
