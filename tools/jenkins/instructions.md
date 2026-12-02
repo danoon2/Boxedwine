@@ -3252,3 +3252,25 @@ runs passed without app retries: a normal run and a control rejecting one log
 upload in each of its three phases. The control retained the interrupted output
 and delivered all three successful results. No archive or demo changes are
 needed for this harness fix.
+
+### Links 2003 memory use on Linux ARM
+
+Jenkins 41 exhausted all three Links 2003 MTJIT attempts on the 16 GB ARM
+worker. Its first JIT attempt also lost the renderer. The kernel recorded four
+global out-of-memory kills at 05:17:07, 05:18:07, 05:19:28 and 05:20:52 UTC on
+December 2, 2026; each corresponds to Chromium's killed-tab diagnostic. These
+kills preceded the private qualification runs on that worker.
+
+Links now uses the existing `sequential_labels: ["linuxArm64"]` policy. Jenkins
+keeps the demo on one worker and runs its four targets sequentially on ARM;
+Linux x64 and Mac retain parallel targets. The original archive, filesystem,
+recordings and success checks are unchanged.
+
+Fresh sequential ARM ST and MTJIT cases passed on their first attempts with
+the exact Jenkins 41 app and runtime inputs. Their process trees peaked at
+4,931,936 and 5,059,536 KiB RSS respectively. All five pipeline harness scenarios
+passed. Further private MT and JIT qualification must run without overlapping
+browser CI: a private MT run was stopped by its memory guard, and two Jenkins
+Thief renderer kills overlapped that private run. Those Thief retries are
+confounded by the additional memory load and do not establish a demo defect.
+The remaining private ARM batch was stopped before continuing qualification.

@@ -49,7 +49,10 @@
       "webgl_thread_canvas": false
     },
     "links2003": {
-      "graphics": "opengl"
+      "graphics": "opengl",
+      "sequential_labels": [
+        "linuxArm64"
+      ]
     },
     "monkeyisland": {
       "graphics": "opengl",
