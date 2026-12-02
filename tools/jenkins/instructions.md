@@ -1734,6 +1734,33 @@ storage to Wine and render monochrome cursor pixels and their transparency mask.
 No Tropico preset or Wine filesystem change is needed. See
 [the cursor regression notes](../fs_passthrough/x11/tests/README.md#monochrome-cursors).
 
+## Descent 3 Demo 2 qualification
+
+The original `descent3.zip` installs with `Setup.exe` into
+`C:\Games\Descent3Demo2`. The launcher can select Direct3D, so this demo is
+eligible for browser qualification as well as native tests. The original
+installer files and installed game code must remain unchanged.
+
+The Direct3D first-mission crash observed on December 1 is a bug in the demo's
+bump-map upload path. The original `main.exe` (SHA-256
+`d1d91a98578ba50233bdfdc56a1e171029e7df6dbf0860e0a47c3e9f77b990f7`)
+builds a bump-map surface description for map type 2 at `0x0051800e`, but
+`0x005180b1` puts the resulting interface into the light-map table. It then
+falls through to the bitmap case and passes map type 0 to the upload routine
+at `0x00518117`. The saved fault confirms the caller's type was 2, the upload
+type was 0, and bitmap slot 0 contained an uninitialized heap pointer. Calling
+its supposed `IDirectDrawSurface4::Blt` method at `0x00517ed6` jumps into heap
+data. Wine's DirectDraw trace confirms successful creation of the separate
+bump-map surface immediately before this invalid call. Selecting Windows 98
+compatibility alone reproduces the fault.
+
+The game's existing `-NoMultitexture` command-line option avoids this path in
+the local Win64 diagnostic: the first mission renders, Pause works, and the
+normal abort/Q-quit flow reaches the demo's closing screen. No executable or
+game asset was patched. The qualification candidate uses the launcher's
+Direct3D low-detail settings and a fresh pilot created through the game. Fresh
+Win32, Win64 and four browser tests are still required before publishing it.
+
 ## MechCommander 2 demo
 
 The native catalogues use the original `MC2Trial.exe` installer and `Readme.rtf`
@@ -1812,6 +1839,41 @@ The `filesystem__36/20261114` local and published snapshots retain all four
 existing SimTower-tested engines with new filesystem/build identities. Jenkins
 mirrors the published overlay and manifest on subsequent builds. The homepage
 uses only ST JIT and keeps the console collapsed.
+
+### Automation qualification: cinematic timer boundary
+
+The December 1 automation candidate passed fresh local Win32 and Win64 runs,
+but is not included in `automation66.zip`. Browser qualification remains blocked.
+Its normal preferences select 32-bit color and disable AsyncMouse; original
+installer and game files are unchanged. Those settings do not repair the
+following intermittent bug in the demo.
+
+Read-only inspection of an ST JIT failure shows the mission's 3D scene running
+with `Camera::inMovieMode = true` and `drawGUIOn = false`. Escape reaches the
+game and sets `Camera::forceMovieEnd`, but does not restore its HUD. A second
+fresh diagnostic run captures `startEnding = true`, `letterBoxTime = 1.0` and
+`frameLength = 0.25`, followed by both `letterBoxTime` and `letterBoxPos` becoming
+exactly zero while `inMovieMode` and `startEnding` remain true.
+
+The original executable confirms the cause. `Camera::updateLetterboxAndFade`
+at `0x0052b450` skips the ending transition when `letterBoxPos == 0`
+(`0x0052b4fe`–`0x0052b50f`), and clears cinematic mode only when the updated
+timer is **less than** zero (`0x0052b535`–`0x0052b555`). Reaching exactly zero
+therefore leaves the game permanently in cinematic mode, with its HUD disabled.
+These values are exactly representable, so this sequence does not require an
+emulation rounding error. This is a demo logic bug, not a missing WebGL HUD draw.
+The executable has not been patched, and successful manual browser play does
+not establish reliable automation across this timing boundary.
+
+Evidence was obtained from the bundled matching PDB (signature `3b4c986f`, age 3)
+and original `MC2Demo.exe`, SHA-256
+`55ccdf6f059a6b84c232056da376feaf7814d6a4530532bdca7d289c5d3ae9a5`.
+The inspected camera fields are `eye + 0x20c` (position), `+0x210` (time) and
+`+0x215` (ending flag); `eye` is at `0x006d4c24`, cinematic mode at `0x006ece08`,
+and the HUD flag at `0x0069dd60`. The same candidate subsequently passed fresh
+Linux x64, Linux ARM64 and Mac runs with the unchanged native 3D checkpoint.
+Windows workers and repeat coverage still need qualification; this game logic
+can depend on their frame timing too.
 
 ## Pharaoh demo
 
@@ -3053,3 +3115,34 @@ is claimed fixed by a passing qualification, and no demo has been patched.
 
 Archive: `automation66.zip`, 2,514,180,731 bytes, SHA-256
 `2d8b5f97211c1d0d80a65383adaa51742fac3be31eb09727631666f61cfa3da9`.
+
+### Jenkins 39 and hidden native desktop rendering
+
+Jenkins 39 passed all 180 browser cases on their first attempt, all 288 native
+app/benchmark cases, and all 32 browser unit-test batches. Its only app retry
+was Force Commander Win64: the first attempt matched every play checkpoint,
+then crashed at Intel `igxelpicd64.dll` 31.0.101.4502 offset `0x62a47` while
+exiting. The second attempt passed.
+
+The retained dump, exact executable and matching PDB identify this call as
+SDL's desktop renderer clearing its color buffer during `SDL_RenderPresent`,
+through `KNativeScreenSDL::present`. It is the hidden desktop drawable, not the
+game's OpenGL drawable. `videoOption` is `VIDEO_HIDE_WINDOW`, and the faulting
+thread's SDL TLS window/context correctly match that desktop renderer; this
+dump does not establish a context-binding mismatch or an Intel driver defect.
+
+Native `-hideWindow` now skips desktop renderer submissions. Software
+composition still supplies recorder and local-server captures, and logical
+visibility and frame notifications are retained. Guest OpenGL rendering and
+visible desktop rendering are unchanged. Renderer initialization is retained:
+an earlier private variant that omitted it caused installer faults and was
+rejected. The native input regression checks actual capture pixels and verifies
+that an existing SDL software renderer's backing surface remains untouched.
+
+A separate private Steel Soldiers Win64 run hung after its 3D checkpoint in
+Intel's implementation of the guest `glMapBufferRange` call, while Wine's main
+thread waited for its buffer allocator. This differs from the hidden desktop
+`glClear` crash and remains unresolved. The unchanged Jenkins binary passed a
+fresh control, and the rendering change passed two fresh Win64 repeats
+and Win32 AbiWord/Force Commander/Steel Soldiers runs. These passes do not
+establish that the buffer-map hang is fixed.
