@@ -2714,20 +2714,13 @@ static bool glCanRunOnCurrentThread(U32 index) {
 }
 #endif
 
-void callOpenGL(CPU* cpu, U32 index) {
-#ifdef BOXEDWINE_OPENGL
-    //KNativeWindow::getNativeWindow()->preOpenGLCall(index);
-#ifdef __EMSCRIPTEN__
-    if (isUnsupportedEmscriptenGlIndex(index)) {
-        EAX = 0;
-        return;
-    }
+static void callOpenGLWithCurrentContext(CPU* cpu, U32 index) {
+#if defined(BOXEDWINE_OPENGL) && defined(__EMSCRIPTEN__)
+#ifdef BOXEDWINE_MULTI_THREADED
+    if (isMainthread()) {
 #endif
-    if (index < int99CallbackSize && int99Callback[index]) {
-        cpu->thread->marshalIndex = 0;
-#if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
-        // Guest-current state is thread-local, but WebGL's current binding is
-        // shared by every cooperatively scheduled guest thread in ST builds.
+        // ST guest threads and MT calls dispatched to the UI thread share
+        // WebGL's current binding. Another guest can rebind or clear it.
         // Keep binding/lifetime controls callable even if an old context is gone.
         // With no guest context there is nothing to restore. In particular,
         // callback-only CPU tests must not bootstrap SDL without a screen.
@@ -2744,7 +2737,25 @@ void callOpenGL(CPU* cpu, U32 index) {
             EAX = index == GetError ? GL_INVALID_OPERATION : 0;
             return;
         }
+#ifdef BOXEDWINE_MULTI_THREADED
+    }
 #endif
+#endif
+    callOpenGLCallback(cpu, index);
+}
+
+void callOpenGL(CPU* cpu, U32 index) {
+#ifdef BOXEDWINE_OPENGL
+    //KNativeWindow::getNativeWindow()->preOpenGLCall(index);
+#ifdef __EMSCRIPTEN__
+    if (isUnsupportedEmscriptenGlIndex(index)) {
+        EAX = 0;
+        return;
+    }
+#endif
+    if (index < int99CallbackSize && int99Callback[index]) {
+        cpu->thread->marshalIndex = 0;
+
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
         if (!glCanRunOnCurrentThread(index)) {
 #ifdef BOXEDWINE_WEBGL_COUNTERS
@@ -2755,13 +2766,13 @@ void callOpenGL(CPU* cpu, U32 index) {
                 // paths consult the current guest thread even on the UI
                 // host thread that owns this WebGL context.
                 ChangeThread currentThread(cpu->thread);
-                callOpenGLCallback(cpu, index);
+                callOpenGLWithCurrentContext(cpu, index);
                 return 0;
                 });
             return;
         }
 #endif
-        callOpenGLCallback(cpu, index);
+        callOpenGLWithCurrentContext(cpu, index);
     } else
 #endif
 {

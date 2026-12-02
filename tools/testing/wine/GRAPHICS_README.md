@@ -1120,6 +1120,34 @@ Run artifacts are retained at:
 
 ## Development checks
 
+`tests/d3d9_concurrent_context_probe.c` and
+`tests/d3d9_late_context_probe.c` exercise overlapping WineD3D contexts. Build
+each with `i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror SOURCE -o probe.exe
+-ld3d9`, then run it in a fresh OpenGL automation phase with `VERSION=3` and
+`DONE`. Require the numeric summary and successful phase shutdown; the
+recorder's exit code alone does not check the probe's assertions.
+
+The concurrent probe must report 4,766 checks, zero failures, both workers
+completing 64 rounds and 512 copies. The late-context probe must report 4,878
+checks and zero failures across its immediate-vertex and vertex-buffer phases.
+Each phase completes 64 rounds and 260 copies while a second context remains
+idle, then shuts that context down.
+
+Test MT and MTJIT with `BOXEDWINE_WEBGL_THREAD_CANVAS=0` as well as the default
+canvas mode. Main-canvas GL calls from multiple guest threads share the UI
+thread's current WebGL binding. A different guest can clear or replace that
+binding between calls, so the dispatcher restores the calling guest's context
+before drawing, readback or swap. Binding and lifetime controls remain callable
+without restoring a context, including one already destroyed. Worker-owned
+contexts retain their direct dispatch path.
+
+Both unchanged probes previously crashed in main-canvas MT with an undefined
+`bindFramebuffer` context. They pass after the restore fix on MT/MTJIT main
+canvas and all four default browser modes (12 cases). This also preserves the
+existing cooperative-thread restore in ST/JIT. Original 3DMark05 exposed the
+same class of failure as an undefined `createTexture` context during startup;
+full original-demo qualification with the fix is tracked separately.
+
 `glContextShutdown.c` is a focused browser teardown regression. Build its
 32-bit Windows executable with MinGW:
 

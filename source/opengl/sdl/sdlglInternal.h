@@ -61,7 +61,7 @@ public:
     U32 glCreateContext(KThread* thread, const std::shared_ptr<GLPixelFormat>& pixelFormat, int major, int minor, int profile, int flags, U32 sharedContext) override;
     void glDestroyContext(KThread* thread, U32 contextId) override;
     bool glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>& d, U32 contextId) override;
-#if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
+#ifdef __EMSCRIPTEN__
     bool glRestoreCurrentContext(KThread* thread) override;
 #endif
     void glSwapBuffers(KThread* thread, const std::shared_ptr<XDrawable>& d) override;

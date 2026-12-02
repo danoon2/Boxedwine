@@ -593,9 +593,7 @@ public:
     bool threadCanvas = false;
     bool sharedThreadCanvas = false;
     bool webglContext = false;
-#ifndef BOXEDWINE_MULTI_THREADED
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE sdlWebGLContext = 0;
-#endif
 #endif
 };
 
@@ -1431,12 +1429,16 @@ static void loadSdlExtensions() {
 void enableDebug();
 #endif
 
-#if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
+#ifdef __EMSCRIPTEN__
 bool KOpenGLSdl::glRestoreCurrentContext(KThread* thread) {
     if (!thread->currentContext) {
         return true;
     }
-    SDLGlContextPtr context = contextsById.get(thread->currentContext);
+    SDLGlContextPtr context;
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
+        context = contextsById.get(thread->currentContext);
+    }
     if (!context || !context->context) {
         return false;
     }
@@ -1657,19 +1659,17 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
         } else {
             KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
                 result = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(window->window, context->context)) == 0;
-                });
-#ifndef BOXEDWINE_MULTI_THREADED
-            if (result) {
-                if (createdContext) {
-                    context->sdlWebGLContext = emscripten_webgl_get_current_context();
+                if (result) {
+                    if (createdContext) {
+                        context->sdlWebGLContext = emscripten_webgl_get_current_context();
+                    }
+                    // Emscripten's EGL shim retains only the most recently created
+                    // WebGL handle. Rebinding an older SDL context must select its
+                    // original WebGL handle, including its client-array metadata.
+                    result = context->sdlWebGLContext &&
+                            BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_make_context_current(context->sdlWebGLContext)) == EMSCRIPTEN_RESULT_SUCCESS;
                 }
-                // Emscripten's EGL shim retains only the most recently created
-                // WebGL handle. Rebinding an older SDL context must select its
-                // original WebGL handle, including its client-array metadata.
-                result = context->sdlWebGLContext &&
-                        BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_make_context_current(context->sdlWebGLContext)) == EMSCRIPTEN_RESULT_SUCCESS;
-            }
-#endif
+                });
         }
 #elif defined(__APPLE__)
         bool attached = false;
