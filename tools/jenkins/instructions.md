@@ -3414,8 +3414,23 @@ caller source are retained under
 `tmp/catalog-automation/qualification69/3dmark03-fmod`.
 
 The DLL requests time-critical worker priority, while Boxedwine's `setpriority`
-remains a stub. Original Windows scheduling behavior has not been tested, and
-these results do not establish that the demo failed on its intended OS.
+remains a stub. A direct Windows host run of the same small caller completed
+without the fault. A separate host debugger control suspended the original
+DLL's mixer thread at creation (`fmod.dll + 0x109b1`) and resumed it only after
+the caller returned from `FSOUND_Close`. Close cleared the mixer while the
+worker-finished byte remained 1. On resumption, the worker produced the same
+access violation at `fmod.dll + 0x109ca`, reading address `0x54`, and the process
+exited with `0xc0000005`.
+
+The control changed thread scheduling, not the DLL's code or data. Its caller
+added only a debugger notification after close; that caller also completed in
+the ordinary host run. The original DLL hash was checked before and after.
+This demonstrates the lifetime race outside Wine and Boxedwine under the
+controlled ordering. It does not establish its frequency under ordinary
+Windows scheduling or its behavior on the demo's intended older OS. Source,
+input hashes and both host logs are retained in
+`tmp/catalog-automation/qualification69/3dmark03-fmod/windows-scheduling69`.
+
 Disabling the Wine audio device is insufficient: startup then stops at
 `FSOUND_GetDriverCaps` with an invalid-parameter error. Neither the demo nor its
 DLL has been patched, and no arbitrary delay has been added to Wine or Boxedwine.
