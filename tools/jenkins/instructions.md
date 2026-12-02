@@ -64,7 +64,7 @@ for Finish. It preserves the demos, reference images and runner byte-for-byte.
 
 # Browser app automation
 
-`run_emscripten_automation.py` runs the 45 eligible app tests in the pinned
+`run_emscripten_automation.py` runs the 46 eligible app tests in the pinned
 automation archive across the four recorder-enabled browser targets: ST, MT,
 ST JIT and MT JIT. This includes
 each app's `Install.txt`, `Install2.txt` and `Play.txt` phases in order, with the
@@ -3182,8 +3182,12 @@ directly. The previous Boxedwine runtime failed only the extension advertisement
 while all six texture checks passed. The updated runtime passed advertisement,
 generation, regeneration and disablement through both Wine EGL and GLX.
 The original demo then initialized without the capability error and reached its
-main menu. Native gameplay qualification is still in progress. Cities in Motion
-is OpenGL-only and is not being qualified for Emscripten.
+main menu. The final native recording candidate subsequently passed fresh,
+single-attempt installation and gameplay runs on all six Jenkins platforms,
+including Linux ARM. Each reached the original tutorial world, pause menu and
+normal exit. The final candidate's selected profiles and shared files were
+checked byte-for-byte against each tested archive. Publication is pending.
+Cities in Motion is OpenGL-only and is not being qualified for Emscripten.
 
 ### Descent 3, MechCommander 2 and Force Commander: automation67
 
@@ -3345,8 +3349,8 @@ The existing real-HTTP retry test now checks the profile location, absence of
 prior-attempt data and removal after use. It fails against the previous runner;
 all 21 runner tests pass with the change. Castle passed fresh first-attempt runs
 in all four local browser targets, running concurrently, with successful
-IndexedDB flushes and profile cleanup. An isolated ARM replay is prepared to
-run when its CI browser work is idle; Jenkins validation remains pending.
+IndexedDB flushes and profile cleanup. All four Castle browser targets
+subsequently passed on Linux ARM in Jenkins 43.
 
 ### Native recording recovery: automation69
 
@@ -3374,3 +3378,83 @@ successfully with verified cache reuse. Both runners use `automation69.zip`,
 `8ff06b9d0da33cee6a39572d7f4deede29ec94de9a99de5c70f6efdd71180d66`.
 The published archive was downloaded in full and verified against that size
 and hash before updating the runners.
+
+Build 43 completed all 300 native cases successfully and passed 182 of 184
+browser cases. Only Force Commander MT and JIT on Linux ARM failed; the memory
+and recording findings are described above. All four Castle browser cases and
+all four Movies cases passed. Movies Win32, MechCommander 2 Windows ARM and
+Steel Soldiers Windows ARM each required a native retry. The Mac ST Star Wars
+Galactic Battlegrounds retry reproduced its previously observed guest fault.
+
+### 3DMark03 original FMOD startup/shutdown race
+
+The unmodified 3DMark03 installer and DLL can render the Wings of Fury and
+Mother Nature image-quality frames in native Win32/Win64 and browser ST/JIT.
+The MT and MT JIT browser trials instead faulted at `fmod.dll + 0x109ca`, reading
+address `0x54` through a null mixer pointer. The original packed DLL's SHA-256 is
+`30ff0cb137f059e8ddf4db12beb6b8ea040c280c9379af05abc721acd2866d9f`.
+The older website overlay's replacement FMOD DLL is not used in these trials.
+
+3DMark03's startup capability check opens DirectSound output with
+`FSOUND_Init(48000, 1, 0)`, queries the sound system, then calls `FSOUND_Close`.
+A small independent caller reproduced the same fault with the original DLL
+on both browser MT targets. Immediately before close, the mixer pointer and
+worker handle were valid, but the DLL's worker-finished byte was still 1.
+Close returned after clearing the mixer and handle. The delayed worker then
+entered, cleared that byte and dereferenced the now-null mixer. Disassembly
+confirms that the worker clears the byte on entry, while shutdown uses it to
+decide whether to wait. The close path does not wait for a worker that has not
+yet entered.
+
+The same caller completed without the fault on native Win32/Win64 and browser
+ST/JIT. A browser MT JIT control delaying close by one second also completed.
+These are diagnostic observations, not successful automation cases: their
+recordings deliberately wait after the caller finishes. The evidence and
+caller source are retained under
+`tmp/catalog-automation/qualification69/3dmark03-fmod`.
+
+The DLL requests time-critical worker priority, while Boxedwine's `setpriority`
+remains a stub. Original Windows scheduling behavior has not been tested, and
+these results do not establish that the demo failed on its intended OS.
+Disabling the Wine audio device is insufficient: startup then stops at
+`FSOUND_GetDriverCaps` with an invalid-parameter error. Neither the demo nor its
+DLL has been patched, and no arbitrary delay has been added to Wine or Boxedwine.
+
+The native `3dmark03-69d` candidate passed fresh, single-attempt runs on Linux
+x64, Mac, Intel Windows x86/x64 and Windows ARM. All ten installation/playback
+phases returned 111. Each run generated and checked the original Wings of Fury
+and Mother Nature frames, then exited both the program and the image viewer.
+Earlier runs generated both correct scenes but failed the NVIDIA reference on
+the other GPUs. The candidate adds references captured from those GPUs; its
+new Mother Nature crops cover the textured right bank, excluding variable water
+particles. Existing NVIDIA and browser recordings are unchanged. Linux ARM
+qualification and publication remain pending. Its first ARM trial generated
+both original frames and exited the benchmark normally, then failed the first
+image-viewer comparison against the placeholder Intel reference. The reviewed
+Asahi crops differed by three recorder pixels for Wings and one for Nature;
+the scene geometry, materials and lighting were correct. A candidate with those
+two actual Asahi crops is prepared for a fresh replay. Neither script nor demo
+files changed.
+
+### Restoring shared browser OpenGL contexts
+
+Original 3DMark05 MT and MT JIT trials using the main browser canvas failed with
+`undefined.createTexture`. The existing concurrent-context and late-context
+probes reproduced the same class of fault at `bindFramebuffer` on the previous
+MT runtime. A sequential context/texture probe already passed, so a single
+successful context switch did not cover this case.
+
+OpenGL calls dispatched to the shared UI thread now restore the calling guest
+thread's context before drawing, reading back or swapping. The SDL backend
+retains the actual WebGL context handle and restores it on that owning thread,
+with context-map lookup protected by its mutex. Lifetime/control calls remain
+available without a current-context restore; worker-private dispatch is
+unchanged.
+
+Both reproductions passed on MT/MT JIT with the main canvas and on all four
+default browser targets: 12 cases, with 4,766 checks and 512 texture copies in
+the concurrent probe, and 4,878 checks and 520 copies in the late-context probe.
+Fresh original 3DMark05 MT and MT JIT main-canvas runs then passed installation,
+all three rendered-frame checks and normal shutdown. These runs use the locally
+packaged filesystem 51 candidate; its publication and broader qualification
+are separate from the engine fix.
