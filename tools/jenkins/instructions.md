@@ -573,7 +573,7 @@ an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
 Jenkins builds the four recorder runtimes once on `emscripten && linux64`, then
-releases that executor and queues the 30 demos on the `emscripten` label. The
+releases that executor and queues the 46 demos on the `emscripten` label. The
 next free eligible agent takes one demo and normally runs its four targets concurrently on that
 same machine. The Linux x64, Linux ARM64 and Mac agents each have **one executor**;
 keep this setting so each machine runs at most one demo group (four browsers).
@@ -585,7 +585,7 @@ targets and demos continue; a user abort stops the run. Movies is pinned to
 `emscripten && linuxArm64`; its `sequential_labels: ["linuxArm64"]` setting runs
 ST, MT, ST JIT and MT JIT in order within the reserved executor. The next target
 starts only after the previous browser and profile have been cleaned up. The
-suite now contains 120 browser cases.
+suite now contains 184 browser cases.
 
 Daytona also runs its four targets sequentially on Linux ARM64, while retaining
 parallel targets on Linux x64 and Mac. In automation build 19, four concurrent
@@ -598,6 +598,18 @@ An isolated qualification using build 19's exact runtimes and asset pins passed
 all four targets sequentially on this worker, with fresh install/play roots and
 one attempt per target (all eight phases returned 111). The ST run overlapped
 the last Jenkins Movies group; MT, ST JIT and MT JIT ran after that group finished.
+
+Force Commander also runs its four targets sequentially on Linux ARM64. In
+build 43, its concurrent group caused five kernel out-of-memory kills of
+Chromium renderers, each using roughly 2.6–3.9 GiB of anonymous resident memory.
+The JIT target exhausted all three attempts; ST and MT JIT passed after retries
+as the other browsers released memory. This scheduling change keeps its four
+targets parallel on Linux x64 and Mac and preserves its recordings, reference
+images and demo files. MT also exhausted its attempts: two phase timeouts, then
+a recording timeout with the exit-confirmation dialog visible while waiting for
+the briefing menu. The separate Space-key intro recording is still undergoing
+ARM qualification. All five pipeline scenarios and 21 runner tests pass with
+the scheduling change; fresh ARM replay is pending.
 
 The manifest's optional `agent_labels` map constrains individual demo groups.
 Firefight and Deadlock select `emscripten && (linux64 || macArmv8)`: the current Linux x64
@@ -2044,6 +2056,12 @@ defect, because the original log lacks the fault registers and allocation bounds
 One isolated repeat with the exact CI20 runtime/assets and three further repeats
 with only `WINEDEBUG=+seh` added all passed install/play without retries. This
 intermittent fault remains unresolved; the recording and demo are unchanged.
+
+Build 43 reproduced the same read address and instruction on the Mac ST browser
+target at the same achievements-to-campaign transition; its fresh retry passed.
+The retained failure screenshot shows Wine's crash dialog over the achievements
+screen. This is a recurring guest crash, not a screenshot mismatch; the missing
+fault registers and allocation bounds still prevent attributing it to the demo.
 
 `automation49.zip` corrects the mission-entry checkpoint in this recording.
 Jenkins build 13 on native Linux x64 entered gameplay successfully, but its
