@@ -416,6 +416,9 @@ while url:
 ''')
             profiles = []
             def command(chrome, profile, url, **kwargs):
+                self.assertEqual(profile.parent.resolve(), output.resolve())
+                self.assertEqual(list(profile.iterdir()), [])
+                (profile / 'previous-attempt-cookie').write_text('must not survive a retry')
                 profiles.append(profile)
                 return [sys.executable, str(client), url, str(len(profiles))]
             phases = [dict(phase=p) for p in ('install', 'install2', 'play')]
@@ -424,6 +427,7 @@ while url:
             self.assertTrue(result['passed'])
             self.assertEqual(len(profiles), 2)
             self.assertNotEqual(profiles[0], profiles[1])
+            self.assertTrue(all(not profile.exists() for profile in profiles))
             self.assertEqual([[p['phase'] for p in attempt] for attempt in result['attempts']],
                              [['install', 'install2'], ['install', 'install2', 'play']])
 

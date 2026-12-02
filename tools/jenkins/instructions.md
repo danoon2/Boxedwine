@@ -76,7 +76,9 @@ uses a hidden SDL window, and runs playback from its unchanged installed overlay
 It downloads and verifies the bundle and
 full Wine ZIP using the pinned size and SHA-256 before preparing local overlays.
 
-Each app attempt gets a fresh headless Chrome profile and one tab. Its phases
+Each app attempt gets a fresh headless Chrome profile under its output directory
+and one tab. Profiles use the workspace filesystem and are removed after each
+attempt; they do not use the host's potentially memory-backed `/tmp`. Its phases
 navigate that same tab and share one local origin and IndexedDB filesystem,
 flushed before the next phase. Playback
 waits for guest processes to finish after `DONE`, allowing Wine and installers
@@ -3305,3 +3307,25 @@ overlapping private runs. Initial JIT validation completed all game phases but
 hit a Windows profile-cleanup lock. Fresh MT and JIT runs subsequently passed
 with the same binaries and unchanged success criteria; neither initial run is
 counted as a passing qualification.
+
+### Browser profile storage on Linux ARM
+
+Jenkins 42's Castle ST, MT and MTJIT runs reached guest exit 111 but failed the
+IndexedDB flush with a closing database connection. Chromium also logged an
+IndexedDB write error and failures to write cache indexes. The worker's `/tmp`
+is an 8 GB tmpfs and had about 1.6 GB free when inspected, while its disk had
+over 300 GB free. There were no corresponding kernel OOM kills. Four inactive
+profiles from interrupted private runs were verified against their recorded
+commands and removed, freeing about 660 MB.
+
+The runner now creates each unique temporary browser profile under the app's
+output directory. This keeps its databases and caches on the workspace disk
+and avoids consuming tmpfs space and RAM for them. Attempts still start clean;
+phases share only that attempt's profile. Cleanup failures remain failures.
+
+The existing real-HTTP retry test now checks the profile location, absence of
+prior-attempt data and removal after use. It fails against the previous runner;
+all 21 runner tests pass with the change. Castle passed fresh first-attempt runs
+in all four local browser targets, running concurrently, with successful
+IndexedDB flushes and profile cleanup. An isolated ARM replay is prepared to
+run when its CI browser work is idle; Jenkins validation remains pending.

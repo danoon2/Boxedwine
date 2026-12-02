@@ -395,8 +395,8 @@ class BrowserLogMonitor:
 
 
 @contextmanager
-def browser_profile():
-    profile = tempfile.TemporaryDirectory(prefix='boxedwine-automation-')
+def browser_profile(directory=None):
+    profile = tempfile.TemporaryDirectory(prefix='boxedwine-automation-', dir=directory)
     try:
         yield profile.name
     finally:
@@ -423,7 +423,11 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
         for attempt in range(1, retries + 1):
             records = []
             attempts.append(records)
-            with browser_profile() as profile:
+            # Keep IndexedDB and Chrome caches on the workspace filesystem.
+            # /tmp can be a small tmpfs; concurrent browser profiles then consume
+            # guest RAM and can lose their databases under storage pressure.
+            output.mkdir(parents=True, exist_ok=True)
+            with browser_profile(output) as profile:
                 attempt_dir = output / f'attempt-{attempt}'
                 attempt_dir.mkdir(parents=True)
                 process = None
