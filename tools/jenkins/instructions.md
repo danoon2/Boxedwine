@@ -1758,8 +1758,9 @@ The game's existing `-NoMultitexture` command-line option avoids this path in
 the local Win64 diagnostic: the first mission renders, Pause works, and the
 normal abort/Q-quit flow reaches the demo's closing screen. No executable or
 game asset was patched. The qualification candidate uses the launcher's
-Direct3D low-detail settings and a fresh pilot created through the game. Fresh
-Win32, Win64 and four browser tests are still required before publishing it.
+Direct3D low-detail settings and a fresh pilot created through the game.
+Automation67 qualifies this recording on all six native targets and all four
+browser targets on each of the three browser workers. See the release notes below.
 
 ## MechCommander 2 demo
 
@@ -1842,8 +1843,8 @@ uses only ST JIT and keeps the console collapsed.
 
 ### Automation qualification: cinematic timer boundary
 
-The December 1 automation candidate passed fresh local Win32 and Win64 runs,
-but is not included in `automation66.zip`. Browser qualification remains blocked.
+The December 1 automation candidate subsequently passed all six native targets
+and is included in `automation67.zip`. Browser qualification remains blocked.
 Its normal preferences select 32-bit color and disable AsyncMouse; original
 installer and game files are unchanged. Those settings do not repair the
 following intermittent bug in the demo.
@@ -1872,8 +1873,9 @@ The inspected camera fields are `eye + 0x20c` (position), `+0x210` (time) and
 `+0x215` (ending flag); `eye` is at `0x006d4c24`, cinematic mode at `0x006ece08`,
 and the HUD flag at `0x0069dd60`. The same candidate subsequently passed fresh
 Linux x64, Linux ARM64 and Mac runs with the unchanged native 3D checkpoint.
-Windows workers and repeat coverage still need qualification; this game logic
-can depend on their frame timing too.
+The final Windows ARM recording also passed a fresh control that omits the
+initial Load and minimap clicks, exercising both recovery actions. These native
+passes do not repair the browser timing boundary described above.
 
 ## Pharaoh demo
 
@@ -3162,3 +3164,45 @@ generation, regeneration and disablement through both Wine EGL and GLX.
 The original demo then initialized without the capability error and reached its
 main menu. Native gameplay qualification is still in progress. Cities in Motion
 is OpenGL-only and is not being qualified for Emscripten.
+
+### Descent 3, MechCommander 2 and Force Commander: automation67
+
+Automation67 adds Descent 3 and MechCommander 2 while preserving all original
+installers and game files. It contains 49 native apps plus Cinebench (300 native
+cases) and 46 browser apps (184 cases). Alice, Alone in the Dark and MechCommander
+2 are native-only. OpenGL-only games remain native-only; Descent 3 and Thief use
+their Direct3D renderers through WineD3D for browser tests.
+
+Descent 3 installs the original Demo 2, selects Direct3D with low-detail settings,
+and uses its existing `-NoMultitexture` option to avoid the original bump-map bug
+documented above. The recording checks the first mission's rendered world before
+pausing, then checks pause, abort and normal exit. Checking the world before
+Pause avoids freezing a varying lighting/dither frame. Windows ARM waits for
+populated briefing text and uses longer Escape/Q presses with bounded recovery.
+The same native world reference passed on every GPU. All six physical native
+targets and all twelve physical browser combinations passed fresh single-attempt
+runs. Four local browser targets passed too. The four browser targets run
+sequentially on the 16 GB Linux ARM worker to limit peak memory use.
+
+MechCommander 2 installs the original demo and checks the campaign HUD, selected
+unit command icons, the rendered world, pause and normal quit. Windows ARM uses
+500 ms clicks and retries Load, the minimap camera move and exit actions only
+while waiting for their next image checkpoint. A fresh control deliberately
+omits Load and the minimap click; both recovery actions occurred and the unchanged
+world/pause/exit checks passed. All six physical native targets passed without
+runner retries. Browser automation remains excluded because of the confirmed
+original cinematic timer bug above; no demo code was patched.
+
+Force Commander's Intel recording now confirms the briefing menu after Single
+Player, with click recovery until that checkpoint, before sending Escape.
+Jenkins 40's Win32 first attempt had remained on the main menu. Fresh Win32,
+Win64 and Linux x64 runs passed, as did three controls omitting the initial
+Single Player click. The controls exercised recovery, and the existing 3D and
+exit checkpoints are unchanged. Other GPU profiles are unchanged.
+
+Qualification and input hashes are embedded in
+`automation/provenance/catalog67.json`. Full archive CRC validation, comparison
+of every preserved member, preparation of all 46 browser apps and verified-cache
+reuse passed. Filesystem 50 is unchanged. Archive: `automation67.zip`,
+2,716,132,943 bytes, SHA-256
+`e3faa0c0c6d996a08f19e247936d1a5c4732d1258a7b35bdcf6547f9fd721413`.

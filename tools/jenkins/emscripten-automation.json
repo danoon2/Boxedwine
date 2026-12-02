@@ -1,13 +1,14 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation66.zip",
-    "size": 2514180731,
-    "sha256": "2d8b5f97211c1d0d80a65383adaa51742fac3be31eb09727631666f61cfa3da9"
+    "url": "https://boxedwine.org/v2/1/automation67.zip",
+    "size": 2716132943,
+    "sha256": "e3faa0c0c6d996a08f19e247936d1a5c4732d1258a7b35bdcf6547f9fd721413"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
     "alice",
-    "aloneinthedark"
+    "aloneinthedark",
+    "mechcommander2"
   ],
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
@@ -96,6 +97,19 @@
     "forcecommander": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
+    },
+    "descent3": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false,
+      "sequential_labels": [
+        "linuxArm64"
+      ],
+      "profiles": {
+        "linux-x86_64": "webgl",
+        "linux-aarch64": "webgl",
+        "darwin-arm64": "webgl",
+        "win32": "webgl"
+      }
     }
   },
   "apps": [
@@ -109,6 +123,7 @@
     "contraptions",
     "daytona",
     "deadlock",
+    "descent3",
     "diablo2",
     "drowned",
     "f16",
