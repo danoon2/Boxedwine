@@ -3146,3 +3146,19 @@ thread waited for its buffer allocator. This differs from the hidden desktop
 fresh control, and the rendering change passed two fresh Win64 repeats
 and Win32 AbiWord/Force Commander/Steel Soldiers runs. These passes do not
 establish that the buffer-map hang is fixed.
+
+### Cities in Motion: native capability check
+
+The original 1.0.21 demo requires `GL_SGIS_generate_mipmap` during initialization.
+Its `GSystem.dll` checks that extension alongside multitexture and texture
+compression before logging its minimum-OpenGL error. Boxedwine's native
+extension filter omitted this capability because it adds no entry points.
+The filter now preserves it when the host advertises it; WebGL is unchanged.
+
+On the local NVIDIA host, the standalone automatic-mipmap regression passed
+directly. The previous Boxedwine runtime failed only the extension advertisement
+while all six texture checks passed. The updated runtime passed advertisement,
+generation, regeneration and disablement through both Wine EGL and GLX.
+The original demo then initialized without the capability error and reached its
+main menu. Native gameplay qualification is still in progress. Cities in Motion
+is OpenGL-only and is not being qualified for Emscripten.

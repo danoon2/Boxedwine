@@ -605,6 +605,12 @@ static const char* extentions[] = {
     // This extension adds query targets, using the existing query entry points.
     // Wine uses it for stream-output overflow queries (3DMark Vantage).
     "GL_ARB_transform_feedback_overflow_query",
+#ifndef __EMSCRIPTEN__
+    // Automatic mipmap generation uses existing texture parameters, so it
+    // has no entry points in the generated list. Preserve host support for
+    // desktop clients that require the extension (e.g. Cities in Motion).
+    "GL_SGIS_generate_mipmap",
+#endif
 #ifdef __EMSCRIPTEN__
     // Capability-only WebGL extensions. Preserve the browser's actual list so
     // Wine can distinguish float storage, rendering, blending and filtering.

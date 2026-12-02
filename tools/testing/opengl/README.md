@@ -125,6 +125,29 @@ The optional first argument is a log path (default:
 (0 failures)` line; the emulator's process exit code alone is not the oracle.
 No visible window or screenshot capture is needed.
 
+## Automatic mipmap capability
+
+`WGLAutomaticMipmapTest.c` checks the desktop `GL_SGIS_generate_mipmap`
+advertisement and its texture behavior. It verifies generated levels after an
+upload, regeneration after a base-level update, and preservation after disabling
+automatic generation. The extension uses existing texture parameter calls, with
+no new entry points, as specified by
+[SGIS_generate_mipmap](https://registry.khronos.org/OpenGL/extensions/SGIS/SGIS_generate_mipmap.txt).
+
+Build it in WSL:
+
+```sh
+i686-w64-mingw32-gcc -Wall -Wextra -Werror -O2 \
+    tools/testing/opengl/WGLAutomaticMipmapTest.c -lopengl32 -lgdi32 \
+    -o AutomaticMipmapTest.exe
+```
+
+Run the executable on a desktop OpenGL host that
+advertises the extension, then run the same executable through `/bin/wine` in
+Boxedwine. The first argument is the report path. Require the final
+`PASS automatic mipmap (0 failures)` line; process exit code alone is not the
+oracle. This is a native compatibility-context test, not a WebGL test.
+
 ## Run
 
 ```powershell
