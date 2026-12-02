@@ -595,6 +595,60 @@ static void testPixmapCursors(KNativeScreenSDL& screen) {
     puts("Monochrome cursor colors, transparency, hotspot, padding and caching passed");
 }
 
+static void testFreshPlaybackFrame(KNativeScreenSDL& screen) {
+    // A menu can close between checkpoints while readback has no demand.
+    // Playback must yield for a new GL frame instead of matching that old menu.
+    assert(!Player::instance);
+    Player player;
+    player.version = B("3");
+    Player::instance = &player;
+    ScreenCapture::reset();
+    ScreenCapture::enabled = true;
+    U32 oldPixels[4] = {0x00ff0000, 0x00ff0000, 0x00ff0000, 0x00ff0000};
+    U32 newPixels[4] = {0x0000ff00, 0x0000ff00, 0x0000ff00, 0x0000ff00};
+    U32 captured[4] = {};
+    ScreenCapture::setGlFrame(901, 0, 0, 2, 2, (U8*)oldPixels);
+    auto capture = [&] {
+        return screen.partialScreenShot(B(""), 0, 0, 2, 2, (U8*)captured, sizeof(captured));
+    };
+    // A game can leave a static menu on screen until the next input. If no
+    // swap has superseded its readback, that frame is still current.
+    assert(capture());
+    assert(!ScreenCapture::onGlSwap()); // A later present was not read back.
+    assert(!capture());
+    assert(!capture()); // Polling alone cannot make the cached frame fresh.
+    SDL_Delay(20);
+    assert(ScreenCapture::onGlSwap());
+    ScreenCapture::setGlFrame(901, 0, 0, 2, 2, (U8*)newPixels);
+    assert(capture());
+    for (U32 pixel : captured) assert(pixel == 0xff00ff00);
+    assert(capture()); // No extra swap is needed to inspect a static frame.
+    // Keep drawing after satisfying a readback request. A delayed consumer
+    // must be able to consume that completed request instead of perpetually
+    // chasing the most recent swap of a continuously rendering game.
+    assert(!ScreenCapture::onGlSwap());
+    assert(!capture());
+    SDL_Delay(20);
+    U64 readSequence = 0;
+    assert(ScreenCapture::onGlSwap(&readSequence));
+    ScreenCapture::setGlFrame(901, 0, 0, 2, 2, (U8*)newPixels, false, readSequence);
+    assert(!ScreenCapture::onGlSwap());
+    assert(capture());
+    // An identical newly read frame is fresh too; changed pixels are not required.
+    assert(!ScreenCapture::onGlSwap());
+    assert(!capture());
+    SDL_Delay(20);
+    assert(ScreenCapture::onGlSwap());
+    ScreenCapture::setGlFrame(901, 0, 0, 2, 2, (U8*)newPixels);
+    assert(capture());
+    // Snapshot consumers can still obtain the latest completed frame immediately.
+    Player::instance = nullptr;
+    assert(capture());
+    ScreenCapture::enabled = false;
+    ScreenCapture::reset();
+    puts("Playback waits for fresh GL readback; unchanged frames and snapshots passed");
+}
+
 static void testScreenshotRecovery(KNativeScreenSDL& screen) {
     // An overdue recovery click must not invalidate a screenshot that matches.
     // Use the real recorder, comparison worker and software desktop pixels.
@@ -623,7 +677,10 @@ static void testScreenshotRecovery(KNativeScreenSDL& screen) {
                << "WHILEWAITING=1,LBUTTON,20,20\n"
                << "SCREENSHOT=7,9,2,2,recovered.bmp\nWAIT=1\n"
                << "WHILEWAITING=1,LBUTTON,20,20\n"
-               << "SCREENSHOT=7,9,2,2,recovered.bmp\nWAIT=99\n";
+               << "SCREENSHOT=7,9,2,2,recovered.bmp\nWAIT=1\n"
+               << "WHILEWAITING=1,LBUTTON,20,20\n"
+               << "SCREENSHOT=7,9,2,2,matched.bmp\nWHILEWAITING=0\n"
+               << "TIMEOUT=60\nPRESSDURATION=1\nMODIFIERS=0\nMOVETO=73,79\nWAIT=99\n";
     }
     assert(Player::start(BString::copy(folder.string().c_str())));
     auto& player = *Player::instance;
@@ -661,6 +718,49 @@ static void testScreenshotRecovery(KNativeScreenSDL& screen) {
     screen.recordBuffer = savedBuffer;
     until([&] { return player.nextCommand == "WAIT"; });
     assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    // A GL readback in flight is not a failed comparison. Even overdue
+    // recovery must wait for its result before changing the guest's menu.
+    ScreenCapture::reset();
+    ScreenCapture::enabled = true;
+    ScreenCapture::beginComposite(16, 16);
+    ScreenCapture::endComposite();
+    U32 oldGl[4] = {0x00fedcba, 0x00fedcba, 0x00fedcba, 0x00fedcba};
+    U32 newGl[4] = {0x00123456, 0x00123456, 0x00123456, 0x00123456};
+    ScreenCapture::setGlFrame(901, 7, 9, 2, 2, (U8*)oldGl);
+    until([&] { return player.nextCommand == "SCREENSHOT"; });
+    SDL_Delay(1100);
+    assert(!ScreenCapture::onGlSwap());
+    for (unsigned poll = 0; poll < 10; ++poll) {
+        step();
+        assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    }
+    // A renderer that goes idle cannot complete another swap until input.
+    // Still refuse its stale pixels, but let bounded recovery resume it.
+    SDL_Delay(1100);
+    step();
+    step();
+    assert(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK);
+    ScreenCapture::setGlFrame(901, 7, 9, 2, 2, (U8*)newGl);
+    until([&] { return player.nextCommand == "WHILEWAITING"; });
+    assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    ScreenCapture::enabled = false;
+    ScreenCapture::reset();
+    // Settings after a successful image must not cancel its input settling
+    // delay. Exercise the real capture-to-input path without skipping pacing.
+    auto input = KNativeSystem::getCurrentInput();
+    int beforeX, beforeY, afterX, afterY;
+    input->getMousePos(&beforeX, &beforeY);
+    U32 settleCheckUntil = SDL_GetTicks() + 250;
+    while (SDL_GetTicks() < settleCheckUntil) {
+        player.runSlice();
+        SDL_Delay(2);
+    }
+    input->getMousePos(&afterX, &afterY);
+    assert(beforeX == afterX && beforeY == afterY);
+    // Once pacing is explicitly advanced, the recorded move still executes.
+    until([&] { return player.nextCommand == "WAIT"; });
+    input->getMousePos(&afterX, &afterY);
+    assert(beforeX != afterX || beforeY != afterY);
     player.quit();
     delete Player::instance;
     Player::instance = nullptr;
@@ -943,6 +1043,7 @@ int main() {
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);
     testHiddenDesktopCapture(screen);
+    testFreshPlaybackFrame(screen);
     testScreenshotRecovery(screen);
     screen.window = nullptr; // Do not destroy the fake host window.
     SDL_Quit();

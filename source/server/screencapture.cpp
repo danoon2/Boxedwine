@@ -58,6 +58,10 @@ namespace {
 
     GlLayer gl;
     U64 glFrames = 0;
+    bool freshFramePending = false;
+    U64 capturedGlSwap = 0;
+    U64 requestedAfterGlSwap = 0;
+    std::atomic<U64> glSwaps(0);
 
     std::vector<U32> composed;
     std::vector<U32> current;
@@ -189,11 +193,12 @@ void ScreenCapture::endComposite() {
     publish();
 }
 
-bool ScreenCapture::onGlSwap() {
+bool ScreenCapture::onGlSwap(U64* readSequence) {
     if (!enabled) {
         return false;
     }
     presents++;
+    U64 sequence = ++glSwaps;
     U32 now = KSystem::getMilliesSinceStart();
     lastGlSwap = now;
     glSwapSeen = true;
@@ -205,10 +210,13 @@ bool ScreenCapture::onGlSwap() {
     }
     lastGlRead = now;
     singleFrameDemand = false;
+    if (readSequence) {
+        *readSequence = sequence;
+    }
     return true;
 }
 
-void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba) {
+void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba, U64 readSequence) {
     if (!enabled || !width || !height) {
         return;
     }
@@ -229,6 +237,7 @@ void ScreenCapture::setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 wid
         }
     }
     glFrames++;
+    capturedGlSwap = readSequence ? readSequence : glSwaps.load();
     publish();
 }
 
@@ -264,11 +273,8 @@ static void waitForFreshGlFrame(std::unique_lock<std::mutex>& lock) {
     });
 }
 
-static bool copyFrame(ScreenCapture::Frame& frame, bool freshGl) {
-    std::unique_lock<std::mutex> lock(mutex);
-    if (freshGl) {
-        waitForFreshGlFrame(lock);
-    }
+// Caller holds mutex, including when checking the one-shot readback sequence.
+static bool copyFrameLocked(ScreenCapture::Frame& frame) {
     if (!haveFrame) {
         return false;
     }
@@ -278,14 +284,43 @@ static bool copyFrame(ScreenCapture::Frame& frame, bool freshGl) {
     return true;
 }
 
+static bool copyFrame(ScreenCapture::Frame& frame, bool freshGl) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (freshGl) {
+        waitForFreshGlFrame(lock);
+    }
+    return copyFrameLocked(frame);
+}
+
 bool ScreenCapture::getFrame(Frame& frame, bool freshGl) {
     noteDemand();
     return copyFrame(frame, freshGl);
 }
 
-bool ScreenCapture::getFrameOnce(Frame& frame) {
+bool ScreenCapture::getFrameOnce(Frame& frame, bool freshGl) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (freshGl && gl.valid) {
+        frame.hasGl = true;
+        U64 currentSwap = glSwaps.load();
+        // Consume the requested readback even if the game kept swapping
+        // before playback could poll again. Otherwise a busy renderer can
+        // indefinitely outrun its screenshot consumer.
+        if (capturedGlSwap == currentSwap || (freshFramePending && capturedGlSwap > requestedAfterGlSwap)) {
+            freshFramePending = false;
+            return copyFrameLocked(frame);
+        }
+        if (!freshFramePending) {
+            requestedAfterGlSwap = currentSwap;
+            freshFramePending = true;
+        }
+        singleFrameDemand = true;
+        return false;
+    }
+    if (freshGl) {
+        freshFramePending = false;
+    }
     singleFrameDemand = true;
-    return copyFrame(frame, false);
+    return copyFrameLocked(frame);
 }
 
 bool ScreenCapture::getInfo(Frame& frame, bool freshGl) {
@@ -299,6 +334,11 @@ bool ScreenCapture::getInfo(Frame& frame, bool freshGl) {
     }
     fillInfo(frame);
     return true;
+}
+
+bool ScreenCapture::isFramePending() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return enabled && gl.valid && freshFramePending && glPresenting();
 }
 
 U64 ScreenCapture::waitForChange(U64 sinceSeq, U32 timeoutMs) {
@@ -329,6 +369,10 @@ void ScreenCapture::reset() {
     gdiWidth = gdiHeight = 0;
     gl = GlLayer();
     glFrames = 0;
+    freshFramePending = false;
+    capturedGlSwap = 0;
+    requestedAfterGlSwap = 0;
+    glSwaps = 0;
     composed.clear();
     current.clear();
     currentWidth = currentHeight = 0;

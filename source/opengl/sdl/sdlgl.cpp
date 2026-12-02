@@ -1047,7 +1047,8 @@ static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
         }
     }
 #endif
-    if (!ScreenCapture::onGlSwap() || !pglReadPixels || !pglGetIntegerv || !pglPixelStorei || !pglReadBuffer) {
+    U64 readSequence = 0;
+    if (!ScreenCapture::onGlSwap(&readSequence) || !pglReadPixels || !pglGetIntegerv || !pglPixelStorei || !pglReadBuffer) {
         return;
     }
     U32 width = d->width();
@@ -1116,9 +1117,9 @@ static void captureGlFrame(const std::shared_ptr<XDrawable>& d) {
 
     ScreenCapture::setGlFrame(d->id, x, y, width, height, pixels.data(),
 #ifdef __EMSCRIPTEN__
-        true
+        true, readSequence
 #else
-        false
+        false, readSequence
 #endif
     );
 }

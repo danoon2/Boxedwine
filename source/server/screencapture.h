@@ -62,9 +62,9 @@ public:
     // OpenGL. Called on every swap of a window drawable. Cheap, and returns
     // whether a consumer wants this frame, in which case the caller reads the
     // back buffer and passes it to setGlFrame().
-    static bool onGlSwap();
+    static bool onGlSwap(U64* readSequence = nullptr);
     // Bottom-up BGRA on desktop GL, or RGBA when reading WebGL.
-    static void setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba = false);
+    static void setGlFrame(U32 drawableId, S32 screenX, S32 screenY, U32 width, U32 height, const U8* rows, bool rgba = false, U64 readSequence = 0);
     static void clearGlFrame(U32 drawableId);
 
     // Consumers. Each call counts as demand for GL frames.
@@ -73,9 +73,15 @@ public:
     // first waits up to 250 ms for a GL frame read after this call. Returns
     // false before the first present.
     static bool getFrame(Frame& frame, bool freshGl = true);
-    // Playback polls once per second. Queue one GL readback and return the
-    // latest completed frame without enabling continuous readback or blocking.
-    static bool getFrameOnce(Frame& frame);
+    // Queue GL readback without continuous demand or blocking. With freshGl,
+    // return a cached frame only if no later swap has superseded its readback.
+    // Otherwise request a readback and return false, with frame.hasGl set so
+    // callers cannot substitute a GDI desktop. A subsequent poll consumes a
+    // completed request even if the renderer continued swapping. Static
+    // current frames are also valid.
+    static bool getFrameOnce(Frame& frame, bool freshGl = false);
+    // Recovery waits for an active renderer, but can resume one that went idle.
+    static bool isFramePending();
     // Like getFrame without the pixels.
     static bool getInfo(Frame& frame, bool freshGl = true);
     // Waits until changeSeq differs from sinceSeq or the timeout passes.

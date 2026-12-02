@@ -19,6 +19,7 @@
 #include "boxedwine.h"
 #include "knativesystem.h"
 #include "pixelMatch.h"
+#include "../server/screencapture.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -430,6 +431,12 @@ void bitmapCompareThread(Player* player) {
 }
 
 void Player::runSlice() {  
+    // A matched screenshot leaves time for the guest UI to settle. Settings
+    // also read the next command, which resets lastCommandTime; do not let
+    // them discard that pending delay before the next input.
+    if (KSystem::getMicroCounter() < this->lastCommandTime) {
+        return;
+    }
     // at least 10 ms between mouse moves
     if (this->nextCommand == "MODIFIERS") {
         // This describes the following input event. Publishing it now would
@@ -662,7 +669,8 @@ void Player::runSlice() {
                     comparingCond.notify_one();
 #endif
                 } else {
-                    comparingPixels = COMPARING_PIXELS_FAILED;
+                    // Pending GL readback must complete before recovery input.
+                    comparingPixels = ScreenCapture::isFramePending() ? COMPARING_PIXELS_WAITING : COMPARING_PIXELS_FAILED;
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     logScreenshotWait(this, fileName, false, 0);
 #endif
@@ -716,7 +724,8 @@ void Player::runSlice() {
                     comparingCond.notify_one();
 #endif
                 } else {
-                    comparingPixels = COMPARING_PIXELS_FAILED;
+                    // Pending GL readback must complete before recovery input.
+                    comparingPixels = ScreenCapture::isFramePending() ? COMPARING_PIXELS_WAITING : COMPARING_PIXELS_FAILED;
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     logScreenshotWait(this, fileName, false, 0);
 #endif

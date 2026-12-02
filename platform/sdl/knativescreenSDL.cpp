@@ -781,7 +781,8 @@ bool KNativeScreenSDL::internalScreenShot(const BString& filepath, SDL_Rect* rec
         ScreenCapture::Frame frame;
         // The player also runs on single-threaded browser builds. Request the
         // next GL readback and yield to the guest instead of blocking its swap.
-        if (ScreenCapture::getFrameOnce(frame) && frame.hasGl) {
+        bool freshPlayback = Player::instance && buffer && !filepath.length();
+        if (ScreenCapture::getFrameOnce(frame, freshPlayback) && frame.hasGl) {
             U32 x = rect ? rect->x : 0, y = rect ? rect->y : 0;
             U32 w = rect ? rect->w : frame.width, h = rect ? rect->h : frame.height;
             if (x >= frame.width || y >= frame.height || !w || !h ||
@@ -801,7 +802,7 @@ bool KNativeScreenSDL::internalScreenShot(const BString& filepath, SDL_Rect* rec
             }
             return !filepath.length() || saveBmp(filepath, (U8*)pixels.data(), 32, w, h);
         }
-        if (ScreenCapture::glPresenting()) {
+        if (frame.hasGl || ScreenCapture::glPresenting()) {
             return false; // Never match the GDI desktop while awaiting a GL frame.
         }
     }

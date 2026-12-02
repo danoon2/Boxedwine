@@ -3458,3 +3458,30 @@ Fresh original 3DMark05 MT and MT JIT main-canvas runs then passed installation,
 all three rendered-frame checks and normal shutdown. These runs use the locally
 packaged filesystem 51 candidate; its publication and broader qualification
 are separate from the engine fix.
+
+### Screenshot freshness and input pacing
+
+Playback must not accept an old OpenGL image that has been replaced on screen.
+Force Commander's pause menu exposed this: a diagnostic recording closed the
+menu, then asked for it again. The old runtime accepted the cached menu without
+reopening it and timed out at the next checkpoint. With fresh readback, the
+same recording needed its actual Escape recovery before matching the menu,
+then completed the remaining checkpoints and normal exit.
+
+The capture service tags readbacks with their swap sequence. A cached image is
+valid if no later swap has replaced it; otherwise playback requests a new
+readback and yields to the guest. Once that request completes, playback can
+consume it even if rendering has continued. Requiring the latest swap on every
+poll can indefinitely delay a consumer behind a continuously rendering game.
+While a renderer is active, pending capture does not trigger recovery input.
+If rendering goes idle, bounded recovery remains available to resume it, but
+stale pixels still cannot satisfy the checkpoint. A pending GL image must not
+fall back to the GDI desktop.
+
+A matched screenshot also sets a four-second settling delay. Reading settings
+such as `MODIFIERS`, `TIMEOUT` or `PRESSDURATION` previously reset that deadline
+before the next input. Playback now honors the deadline before processing those
+settings. The native input regression suite exercises this real capture-to-input
+path, static images, stale images, continued rendering, pending readback, idle
+recovery and balanced button release. Run it with
+`make -C project/linux test-native-input`.
