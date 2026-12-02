@@ -3500,3 +3500,34 @@ settings. The native input regression suite exercises this real capture-to-input
 path, static images, stale images, continued rendering, pending readback, idle
 recovery and balanced button release. Run it with
 `make -C project/linux test-native-input`.
+
+### Recording recovery and fresh screenshots: automation70
+
+The archive adds browser profiles for Force Commander with intro dismissal,
+an explicit briefing checkpoint, mission objectives, the paused 3D scene and
+normal exit. It passed fresh single-attempt runs on all four browser targets
+on Windows, Linux x64, Mac and Linux ARM64 using the committed screenshot
+freshness and input-pacing fix. Native Win32, Win64, Linux x64 and Mac also
+passed their unchanged recordings. The separate closed-pause control required
+actual recovery input before matching the menu and then exited normally.
+
+Linux ARM64 uses two 15-second settling waits around the objective/pause
+transition and a 30-second Escape recovery interval. Other platforms use the
+qualified five-second recovery interval. The ARM recording's commands and
+reference bytes were mapped into its separate profile and checked by archive
+preparation; all platforms retain the same screenshot gates and normal exit.
+
+Movies' Intel and NVIDIA native profiles now use the Escape intro recovery
+already used by its other profiles. Five affected-profile runs passed. Steel
+Soldiers' Windows ARM profile retries its Exit-menu click; both its normal run
+and a control omitting the initial click passed. These changes affect three
+existing script files. Force Commander adds 50 browser-profile files. Existing
+demo files and reference images are unchanged, and filesystem 50 is retained.
+
+Both runners use `automation70.zip`, 2,716,526,463 bytes, SHA-256
+`ec807bc9b946bc7701cd017f9c9298f16b5e5b08cbe079a0a54aaf12ad819813`.
+Every unchanged archive member and the complete published HTTPS download were
+verified. The native matrix remains 49 apps plus Cinebench
+on six targets (300 cases); the browser matrix remains 46 apps on four targets
+(184 cases). Force Commander runs sequentially on Linux ARM64 and has a
+1,800-second outer phase limit. No demo executable was patched.
