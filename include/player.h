@@ -58,6 +58,7 @@ private:
     BString waitCommand;
 
     void readCommand();        
+    void runWaitingInput();
 };
 #endif
 

@@ -278,6 +278,7 @@ static const U32 SCREENSHOT_WAIT_LOG_MS = 30 * 1000;
 #define COMPARING_PIXELS_WORKING 1
 #define COMPARING_PIXELS_SUCCESS 2
 #define COMPARING_PIXELS_DONE 3
+#define COMPARING_PIXELS_FAILED 4
 
 static std::mutex comparingCondMutex;
 static std::condition_variable comparingCond;
@@ -402,14 +403,15 @@ static void failAutomationTimeout(Player* player, KNativeScreenPtr screen, const
 }
 
 void bitmapCompareThread(Player* player) {    
-    while (comparingPixels != COMPARING_PIXELS_DONE) {
+    while (true) {
         {
             std::unique_lock<std::mutex> boxedWineCriticalSection(comparingCondMutex);
-            comparingCond.wait(boxedWineCriticalSection);
+            comparingCond.wait(boxedWineCriticalSection, [] {
+                return comparingPixels == COMPARING_PIXELS_WORKING || comparingPixels == COMPARING_PIXELS_DONE;
+            });
             if (comparingPixels == COMPARING_PIXELS_DONE) {
                 break;
             }
-            comparingPixels = COMPARING_PIXELS_WORKING;
         }
         if (compareScreenshotPixels()) {
             std::unique_lock<std::mutex> boxedWineCriticalSection(comparingCondMutex);
@@ -422,9 +424,8 @@ void bitmapCompareThread(Player* player) {
             if (comparingPixels == COMPARING_PIXELS_DONE) {
                 break;
             }
-            comparingPixels = COMPARING_PIXELS_WAITING;            
+            comparingPixels = COMPARING_PIXELS_FAILED;
         }
-        Platform::nanoSleep(500000l);
     }
 }
 
@@ -588,11 +589,23 @@ void Player::runSlice() {
         if (KSystem::getMicroCounter()<this->lastScreenRead+1000000) {
             return;
         }
+        bool recover = false;
         {
             std::unique_lock<std::mutex> boxedWineCriticalSection(comparingCondMutex);
             if (comparingPixels == COMPARING_PIXELS_WORKING) {
                 return;
             }
+            if (comparingPixels == COMPARING_PIXELS_FAILED) {
+                comparingPixels = COMPARING_PIXELS_WAITING;
+                recover = timerWhileWaiting && nextWaitTime < KSystem::getMilliesSinceStart();
+            }
+        }
+        // Consume the comparison before sending another input. A pending or
+        // successful capture can otherwise be followed by a recovery Escape
+        // that closes the menu whose old pixels are about to be accepted.
+        if (recover) {
+            runWaitingInput();
+            return;
         }
         std::vector<BString> items;
         this->nextValue.split(',', items);              
@@ -637,17 +650,19 @@ void Player::runSlice() {
                 if (screen->partialScreenShot(B(""), x, y, w, h, buffer, bufferlen)) {
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     U32 diffCount = 0;
-                    comparingPixels = compareScreenshotPixels(&diffCount) ? COMPARING_PIXELS_SUCCESS : COMPARING_PIXELS_WAITING;
-                    if (comparingPixels == COMPARING_PIXELS_WAITING) {
+                    comparingPixels = compareScreenshotPixels(&diffCount) ? COMPARING_PIXELS_SUCCESS : COMPARING_PIXELS_FAILED;
+                    if (comparingPixels == COMPARING_PIXELS_FAILED) {
                         logScreenshotWait(this, fileName, true, diffCount);
                     }
 #else
+                    comparingPixels = COMPARING_PIXELS_WORKING;
                     if (comparingThread.native_handle() == 0) {
                         comparingThread = std::thread(bitmapCompareThread, this);
                     }
                     comparingCond.notify_one();
 #endif
                 } else {
+                    comparingPixels = COMPARING_PIXELS_FAILED;
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     logScreenshotWait(this, fileName, false, 0);
 #endif
@@ -689,17 +704,19 @@ void Player::runSlice() {
                 if (screen->screenShot(B(""), buffer, bufferlen)) {
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     U32 diffCount = 0;
-                    comparingPixels = compareScreenshotPixels(&diffCount) ? COMPARING_PIXELS_SUCCESS : COMPARING_PIXELS_WAITING;
-                    if (comparingPixels == COMPARING_PIXELS_WAITING) {
+                    comparingPixels = compareScreenshotPixels(&diffCount) ? COMPARING_PIXELS_SUCCESS : COMPARING_PIXELS_FAILED;
+                    if (comparingPixels == COMPARING_PIXELS_FAILED) {
                         logScreenshotWait(this, fileName, true, diffCount);
                     }
 #else
+                    comparingPixels = COMPARING_PIXELS_WORKING;
                     if (comparingThread.native_handle() == 0) {
                         comparingThread = std::thread(bitmapCompareThread, this);
                     }
                     comparingCond.notify_one();
 #endif
                 } else {
+                    comparingPixels = COMPARING_PIXELS_FAILED;
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
                     logScreenshotWait(this, fileName, false, 0);
 #endif
@@ -707,7 +724,14 @@ void Player::runSlice() {
             }
         }        
     }
-    if ((this->nextCommand == "SCREENSHOT" || this->nextCommand == "DONE") && timerWhileWaiting && nextWaitTime < KSystem::getMilliesSinceStart()) {
+    if (this->nextCommand == "DONE") {
+        runWaitingInput();
+    }
+}
+
+void Player::runWaitingInput() {
+    if (timerWhileWaiting && nextWaitTime < KSystem::getMilliesSinceStart()) {
+        KNativeInputPtr input = KNativeSystem::getCurrentInput();
         nextWaitTime = KSystem::getMilliesSinceStart() + timerWhileWaiting * 1000;
         if (waitCommand == "LBUTTON") {
             // Cycle through recovery buttons, keeping each down/up pair at the

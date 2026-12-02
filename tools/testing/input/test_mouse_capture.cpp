@@ -13,6 +13,9 @@
 #include <cstdio>
 #include <thread>
 #include <string>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 
 // Model host focus/grabs without capturing the developer's real desktop.
 static SDL_Window* focused;
@@ -592,6 +595,80 @@ static void testPixmapCursors(KNativeScreenSDL& screen) {
     puts("Monochrome cursor colors, transparency, hotspot, padding and caching passed");
 }
 
+static void testScreenshotRecovery(KNativeScreenSDL& screen) {
+    // An overdue recovery click must not invalidate a screenshot that matches.
+    // Use the real recorder, comparison worker and software desktop pixels.
+    auto folder = std::filesystem::temp_directory_path() /
+        ("boxedwine-recorder-recovery-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(std::filesystem::create_directory(folder));
+    assert(!Player::instance);
+    Player referencePlayer;
+    referencePlayer.version = B("3");
+    Player::instance = &referencePlayer;
+    auto draw = [&](U32 color) {
+        U32 pixels[4] = {color, color, color, color};
+        screen.clear();
+        screen.putBitsOnWnd(901, (U8*)pixels, 32, 8, 7, 9, 2, 2, nullptr, true);
+    };
+    draw(0x00123456);
+    assert(screen.partialScreenShot(BString::copy((folder / "matched.bmp").string().c_str()), 7, 9, 2, 2, nullptr, 0));
+    draw(0x00fedcba);
+    assert(screen.partialScreenShot(BString::copy((folder / "recovered.bmp").string().c_str()), 7, 9, 2, 2, nullptr, 0));
+    draw(0x00123456);
+    Player::instance = nullptr;
+    {
+        std::ofstream script(folder / "script.txt");
+        script << "VERSION=3\nPRESSDURATION=1\nWHILEWAITING=1,LBUTTON,20,20\n"
+               << "SCREENSHOT=7,9,2,2,matched.bmp\nWAIT=1\n"
+               << "WHILEWAITING=1,LBUTTON,20,20\n"
+               << "SCREENSHOT=7,9,2,2,recovered.bmp\nWAIT=1\n"
+               << "WHILEWAITING=1,LBUTTON,20,20\n"
+               << "SCREENSHOT=7,9,2,2,recovered.bmp\nWAIT=99\n";
+    }
+    assert(Player::start(BString::copy(folder.string().c_str())));
+    auto& player = *Player::instance;
+    auto step = [&] {
+        player.lastCommandTime = 0; // Avoid unrelated pacing between commands.
+        player.lastScreenRead = 0;
+        player.runSlice();
+        SDL_Delay(2);
+    };
+    auto until = [&](auto predicate) {
+        U32 deadline = SDL_GetTicks() + 5000;
+        while (!predicate() && SDL_GetTicks() < deadline) step();
+        assert(predicate());
+    };
+    until([&] { return player.nextCommand == "SCREENSHOT"; });
+    SDL_Delay(1100); // Make the recovery timer due before the matching capture.
+    step();
+    assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    until([&] { return player.nextCommand == "WAIT"; });
+    assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    until([&] { return player.nextCommand == "SCREENSHOT"; });
+    SDL_Delay(1100);
+    until([&] { return (player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK) != 0; });
+    // Failed comparisons must still permit recovery, including its release.
+    draw(0x00fedcba);
+    until([&] { return player.nextCommand == "WAIT"; });
+    assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    until([&] { return player.nextCommand == "SCREENSHOT"; });
+    // A missing first frame must still allow startup/menu recovery input.
+    U8* savedBuffer = screen.recordBuffer;
+    screen.recordBuffer = nullptr;
+    assert(!screen.renderer);
+    SDL_Delay(1100);
+    until([&] { return (player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK) != 0; });
+    screen.recordBuffer = savedBuffer;
+    until([&] { return player.nextCommand == "WAIT"; });
+    assert(!(player.currentInputModifiers & NATIVE_LEFT_BUTTON_MASK));
+    player.quit();
+    delete Player::instance;
+    Player::instance = nullptr;
+    for (const char* name : {"script.txt", "matched.bmp", "recovered.bmp"}) std::filesystem::remove(folder / name);
+    std::filesystem::remove(folder);
+    puts("Screenshot matching, overdue recovery and balanced release passed");
+}
+
 int main() {
     assert(SDL_Init(SDL_INIT_EVENTS) == 0);
 #if defined(__linux__) && defined(BOXEDWINE_NATIVE_RUNTIME)
@@ -866,6 +943,7 @@ int main() {
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);
     testHiddenDesktopCapture(screen);
+    testScreenshotRecovery(screen);
     screen.window = nullptr; // Do not destroy the fake host window.
     SDL_Quit();
     puts("Mouse confinement lifecycle checks passed");

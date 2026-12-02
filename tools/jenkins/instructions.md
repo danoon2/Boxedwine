@@ -3274,3 +3274,34 @@ browser CI: a private MT run was stopped by its memory guard, and two Jenkins
 Thief renderer kills overlapped that private run. Those Thief retries are
 confounded by the additional memory load and do not establish a demo defect.
 The remaining private ARM batch was stopped before continuing qualification.
+
+### Screenshot results and recovery input
+
+The recorder used to capture a screenshot and send overdue `WHILEWAITING`
+input in the same slice, before consuming the comparison result. It could
+therefore accept an image of an open menu after a recovery Escape had closed
+that menu. Both the synchronous browser comparison and the native/threaded
+comparison had this ordering problem. A Mac Force Commander MT failure reached
+the pause-menu and world checkpoints but subsequently showed the unpaused
+world; this prompted the regression investigation.
+
+Recovery now runs only after a failed comparison or an unavailable capture.
+Pending and successful comparisons cannot trigger another recovery input.
+The comparison worker receives its work state before notification and waits
+with a predicate, preventing lost notifications and spurious comparisons.
+Held recovery inputs are still released before advancing the recording, and
+`DONE` retains its normal exit recovery.
+
+`make -C project/linux test-native-input` exercises the real recorder and
+software screenshot path. Its overdue-recovery regression fails against the
+previous implementation and passes with the fix. It also checks that a mismatch
+and a missing first frame still permit recovery, with balanced button release.
+No demo, image, filesystem or archive changes are required for this engine fix.
+
+Fresh, single-attempt Force Commander runs passed on native Win32 and Win64,
+all four local browser targets, and Mac browser MT. Initial local MT validation
+reached every image but exceeded the overall 900-second phase deadline during
+overlapping private runs. Initial JIT validation completed all game phases but
+hit a Windows profile-cleanup lock. Fresh MT and JIT runs subsequently passed
+with the same binaries and unchanged success criteria; neither initial run is
+counted as a passing qualification.
