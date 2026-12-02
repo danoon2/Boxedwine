@@ -3531,3 +3531,33 @@ verified. The native matrix remains 49 apps plus Cinebench
 on six targets (300 cases); the browser matrix remains 46 apps on four targets
 (184 cases). Force Commander runs sequentially on Linux ARM64 and has a
 1,800-second outer phase limit. No demo executable was patched.
+
+### Monkey Island quit dialog: automation71
+
+Jenkins build 44 reproduced the same one-pixel quit-dialog mismatch on native
+Linux x64, Linux ARM64 and Mac. The animated character could enter the bottom
+right edge of the 198-by-24 comparison region. The Intel, Asahi and NVIDIA
+profiles now use the existing Adreno profile's 170-by-24 region, with each
+reference image cropped directly from its previous pixels. The matching
+tolerance and all earlier interaction, dialogue and menu checkpoints are
+unchanged. The three failed captures match the narrower region exactly.
+
+Seven fresh single-attempt runs passed: local Win32 and Win64, both Intel
+Windows targets, Linux x64, Linux ARM64 and Mac. Each completed installation,
+all ordered screenshot checkpoints and normal exit code 111. Only three play
+scripts and three cropped reference images changed. Browser and Adreno
+recordings, all original demo files, and filesystem revision 50 are unchanged.
+
+Both runners use `automation71.zip`, 2,716,547,504 bytes, SHA-256
+`c7f1da81cbaa4bc673b6310a7b76e79709e3fdd63d374e9aa94c712baf3a5ed3`. Every other archive member, ZIP CRCs, full browser
+preparation/cache reuse, and the complete published HTTPS download were
+verified. The matrix remains 300 native cases and 184 browser cases.
+
+Build 44 also recorded an ARM MechCommander2 installer stall at 28%, copying
+`music19.wav`; its second attempt completed all three phases. That intermittent
+stall remains under investigation and is not addressed by this archive.
+Force Commander on Windows ARM64 also matched its pause-menu checkpoint but
+then failed the paused-world comparison with the menu closed; a fresh second
+attempt passed. Its failed screen, original recording and logs are retained
+for input/capture timing investigation. This archive does not change that
+recording or claim to resolve that retry.
