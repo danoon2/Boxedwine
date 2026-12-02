@@ -148,6 +148,28 @@ Boxedwine. The first argument is the report path. Require the final
 `PASS automatic mipmap (0 failures)` line; process exit code alone is not the
 oracle. This is a native compatibility-context test, not a WebGL test.
 
+## ARB shader handles on macOS
+
+`WGLARBShaderHandleTest.c` exercises the pointer-to-integer handle mapping used
+by the native Mac runtime. It requires a nonzero first program handle, checks
+shader and fixed-function pixels when switching to and from program zero, and
+retains 2,052 live objects across two handle-table expansions. It also checks
+that deleted slots can be reused. Zero must mean no program, as specified by
+[ARB_shader_objects](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_shader_objects.txt).
+
+```sh
+i686-w64-mingw32-gcc -Wall -Wextra -Werror -O2 \
+    tools/testing/opengl/WGLARBShaderHandleTest.c -lopengl32 -lgdi32 \
+    -o ARBShaderHandleTest.exe
+```
+
+Run the same executable through `/bin/wine` in the native Mac runtime. The
+optional first argument is the report path. Require `PASS ARB shader handles
+(11 checks)`; the emulator's exit code alone is not the oracle. A Windows host
+run is a useful control, but does not exercise Mac pointer-handle marshalling.
+The previous runtime fails the first nonzero-handle check before reaching its
+unsafe table growth. No visible window is required.
+
 ## Run
 
 ```powershell

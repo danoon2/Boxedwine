@@ -801,30 +801,35 @@ const char* glcommon_glClear_mask(GLbitfield mask) {
 }
 
 #ifdef BOXEDWINE_GLHANDLE_ARB_POINTER
-GLhandleARB* handleBuffer;
-U32 handleBufferSize;
+static GLhandleARB* handleBuffer;
+static U32 handleBufferSize;
+static BOXEDWINE_MUTEX handleMutex;
 
 U32 marshalHandleToIndex(GLhandleARB h) {
-    if (!handleBufferSize) {
-        handleBuffer = new GLhandleARB[1024];
-        handleBufferSize = 1024;
-        memset(handleBuffer, 0, sizeof(GLhandleARB)*handleBufferSize);
+    // Zero is reserved for no object, including UseProgramObjectARB(0).
+    if (!h) {
+        return 0;
     }
-    for (U32 i=0;i<handleBufferSize;i++) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(handleMutex);
+    if (!handleBufferSize) {
+        handleBuffer = new GLhandleARB[1024]();
+        handleBufferSize = 1024;
+    }
+    for (U32 i=1;i<handleBufferSize;i++) {
         if (handleBuffer[i]==h) {
             return i;
         }
     }
-    for (U32 i=0;i<handleBufferSize;i++) {
+    for (U32 i=1;i<handleBufferSize;i++) {
         if (handleBuffer[i]==NULL) {
             handleBuffer[i] = h;
             return i;
         }
     }
-    GLhandleARB* b = new GLhandleARB[handleBufferSize*2];
-    memset(handleBuffer, 0, sizeof(GLhandleARB)*handleBufferSize*2);
-    memcpy(b, handleBuffer, handleBufferSize);
+    GLhandleARB* b = new GLhandleARB[handleBufferSize*2]();
+    memcpy(b, handleBuffer, sizeof(GLhandleARB)*handleBufferSize);
     U32 result = handleBufferSize;
+    b[result] = h;
     handleBufferSize*=2;
     delete[] handleBuffer;
     handleBuffer = b;
@@ -832,14 +837,16 @@ U32 marshalHandleToIndex(GLhandleARB h) {
 }
 
 GLhandleARB marshalIndexToHandle(U32 i) {
-    if (handleBuffer && i<handleBufferSize) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(handleMutex);
+    if (i && i<handleBufferSize) {
         return handleBuffer[i];
     }
     return NULL;
 }
 
 void marshalDeleteHandleIndex(U32 i) {
-    if (handleBuffer && i<handleBufferSize) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(handleMutex);
+    if (i && i<handleBufferSize) {
         handleBuffer[i] = NULL;
     }
 }
