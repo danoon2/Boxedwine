@@ -3329,3 +3329,30 @@ all 21 runner tests pass with the change. Castle passed fresh first-attempt runs
 in all four local browser targets, running concurrently, with successful
 IndexedDB flushes and profile cleanup. An isolated ARM replay is prepared to
 run when its CI browser work is idle; Jenkins validation remains pending.
+
+### Native recording recovery: automation69
+
+The archive changes two playback scripts. Steel Soldiers' Intel profile no
+longer compares the transparent Quit Mission text against a background that
+can show different parts of the 3D scene. It retains the preceding 3D checkpoint
+and both following confirmation images, with bounded Quit Mission click
+recovery until the first confirmation matches. Linux x64, Win32 and Win64
+passed fresh complete runs. The initial private Win64 installer failed with an
+InstallShield iKernel class-registration error before playback; its fresh
+repeat passed. That intermittent installer failure remains unresolved.
+
+Links 2003's Windows ARM profile retries the initial display-device OK click
+only while waiting for the unchanged create-player dialog. Jenkins 42's first
+attempt had matched the display dialog but remained there after the click.
+Both a fresh normal run and a control omitting the initial click passed on the
+physical Windows ARM worker; the control log confirms that recovery was used.
+
+All original demo files, reference images, other profiles and browser scripts
+are unchanged. The archive retains 49 native apps plus Cinebench (300 cases)
+and 46 browser apps (184 cases), using filesystem 50. Every preserved ZIP
+member and the archive CRC were checked, and all browser overlays prepared
+successfully with verified cache reuse. Both runners use `automation69.zip`,
+2,716,327,000 bytes, SHA-256
+`8ff06b9d0da33cee6a39572d7f4deede29ec94de9a99de5c70f6efdd71180d66`.
+The published archive was downloaded in full and verified against that size
+and hash before updating the runners.
