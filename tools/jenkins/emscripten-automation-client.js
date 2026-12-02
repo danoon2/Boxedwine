@@ -22,12 +22,16 @@
     let sent = 0;
     let pending = Promise.resolve();
     const flush = () => {
-        const end = output.length;
-        if (end > sent) {
-            const body = JSON.stringify(output.slice(sent, end));
-            pending = pending.then(() => post('log', body));
-            sent = end;
-        }
+        // A failed progress upload must not poison every later flush, including
+        // onExit. Retain its lines until acknowledged and serialize subsequent
+        // batches so recovery does not skip output queued during the request.
+        pending = pending.catch(() => {}).then(async () => {
+            const end = output.length;
+            if (end > sent) {
+                await post('log', JSON.stringify(output.slice(sent, end)));
+                sent = end;
+            }
+        });
         return pending;
     };
     const progress = setInterval(() => flush().catch(console.error), 5000);

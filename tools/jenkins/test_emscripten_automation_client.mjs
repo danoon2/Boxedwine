@@ -10,6 +10,7 @@ function harness() {
     const requests = [];
     const events = {};
     let sync;
+    let progress;
     const context = vm.createContext({
         AUTOMATION_CONFIG: {token: 'test', cwd: '/files', script: '/automation/install/script.txt', archives: {},
             program: 'setup.exe', options: ['-bpp', '16'], args: ['with spaces']},
@@ -18,15 +19,69 @@ function harness() {
         FS: {syncfs(populate, callback) { assert.equal(populate, false); sync = callback; }},
         IDBFS: {quit() { throw new Error('database connection closed before sync'); }},
         fetch: async (path, options) => { requests.push({path, ...options}); return {ok: true, json: async () => ({})}; },
-        setInterval() { return 1; }, clearInterval() {}, addEventListener(name, callback) { events[name] = callback; },
+        setInterval(callback) { progress = callback; return 1; }, clearInterval() {}, addEventListener(name, callback) { events[name] = callback; },
         getEmulatorParams: null, emrun_file_dump: null,
         crypto: webcrypto, setTimeout,
     });
     context.failArchiveSetup = () => { context.Config.archiveSetupFailed = true; };
     context.loadFile = () => assert.fail('unexpected unpinned archive');
     vm.runInContext(source, context);
-    return {context, requests, events, finishSync: error => sync(error)};
+    return {context, requests, events, finishSync: error => sync(error), progress: () => progress()};
 }
+
+test('failed progress upload retains output and cannot poison final result delivery', async () => {
+    const h = harness();
+    const fetch = h.context.fetch;
+    let fail = true;
+    h.context.fetch = async (path, options) => {
+        if (path.endsWith('/log') && fail) {
+            fail = false;
+            throw new TypeError('interrupted progress upload');
+        }
+        return fetch(path, options);
+    };
+    h.context.console.log('before interrupted upload');
+    await h.progress();
+    h.context.console.log('after interrupted upload');
+    h.context.Module.onExit(111);
+    await h.finishSync(null);
+    const lines = h.requests.filter(r => r.path.endsWith('/log')).flatMap(r => JSON.parse(r.body));
+    assert.deepEqual(lines, [
+        'before interrupted upload', 'TypeError: interrupted progress upload',
+        'after interrupted upload', 'Automation guest exited: 111; flushing filesystem',
+    ]);
+    const result = JSON.parse(h.requests.find(r => r.path.endsWith('/result')).body);
+    assert.equal(result.code, 111);
+    assert.deepEqual(result.browserErrors, []);
+});
+
+test('overlapping progress flushes preserve output order without concurrent uploads', async () => {
+    const h = harness();
+    const fetch = h.context.fetch;
+    let release;
+    let first = true;
+    h.context.fetch = async (path, options) => {
+        if (path.endsWith('/log') && first) {
+            first = false;
+            await new Promise(resolve => { release = resolve; });
+        }
+        return fetch(path, options);
+    };
+    h.context.console.log('first');
+    const progress = h.progress();
+    await new Promise(resolve => setImmediate(resolve));
+    h.context.console.log('second');
+    const queued = h.progress();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.requests.length, 0);
+    h.context.Module.onExit(111);
+    const completion = h.finishSync(null);
+    release();
+    await Promise.all([progress, queued, completion]);
+    const lines = h.requests.filter(r => r.path.endsWith('/log')).flatMap(r => JSON.parse(r.body));
+    assert.deepEqual(lines, ['first', 'second', 'Automation guest exited: 111; flushing filesystem']);
+    assert.equal(h.requests.filter(r => r.path.endsWith('/result')).length, 1);
+});
 
 test('completion waits for durable filesystem and screenshot delivery', async () => {
     const h = harness();

@@ -3231,3 +3231,24 @@ and 184 browser cases. Filesystem 50 is unchanged. The published archive was
 downloaded in full and its checksum verified: `automation68.zip`,
 2,716,314,486 bytes, SHA-256
 `7ceb69c295977a55386dfd959485aeeb6ead83e12f16ad618ca023f65c96680c`.
+
+### Recovering interrupted browser progress uploads
+
+A local Motorhead MT run completed its installer with exit code 111, but the
+runner waited until its 900-second phase timeout. Chromium's log retained the
+successful guest shutdown: one earlier failed progress POST had rejected the
+client's shared promise, preventing all subsequent log and result delivery.
+
+Each flush now recovers from the previous rejected upload and advances its
+output cursor only after acknowledgment. Flushes remain serialized, including
+the final filesystem/result handoff. Unacknowledged lines are retained for the
+next flush; a lost acknowledgment can therefore duplicate diagnostic lines.
+Successful guest exit, filesystem synchronization and browser-error checks are
+unchanged.
+
+All 11 client tests and 21 Python runner tests passed. The new interrupted-upload
+regression fails against the previous client. Two fresh, complete Motorhead MT
+runs passed without app retries: a normal run and a control rejecting one log
+upload in each of its three phases. The control retained the interrupted output
+and delivered all three successful results. No archive or demo changes are
+needed for this harness fix.
