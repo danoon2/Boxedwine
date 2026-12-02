@@ -3206,3 +3206,28 @@ of every preserved member, preparation of all 46 browser apps and verified-cache
 reuse passed. Filesystem 50 is unchanged. Archive: `automation67.zip`,
 2,716,132,943 bytes, SHA-256
 `e3faa0c0c6d996a08f19e247936d1a5c4732d1258a7b35bdcf6547f9fd721413`.
+
+### Tomb Raider III: automation68
+
+Jenkins 40's single-threaded Mac browser run missed Enter on the open New Game
+passport. Automation68 adds a browser profile with a 100 ms Enter press and
+bounded Enter recovery until the existing world-ready image matches. A candidate
+that waited for the transient Controls overlay was rejected: three failed local
+runs had already reached the correct 3D world, with exact matches to that world
+crop. The final recording then checks inventory, the paused world and normal exit.
+
+All four browser targets passed fresh first-attempt runs on Linux x64, Mac and
+Linux ARM, plus all four local Windows browser runs. Two additional controls on
+Mac and local Windows deliberately omitted the first Enter; recovery occurred
+and the same later checkpoints passed. All existing archive files, including
+native recordings, reference images and original demo media, are unchanged.
+The 17 additions are confined to Tomb Raider III's browser profile and reuse an
+existing qualified world image.
+
+Qualification is embedded in `automation/provenance/catalog68.json`. Full ZIP
+CRC validation, comparison of every preserved member, preparation of all 46
+browser apps and verified-cache reuse passed. There are still 300 native cases
+and 184 browser cases. Filesystem 50 is unchanged. The published archive was
+downloaded in full and its checksum verified: `automation68.zip`,
+2,716,314,486 bytes, SHA-256
+`7ceb69c295977a55386dfd959485aeeb6ead83e12f16ad618ca023f65c96680c`.

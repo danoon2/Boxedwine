@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation67.zip",
-    "size": 2716132943,
-    "sha256": "e3faa0c0c6d996a08f19e247936d1a5c4732d1258a7b35bdcf6547f9fd721413"
+    "url": "https://boxedwine.org/v2/1/automation68.zip",
+    "size": 2716314486,
+    "sha256": "7ceb69c295977a55386dfd959485aeeb6ead83e12f16ad618ca023f65c96680c"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -70,7 +70,13 @@
     },
     "tombraider3": {
       "graphics": "opengl",
-      "webgl_thread_canvas": false
+      "webgl_thread_canvas": false,
+      "profiles": {
+        "linux-x86_64": "webgl",
+        "linux-aarch64": "webgl",
+        "darwin-arm64": "webgl",
+        "win32": "webgl"
+      }
     },
     "mechwarrior3": {
       "graphics": "opengl",
