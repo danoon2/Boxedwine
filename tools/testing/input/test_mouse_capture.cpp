@@ -8,6 +8,7 @@
 #include "knativescreenSDL.h"
 #include "../../../source/x11/x11.h"
 #undef private
+#include "../../../source/server/screencapture.h"
 #include <cassert>
 #include <cstdio>
 #include <thread>
@@ -34,6 +35,8 @@ extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hotX, int
 static SDL_bool relativeMode = SDL_FALSE;
 static U32 physicalButtons;
 static int warpCount;
+static int rendererCreates;
+extern "C" SDL_Renderer* SDL_CreateRenderer(SDL_Window*, int, Uint32) { ++rendererCreates; return nullptr; }
 static int physicalX = 400, physicalY = 300, warpX, warpY;
 extern "C" void SDL_WarpMouseInWindow(SDL_Window*, int x, int y) { ++warpCount; warpX = x; warpY = y; }
 extern "C" const char* SDL_GetWindowTitle(SDL_Window* w) { return titles[uintptr_t(w)].c_str(); }
@@ -74,6 +77,48 @@ static void focus(KNativeInputSDL& input, U32 id, bool gained) {
     e.window.windowID = id;
     e.window.event = gained ? SDL_WINDOWEVENT_FOCUS_GAINED : SDL_WINDOWEVENT_FOCUS_LOST;
     assert(input.handlSdlEvent(&e));
+}
+
+static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
+    const auto video = KSystem::videoOption;
+    KSystem::videoOption = VIDEO_HIDE_WINDOW;
+    screen.visible = false;
+    screen.showOnDraw = true;
+    assert(!screen.renderer);
+    // A real SDL renderer already exists in production. Leave its offscreen
+    // surface untouched while guest pixels continue to reach capture consumers.
+    SDL_Surface* host = SDL_CreateRGBSurfaceWithFormat(0, 32, 32, 32, SDL_PIXELFORMAT_ARGB8888);
+    assert(host && SDL_FillRect(host, nullptr, 0xff765432) == 0);
+    screen.renderer = SDL_CreateSoftwareRenderer(host);
+    assert(screen.renderer);
+    const int createsBefore = rendererCreates;
+    ScreenCapture::reset();
+    ScreenCapture::enabled = true;
+    const U32 pixels[] = {0x00123456, 0x00abcdef, 0x00010203, 0x00405060};
+    screen.clear();
+    screen.putBitsOnWnd(900, (U8*)pixels, 32, 8, 7, 9, 2, 2, nullptr, true);
+    screen.present();
+    assert(screen.isVisible() && !screen.showOnDraw);
+    assert(screen.presentedSinceLastCheck() && !screen.presentedSinceLastCheck());
+    assert(!screen.wndCache.get(900)->sdlTexture);
+    assert(rendererCreates == createsBefore);
+    for (int y = 0; y < host->h; ++y) for (int x = 0; x < host->w; ++x) {
+        assert(((const U32*)((const U8*)host->pixels + y * host->pitch))[x] == 0xff765432);
+    }
+    ScreenCapture::Frame frame;
+    assert(ScreenCapture::getFrame(frame, false) && !frame.hasGl);
+    assert(frame.width == screen.screenWidth() && frame.height == screen.screenHeight());
+    auto result = (const U32*)frame.pixels.data();
+    for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+        assert((result[(9 + y) * frame.width + 7 + x] & 0xffffff) == pixels[y * 2 + x]);
+    }
+    screen.destroyTextureCache();
+    SDL_DestroyRenderer(screen.renderer);
+    screen.renderer = nullptr;
+    SDL_FreeSurface(host);
+    ScreenCapture::enabled = false;
+    ScreenCapture::reset();
+    KSystem::videoOption = video;
 }
 
 static void testMouseLookScaling(KNativeInputSDL& input) {
@@ -820,6 +865,7 @@ int main() {
     testUngrabbedMouseLook(input);
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);
+    testHiddenDesktopCapture(screen);
     screen.window = nullptr; // Do not destroy the fake host window.
     SDL_Quit();
     puts("Mouse confinement lifecycle checks passed");

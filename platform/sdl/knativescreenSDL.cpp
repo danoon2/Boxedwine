@@ -124,6 +124,14 @@ static bool useEmscriptenSoftwareRenderer(bool skipRenderer) {
 #endif
 
 static bool skipHiddenRenderer(bool visible, bool showOnDraw) {
+#if !defined(__EMSCRIPTEN__)
+    // Hidden desktop frames are captured from the software composite. Submitting
+    // them to an unused SDL GL/Metal drawable adds driver work (and can crash in
+    // Intel's GL clear during game shutdown). Guest GL keeps its own drawable.
+    if (KSystem::videoOption == VIDEO_HIDE_WINDOW) {
+        return true;
+    }
+#endif
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
     KOpenGLPtr openGL = KNativeSystem::getOpenGL();
     // Threaded GL shares the browser presentation canvas with software frames.
@@ -619,6 +627,16 @@ void KNativeScreenSDL::present() {
     ScreenCapture::endComposite();
 #endif
     const bool skipRenderer = skipHiddenRenderer(visible, showOnDraw);
+#if !defined(__EMSCRIPTEN__)
+    if (KSystem::videoOption == VIDEO_HIDE_WINDOW) {
+        // Keep logical visibility and frame notifications even without a host
+        // presentation, so GDI/GL transitions behave as they do with a window.
+        if (showOnDraw) {
+            showWindow(true);
+        }
+        presented = true;
+    }
+#endif
     if (KSystem::videoOption != VIDEO_NO_WINDOW && renderer && !skipRenderer) {
         if (showOnDraw) {
             showWindow(true);
