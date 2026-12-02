@@ -425,6 +425,18 @@ reference while newly exposed failures are investigated. That review also
 documents an independent clip-plane probe that detects a defect hidden by a
 whole-test WebGL skip.
 
+The optional clip-distance implementation in WebGL source series v60 has a
+dedicated [rendering regression](tests/d3d9_clip_distances_repro.c). Build it with
+the MinGW command in its header and run it through the selected Boxedwine/Wine
+backend. Require `D3D9_CLIP SUMMARY checks=725 failures=0 cases=24`; the recorder's
+success exit code alone does not prove the guest assertions passed. The test
+checks fixed-function and VS 2.0 clipping with hardware/software vertex
+processing, plane changes, two enabled planes, and disable/re-enable behavior.
+Its `absent` argument instead requires zero advertised planes. Pair that
+control with [d3d9_clip_planes_repro.c](tests/d3d9_clip_planes_repro.c), which
+also verifies rejected Get/SetClipPlane calls and untouched output buffers when
+planes are unavailable. Existing Wine test expectations remain unchanged.
+
 `graphics-baseline-v1.json` covers every supported DirectDraw, D3D8, D3D9,
 D3DX9, and D3DXOF group. It records exact assertion, todo, failure, and skip
 counts plus accepted Wine source locations. The default runner rejects any

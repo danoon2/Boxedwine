@@ -1,0 +1,57 @@
+diff --git a/dlls/wined3d/adapter_gl.c b/dlls/wined3d/adapter_gl.c
+--- a/dlls/wined3d/adapter_gl.c
++++ b/dlls/wined3d/adapter_gl.c
+@@ -179,6 +179,7 @@
+     {"GL_EXT_float_blend",                 EXT_FLOAT_BLEND               },
+     {"GL_OES_texture_float_linear",        OES_TEXTURE_FLOAT_LINEAR      },
+     {"GL_OES_sample_variables",            OES_SAMPLE_VARIABLES          },
++    {"GL_WEBGL_clip_cull_distance",        WEBGL_CLIP_CULL_DISTANCE      },
+     {"GL_EXT_blend_color",                  EXT_BLEND_COLOR               },
+     {"GL_EXT_blend_equation_separate",      EXT_BLEND_EQUATION_SEPARATE   },
+     {"GL_EXT_blend_func_separate",          EXT_BLEND_FUNC_SEPARATE       },
+@@ -1147,7 +1148,7 @@
+     d3d_info->limits.cs_version = 0;
+ 
+     d3d_info->limits.max_rt_count = min(d3d_info->limits.max_rt_count, 4);
+-    d3d_info->limits.max_clip_distances = 0;
++    d3d_info->limits.max_clip_distances = min(d3d_info->limits.max_clip_distances, 8);
+     d3d_info->limits.sample_count = min(d3d_info->limits.sample_count, 1);
+ 
+     d3d_info->shader_double_precision = false;
+@@ -3086,10 +3087,10 @@
+     gl_info->limits.arb_ps_instructions = 0;
+     gl_info->limits.arb_ps_temps = 0;
+ 
+-    /* WebGL 2 has no user clip distances, and we do not emulate them yet.
+-     * Do not query the desktop enum or advertise planes that cannot render. */
++    /* The optional WebGL extension uses the desktop clip-distance enum.
++     * Without it, retain zero planes instead of advertising a no-op. */
+     gl_max = 0;
+-    if (!wined3d_settings.webgl)
++    if (!wined3d_settings.webgl || gl_info->supported[WEBGL_CLIP_CULL_DISTANCE])
+         gl_info->gl_ops.gl.p_glGetIntegerv(GL_MAX_CLIP_DISTANCES, &gl_max);
+     gl_info->limits.user_clip_distances = min(WINED3D_MAX_CLIP_DISTANCES, gl_max);
+     TRACE("Clip plane support - max planes %d.\n", gl_max);
+diff --git a/dlls/wined3d/wined3d_gl.h b/dlls/wined3d/wined3d_gl.h
+--- a/dlls/wined3d/wined3d_gl.h
++++ b/dlls/wined3d/wined3d_gl.h
+@@ -243,6 +243,7 @@
+     EXT_FLOAT_BLEND,
+     OES_TEXTURE_FLOAT_LINEAR,
+     OES_SAMPLE_VARIABLES,
++    WEBGL_CLIP_CULL_DISTANCE,
+ 
+     WINED3D_GL_EXT_COUNT,
+ };
+diff --git a/dlls/wined3d/glsl_shader.c b/dlls/wined3d/glsl_shader.c
+--- a/dlls/wined3d/glsl_shader.c
++++ b/dlls/wined3d/glsl_shader.c
+@@ -461,6 +461,8 @@
+     if (shader_glsl_use_webgl_glsl_es(gl_info))
+     {
+         shader_addline(buffer, "#version 300 es\n");
++        if (gl_info->supported[WEBGL_CLIP_CULL_DISTANCE])
++            shader_addline(buffer, "#extension GL_ANGLE_clip_cull_distance : require\n");
+         if (sample_mask)
+             shader_addline(buffer, "#extension GL_OES_sample_variables : require\n");
+         shader_addline(buffer, "precision highp float;\n");

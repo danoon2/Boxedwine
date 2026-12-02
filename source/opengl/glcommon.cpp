@@ -779,10 +779,14 @@ static const char* getFilteredExtensionString(KProcess* process) {
     const char* sampleVariablesExt = "GL_OES_sample_variables";
     bool sampleVariables = (!glExt.length() || strstr(glExt.c_str(), sampleVariablesExt))
             && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "OES_sample_variables");
-    thread_local static char* extensionStrings[2] = {};
-    thread_local static U32 extensionCounts[2] = {};
-    char*& ext = extensionStrings[sampleVariables ? 1 : 0];
-    U32& extensionCount = extensionCounts[sampleVariables ? 1 : 0];
+    const char* clipDistanceExt = "GL_WEBGL_clip_cull_distance";
+    bool clipDistance = (!glExt.length() || strstr(glExt.c_str(), clipDistanceExt))
+            && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_clip_cull_distance");
+    unsigned extensionIndex = (sampleVariables ? 1 : 0) | (clipDistance ? 2 : 0);
+    thread_local static char* extensionStrings[4] = {};
+    thread_local static U32 extensionCounts[4] = {};
+    char*& ext = extensionStrings[extensionIndex];
+    U32& extensionCount = extensionCounts[extensionIndex];
 #else
     static char* ext;
     static U32 extensionCount;
@@ -797,6 +801,8 @@ static const char* getFilteredExtensionString(KProcess* process) {
 #ifdef __EMSCRIPTEN__
         if (sampleVariables)
             len += (U32)strlen(sampleVariablesExt) + 1;
+        if (clipDistance)
+            len += (U32)strlen(clipDistanceExt) + 1;
 #endif
         ext = new char[len];
         memset(ext, 0, len);
@@ -852,6 +858,12 @@ static const char* getFilteredExtensionString(KProcess* process) {
         if (ext[0])
             strcat(ext, " ");
         strcat(ext, sampleVariablesExt);
+        extensionCount++;
+    }
+    if (clipDistance && !strstr(ext, clipDistanceExt)) {
+        if (ext[0])
+            strcat(ext, " ");
+        strcat(ext, clipDistanceExt);
         extensionCount++;
     }
 #endif

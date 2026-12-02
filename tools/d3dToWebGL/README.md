@@ -6,6 +6,32 @@ It contains 81 production patches and one separate Wine graphics-test adaptation
 The [v59 inventory](../testing/wine/webgl-patch-inventory-v59.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
 
+Source series [v60](../testing/wine/webgl-test-divergences-v60.json), with its
+[inventory](../testing/wine/webgl-patch-inventory-v60.json), adds conditional
+[user clip distances](webgl-clip-cull-distance-against-wine-11.0.patch). It is
+being qualified for the next filesystem release; published revision 50 still
+uses v59. Boxedwine enables `WEBGL_clip_cull_distance` only when the current
+browser context supports it and the extension filter permits it. Wine then
+uses its existing clip-plane uniforms and shader output with the extension's
+`GL_ANGLE_clip_cull_distance` directive. Without support, Wine retains zero
+advertised planes and rejects unsupported Get/SetClipPlane calls.
+
+The [rendering regression](../testing/wine/tests/d3d9_clip_distances_repro.c)
+passes 725 checks across 24 draws on native Win32/x64 and all four browser
+targets. It covers fixed-function and VS 2.0 shaders with hardware/software
+vertex processing, two planes, reversed/updated equations, and disable/re-enable
+transitions. The old browser runtime/filesystem fails the required capability
+check. The existing [API probe](../testing/wine/tests/d3d9_clip_planes_repro.c)
+also passes with support enabled and with it absent or explicitly filtered.
+No Wine test expectations or demo files are changed. Source and test evidence
+is retained in `tmp/catalog-automation/qualification69/clip69-*-proof.json`.
+
+3DMark05's generic minimum-hardware warning also checks user clip planes;
+its rejection did not mean that shader model 2.0 was unavailable. The conditional
+implementation allows its original image-quality scenes to render in the
+browser. Full demo and release qualification remain separate from these probes.
+See the [WebGL extension specification](https://registry.khronos.org/webgl/extensions/WEBGL_clip_cull_distance/).
+
 Filesystem revision 50 adds
 [framebuffer color readback](webgl-framebuffer-readback-against-wine-11.0.patch).
 It reuses the texture-download conversion for framebuffer downloads, fixing
