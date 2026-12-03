@@ -3514,14 +3514,20 @@ and Mother Nature frames, then exited both the program and the image viewer.
 Earlier runs generated both correct scenes but failed the NVIDIA reference on
 the other GPUs. The candidate adds references captured from those GPUs; its
 new Mother Nature crops cover the textured right bank, excluding variable water
-particles. Existing NVIDIA and browser recordings are unchanged. Linux ARM
-qualification and publication remain pending. Its first ARM trial generated
+particles. Existing NVIDIA and browser recordings are unchanged. The first ARM trial generated
 both original frames and exited the benchmark normally, then failed the first
 image-viewer comparison against the placeholder Intel reference. The reviewed
 Asahi crops differed by three recorder pixels for Wings and one for Nature;
 the scene geometry, materials and lighting were correct. A candidate with those
-two actual Asahi crops is prepared for a fresh replay. Neither script nor demo
-files changed.
+two actual Asahi crops passed a fresh independent replay with the build48 ARM
+runtime and published filesystem53 in 460 seconds. Both phases exited 111 on
+their first attempt, with all ten installer and ten playback checkpoints in
+order. Neither script nor demo files changed. Results, input hashes and original
+phase logs are retained in
+`tmp/catalog-automation/qualification74/native-arm76-3dmark03`. All six physical
+native configurations now have successful trials; publication and current
+browser qualification remain pending. The original FMOD race still excludes
+the two threaded browser modes.
 
 ### Restoring shared browser OpenGL contexts
 
@@ -3884,6 +3890,12 @@ trace confirm that it actually used the requested backend. The benchmark was
 not launched on either unsupported configuration. The results are retained in
 `tmp/catalog-automation/qualification74/vantage-backends76-mac-status.json`.
 
+The corresponding Linux ARM probes completed with both OpenGL and Vulkan:
+D3D10 and exact level 10_0 device creation succeed, and the maximum reported
+level is 11_0. This clears the capability prerequisite for a full Vantage trial;
+it is not a benchmark pass. Results and observed backend functions are retained
+in `tmp/catalog-automation/qualification74/vantage-backends76-arm-status.json`.
+
 These passes do not clear the earlier intermittent local failure: one fresh
 filesystem54 playback stalled in the SystemInfo scan, with guest threads
 waiting on Wine's `loader_section` owned by thread 01ec. The later untraced local
@@ -3958,10 +3970,17 @@ using the exact same earlier runtime and the reviewed Intel profile passed all
 in both phases; both processes exited normally and no dump was produced.
 That pass does not explain or fix the earlier abort. Evidence is retained in
 `tmp/catalog-automation/qualification74/3dmark06-native76-Win64-proof.json`.
-Linux ARM qualification and the intermittent Intel abort remain pending.
-The failed trials are not evidence that the original demo is defective.
-3DMark06 remains outside the published archive and is native-only under the
-requested browser scope.
+A fresh Linux ARM replay with the build48 runtime and filesystem53 passed all
+25 checkpoints on its first attempt in 670 seconds. Its separate
+`native-asahi` profile uses four reviewed scene crops, retaining all original
+actions, UI references and demo files. The prior Mesa-reference control reached
+all fourteen playback UI checkpoints and saved all four scenes, then was stopped
+after its first image mismatch was reviewed; that control was not a pass.
+The independent Asahi replay and its input identities are retained under
+`tmp/catalog-automation/qualification74/native-arm76c-3dmark06`.
+The intermittent Intel abort remains unresolved. The failed trials are not
+evidence that the original demo is defective. Automation76 adds 3DMark06 only
+to native coverage, as requested.
 
 ### Recording corrections: automation75
 
@@ -4000,3 +4019,26 @@ case inventory and stage times were checked against the exact manifest and
 archive, with no missing or unexpected cases. Evidence is in
 `tmp/jenkins-movies-failure/coverage48.json`. The previously documented unrelated
 intermittent issues are not declared fixed by this recording update.
+
+### Native 3DMark06: automation76
+
+`automation76.zip` adds native 3DMark06 automation with seven installer and
+eighteen playback checkpoints, including four original image-quality scenes.
+All six physical native configurations passed fresh install/play without a
+retry: Intel Win32/Win64, Adreno Windows ARM64, Mesa Linux x64, Asahi Linux ARM64,
+and Metal Mac ARM64. Renderer profiles preserve the original actions and use
+reviewed scene crops. The hidden-window sizing fix is required on the headless
+Windows ARM worker. The earlier Intel Win64 abort remains unresolved; a later
+pass does not establish its cause or guarantee it cannot recur.
+
+The archive adds only the new app and its qualification records. Every previous
+app, benchmark, reference image and filesystem53 pin is preserved byte-for-byte.
+The suite now has 53 native apps plus Cinebench (324 cases). Browser coverage
+remains 47 apps and 188 cases; 3DMark06 is explicitly native-only. Full archive
+preparation, browser exclusion, cache reuse, 175 native reference paths, and the
+complete published HTTPS download were verified before updating either runner.
+
+The archive is 3,893,108,301 bytes, SHA-256
+`64d1435a1517000782d661f184a891beda530b6fab2f3a34dd030f73fab7675d`. Qualification is embedded in
+`automation/provenance/catalog76.json`. Full Jenkins verification follows this
+pin update; the private filesystem54 and texgen80 experiments are not included.

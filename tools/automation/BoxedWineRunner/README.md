@@ -14,12 +14,13 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation75.zip`: 52 native app recordings plus the
+The current bundle is `automation76.zip`: 53 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 47 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
 transition problem. vkQuake uses native Vulkan and is native-only. 3DMark05
 checks three original image-quality scenes on native and browser targets.
+3DMark06 checks four original image-quality scenes on native targets only.
 Monkey Island's quit-dialog comparison excludes the animated background.
 MechCommander2 compares the selected unit's name outside the moving health bar.
 Force Commander's Windows ARM recording recovers the pause menu until the

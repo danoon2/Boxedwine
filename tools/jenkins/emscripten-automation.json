@@ -1,11 +1,12 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation75.zip",
-    "size": 3279749316,
-    "sha256": "99988340a2a28b81988acd648a2ab87b7c7d8f96ac4e1996ba6893ebe5243171"
+    "url": "https://boxedwine.org/v2/1/automation76.zip",
+    "size": 3893108301,
+    "sha256": "64d1435a1517000782d661f184a891beda530b6fab2f3a34dd030f73fab7675d"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
+    "3dmark06",
     "alice",
     "aloneinthedark",
     "citiesinmotion",
