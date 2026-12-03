@@ -3778,3 +3778,33 @@ Cinebench and 188 browser cases. Detailed qualification is embedded in
 `automation/provenance/catalog74.json`. Broad Jenkins qualification follows
 publication; the previously documented Tropico and MechCommander2 native
 intermittent failures are not declared fixed by these additions.
+
+### 3DMark Vantage browser capability limit
+
+Vantage is not yet included in the shared automation archive. Its original
+installer and functional GPU/feature benchmark have passed native Win32 and
+Win64 trials; the other native workers still require qualification.
+
+The browser trial reaches the original application's insufficient-hardware
+dialog, which specifically requires DirectX 10. The independent
+[`d3d_feature_levels_probe.c`](../testing/wine/tests/d3d_feature_levels_probe.c)
+confirms the limitation on all four browser targets with the published full
+filesystem 53 and the build 46 browser runtimes. `D3D10CreateDevice` and
+`D3D11CreateDevice` requesting feature level 10_0 return `E_FAIL` (`80004005`);
+allowing lower levels succeeds at 9_3. The same executable on native Win64,
+on the same NVIDIA PC and filesystem 53, creates both requested devices and
+reports a maximum level of 11_0.
+
+This matches the explicit 9_3 ceiling in
+[`webgl-adapter-context-caps-against-wine-11.0.patch`](../d3dToWebGL/webgl-adapter-context-caps-against-wine-11.0.patch).
+Browser Vantage remains unsupported by the current backend. Raising an advertised
+capability or accepting the warning screen would not establish working D3D10.
+No demo files, Wine capabilities or reference images were changed for this check.
+These are capability diagnostics, not successful Vantage automation runs.
+
+Build the probe with
+`i686-w64-mingw32-gcc -O2 -Wall -Wextra d3d_feature_levels_probe.c -o feature-levels.exe -ld3d10 -ld3d11`.
+It prints all three query results and exits normally when the queries finish;
+exit zero alone does not imply D3D10 support. Inputs, results and the original
+application's warning are retained under
+`tmp/catalog-automation/qualification74/vantage-caps`.
