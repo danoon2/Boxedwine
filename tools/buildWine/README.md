@@ -15,8 +15,23 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 52 is published at `/v2/52/`; `/v2/latest`, the native UI catalog,
-web build defaults and automation select this revision. It restores cooperative
+Revision 53 is published at `/v2/53/`; `/v2/latest`, the native UI catalog,
+web build defaults and automation select this revision. Its WebGL shaders emit
+only active clip distances, avoiding varying-slot exhaustion and black Canyon
+water in 3DMark05 on ARM Linux. Only WebGL `wined3d.dll`, `version.txt` and
+`changes.txt` differ from revision 52; regular Wine and all other files and ZIP
+metadata are preserved. The source series is v61.
+
+Both variants pass the 1,655-check, 54-draw clip probe in all four browser modes
+on Windows, Linux x64, Mac and ARM Linux (32 runs). Packaged 3DMark05 passes all
+four full-filesystem modes plus web JIT on Windows, Linux x64 and Mac, and
+full/web JIT on ARM (17 runs). ARM also passed all four modes with the identical
+new DLL before packaging. Filesystem smoke tests, 62 native UI checks, builder
+tests and Java runner regressions pass. Broad Jenkins qualification follows the
+new pins. Source, build and validation records are retained in
+`tmp/filesystem-v53-release`.
+
+Revision 52 remains available at `/v2/52/`. It restores cooperative
 Win16 message scheduling for busy timer/paint queues, fixing Monkey Island's
 original InstallShield cleanup helper starving another installer task. It also
 includes the conditional WebGL clip-distance support from unpublished candidate
@@ -334,13 +349,13 @@ then run under Wine with `WINE_D3D_CONFIG=renderer=gdi`. It must print
 `DDRAW_FLIP_PASS`; the unpatched Wine 11 build faults during the first iteration.
 The separate PE32 WineD3D in `C:/webgl` includes the same lifetime fix, pinned by
 [`webgl_filesystems.json`](webgl_filesystems.json) and the
-[v60 patch manifest](../testing/wine/webgl-test-divergences-v60.json). To test that
+[v61 patch manifest](../testing/wine/webgl-test-divergences-v61.json). To test that
 copy, place the probe in `C:/webgl` and set `WINEDLLOVERRIDES=ddraw,wined3d=n`.
 Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v52` and `web-v52` profiles. The complete filesystem is
+archives in its `full-v53` and `web-v53` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

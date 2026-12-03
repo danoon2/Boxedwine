@@ -79,10 +79,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The native UI catalog selects Wine 11.0 V52 at `/v2/52/`. The tested artifacts
-and publication receipts are in `tmp/filesystem-v52-release`. This update fixes
-Win16 timer/paint message starvation and adds conditional WebGL clip distances.
-Other runtime payloads from V50 are preserved. The package
+The native UI catalog selects Wine 11.0 V53 at `/v2/53/`. The tested artifacts
+and publication receipts are in `tmp/filesystem-v53-release`. This update limits
+WebGL clip outputs to active planes to avoid shader varying exhaustion.
+Regular Wine and other runtime payloads from V52 are preserved. The package
 requires the X11 pointer-grab ownership fix in `51672e67e` or later. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,
 and version selection, ZIP import and trial-copy controls and guidance are hidden.

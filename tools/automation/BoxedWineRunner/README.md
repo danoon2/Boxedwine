@@ -14,11 +14,12 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation73.zip`: 50 native app recordings plus the
-separate native Cinebench benchmark. Browser automation covers 46 apps. Alice,
+The current bundle is `automation74.zip`: 52 native app recordings plus the
+separate native Cinebench benchmark. Browser automation covers 47 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
-transition problem.
+transition problem. vkQuake uses native Vulkan and is native-only. 3DMark05
+checks three original image-quality scenes on native and browser targets.
 Monkey Island's quit-dialog comparison excludes the animated background.
 MechCommander2 compares the selected unit's name outside the moving health bar.
 Force Commander's Windows ARM recording recovers the pause menu until the
@@ -29,7 +30,7 @@ Wine audio device during automation; its original mixer scheduling issue
 remains unresolved. MechWarrior3 waits for the pilot-entry dialog, and its
 Adreno recording realigns the relative cursor before leaving the mission.
 WinTrek recovers the briefing dismissal. All original demo files are retained.
-Jenkins downloads Wine filesystem revision 52 independently of this asset bundle.
+Jenkins downloads Wine filesystem revision 53 independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 
@@ -51,8 +52,10 @@ that dependency before linking and signs the bundled library with the app.
 Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
 `native-nvidia` before the filesystem argument to select the packaged
 `profiles/<name>/play` recording. NVIDIA is the local default. Jenkins explicitly
-selects Intel for Windows x86/x64 and Linux x64, Adreno for Windows ARM64, and
-Asahi for Linux ARM64. macOS selects `native-metal,native-asahi`: a dedicated
+selects Intel for Windows x86/x64, Adreno for Windows ARM64, and Asahi for
+Linux ARM64. Linux x64 selects `native-mesa,native-intel`, using a dedicated
+Mesa profile when supplied and retaining Intel fallback for existing demos.
+macOS selects `native-metal,native-asahi`: a dedicated
 Metal profile when the app provides one, otherwise its qualified shared Asahi
 profile. Comma-separated profiles are tried in order. Once a profile directory
 is selected, a missing phase fails instead of mixing recordings across profiles.

@@ -1,15 +1,16 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation73.zip",
-    "size": 2958558199,
-    "sha256": "ef64e7a0bab134880734dcce11d618f083377af836188c5097d18efb74b4cd05"
+    "url": "https://boxedwine.org/v2/1/automation74.zip",
+    "size": 3279733700,
+    "sha256": "af855890dada5a908369516aa0c4b12012d3be8c14445ea92ff280a864d9d51c"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
     "alice",
     "aloneinthedark",
     "citiesinmotion",
-    "mechcommander2"
+    "mechcommander2",
+    "vkquake"
   ],
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
@@ -130,9 +131,24 @@
         "darwin-arm64": "webgl",
         "win32": "webgl"
       }
+    },
+    "3dmark05": {
+      "graphics": "opengl",
+      "timeout": 1800,
+      "higher_renderer_memory_limit": true,
+      "sequential_labels": [
+        "linuxArm64"
+      ],
+      "profiles": {
+        "win32": "webgl",
+        "linux-x86_64": "webgl-mesa",
+        "linux-aarch64": "webgl-asahi",
+        "darwin-arm64": "webgl-metal"
+      }
     }
   },
   "apps": [
+    "3dmark05",
     "abiword",
     "aoe",
     "bang",

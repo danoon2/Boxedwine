@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v52-win16-yield-20261203",
+  "manifest_id": "wine11-webgl-filesystems-v53-active-clip-planes-20261203",
   "wine_version": "11.0",
   "build_date": "2026-12-03",
   "source_date_epoch": 1768319767,
   "wine_source_commit": "db11d0fe6a169c457e23d007e20404643d067aa8",
   "patch_manifest": {
-    "path": "tools/testing/wine/webgl-test-divergences-v60.json",
-    "sha256": "712222a6396314e4ffcfd86f188602d9c959a8476529467aa8acbe5780286bbb"
+    "path": "tools/testing/wine/webgl-test-divergences-v61.json",
+    "sha256": "88bade0fdb780604b4a27dc08a90aad31a28a37a475df5d1665230e2fce89bac"
   },
   "webgl_directory": "home/username/.wine/drive_c/webgl",
   "dlls": {
@@ -63,7 +63,7 @@
     },
     "wined3d.dll": {
       "size": 3999667,
-      "sha256": "b1aeba4775c3813b091441d9706a47e6ea56e6716ff87412d92e6349f497b377",
+      "sha256": "9a95c3a3d94c120158b3ebf4fd17674215d22534e46c5b40856019e79e1c363a",
       "required_imports": [
         "opengl32.dll"
       ]
@@ -118,21 +118,21 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v52": {
+    "full-v53": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "52",
+      "filesystem_version": "53",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216616893,
-      "sha256": "64e298bf35c734304d7b620de40318b7d419fd3167c4a4843502f441bf4f71f5"
+      "size": 216617163,
+      "sha256": "81007855000d34d5d957e8f40b3baecf84f5216f193b50b5d60f33cb6fe2c0df"
     },
-    "web-v52": {
+    "web-v53": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "52",
+      "filesystem_version": "53",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96634327,
-      "sha256": "468098b2c4c5e025f9faee2fd80b37b263a46431bd399dbcd2a98e4061968a33"
+      "size": 96634601,
+      "sha256": "a0028d8233b76a99004c62ebb989380c48ebfb36597a2f71a95e63b7863468de"
     }
   }
 }

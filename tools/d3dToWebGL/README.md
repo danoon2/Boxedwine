@@ -1,12 +1,12 @@
 # Wine 11 DirectX-to-WebGL patch series
 
 The current filesystem release source series is pinned by
-[`webgl-test-divergences-v60.json`](../testing/wine/webgl-test-divergences-v60.json).
-It contains 82 production patches and one separate Wine graphics-test adaptation.
-The [v60 inventory](../testing/wine/webgl-patch-inventory-v60.json) records the ordered
+[`webgl-test-divergences-v61.json`](../testing/wine/webgl-test-divergences-v61.json).
+It contains 83 production patches and one separate Wine graphics-test adaptation.
+The [v61 inventory](../testing/wine/webgl-patch-inventory-v61.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
 
-Candidate source series [v61](../testing/wine/webgl-test-divergences-v61.json)
+Published source series [v61](../testing/wine/webgl-test-divergences-v61.json)
 and its [inventory](../testing/wine/webgl-patch-inventory-v61.json) add
 [active clip-plane variants](webgl-active-clip-planes-against-wine-11.0.patch).
 Wine previously emitted all eight clip distances whenever any plane was enabled.
@@ -23,8 +23,11 @@ hardware/software vertex processing, changing nonzero masks, and sparse plane 5.
 It passes all four browser modes on Windows and ARM Linux. The old DLL fails
 176 assertions on ARM in the same probe. A disabled-extension control passes
 on Windows. Evidence is in `tmp/catalog-automation/qualification73/clip73-arm`
-and `clip73-local`; candidate filesystem 53 is still being qualified and is
-not published. Released filesystem 52 remains pinned to v60.
+and `clip73-local`. Published filesystem 53 passes the packaged probe on
+Windows, Linux x64, Mac and ARM Linux in all four modes with both full/web ZIPs.
+Seventeen final packaged 3DMark05 runs pass as recorded in
+`tmp/filesystem-v53-release`; full Jenkins qualification follows the new pins.
+Previously published filesystem 52 retains v60.
 
 Source series [v60](../testing/wine/webgl-test-divergences-v60.json), with its
 [inventory](../testing/wine/webgl-patch-inventory-v60.json), adds conditional
