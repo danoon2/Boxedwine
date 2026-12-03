@@ -25,6 +25,17 @@ matches the shared archive exactly, then creates overlays only for `apps`.
 Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
+Browser apps default to all four targets. An app can specify a nonempty, unique
+`targets` list under `app_settings`, such as `["st", "jit"]`, when a documented
+compatibility limitation excludes other modes. Jenkins restores and runs only
+those targets, keeping the demo on one worker and respecting its existing
+parallel/sequential policy. Invalid, duplicate or empty target lists fail.
+The command-line runner follows the same selection for batch runs and records
+excluded combinations in `inputs.json`; they are not successful JUnit cases.
+An explicitly requested disabled `--app`/`--target` combination fails before
+preparing assets or launching a browser. Asset preparation itself remains shared
+by all targets.
+
 The `graphics=opengl` setting selects the test's graphics backend, not the
 original game's API. Direct3D games such as Thief use WineD3D's WebGL path in
 the browser and remain eligible for all four targets. Games that require native

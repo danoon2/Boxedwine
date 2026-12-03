@@ -19,6 +19,71 @@ import run_emscripten_automation as runner
 
 
 class AutomationTests(unittest.TestCase):
+    def test_target_selection_requires_a_nonempty_unique_known_list(self):
+        self.assertEqual(runner.app_targets({}, 'app'), ['st', 'mt', 'jit', 'mtjit'])
+        manifest = dict(app_settings={'app': dict(targets=['jit', 'st'])})
+        self.assertEqual(runner.app_targets(manifest, 'app'), ['st', 'jit'])
+        for invalid in (None, [], 'st', ['unknown'], ['st', 'st'], [True], [['st']]):
+            manifest['app_settings']['app']['targets'] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'targets must be'):
+                runner.app_targets(manifest, 'app')
+
+    def test_cli_runs_only_enabled_combinations_and_records_exclusions(self):
+        manifest = dict(apps=['limited', 'full'], app_settings={'limited': dict(targets=['st', 'jit'])})
+        scenarios = [
+            ([], {('st', 'limited'), ('jit', 'limited'), *[(t, 'full') for t in runner.TARGETS]}, 2),
+            (['--app', 'limited'], {('st', 'limited'), ('jit', 'limited')}, 2),
+            (['--target', 'mt'], {('mt', 'full')}, 1),
+            (['--target', 'jit', '--target', 'jit'], {('jit', 'limited'), ('jit', 'full')}, 0),
+        ]
+        for arguments, expected, excluded_count in scenarios:
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as directory:
+                repo = Path(directory)
+                for name in runner.TARGETS.values():
+                    build = repo / 'project/emscripten/Build' / name
+                    build.mkdir(parents=True)
+                    for filename in ('boxedwine.js', 'boxedwine.wasm', 'boxedwine-shell.js'):
+                        (build / filename).write_bytes(b'fixture')
+                output = repo / 'output'
+                with patch.object(runner.sys, 'argv', ['runner', '--output', str(output), *arguments]), \
+                        patch.object(runner, 'load_manifest', return_value=manifest), \
+                        patch.object(runner, 'REPO', repo), \
+                        patch.object(runner, 'prepare', return_value={app: [] for app in manifest['apps']}), \
+                        patch.object(runner, 'find_chrome', return_value=Path('chrome')), \
+                        patch.object(runner, 'run_app', return_value=dict(passed=True, attempts=[])) as run:
+                    self.assertEqual(runner.main(), 0)
+                results = json.loads((output / 'results.json').read_text())
+                self.assertEqual({(r['target'], r['app']) for r in results}, expected)
+                self.assertEqual(run.call_count, len(expected))
+                inputs = json.loads((output / 'inputs.json').read_text())
+                self.assertEqual(len(inputs['excluded_cases']), excluded_count)
+                self.assertEqual(set(inputs['builds']), {target for target, app in expected})
+                # Exclusions are input records, never successful JUnit cases.
+                suite = runner.ET.parse(output / 'junit.xml').getroot()
+                self.assertEqual(int(suite.attrib['tests']), len(expected))
+                self.assertEqual({(case.attrib['classname'], case.attrib['name']) for case in suite}, expected)
+
+    def test_cli_rejects_explicit_disabled_case_and_empty_selection_before_preparation(self):
+        manifest = dict(apps=['limited'], app_settings={'limited': dict(targets=['st', 'jit'])})
+        for arguments in (['--app', 'limited', '--target', 'mt'], ['--target', 'mt']):
+            with self.subTest(arguments=arguments), \
+                    patch.object(runner.sys, 'argv', ['runner', '--output', 'unused', *arguments]), \
+                    patch.object(runner, 'load_manifest', return_value=manifest), \
+                    patch.object(runner, 'prepare') as prepare, \
+                    patch.object(runner, 'run_app') as run, \
+                    patch.object(runner.sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit) as error:
+                runner.main()
+            self.assertEqual(error.exception.code, 2)
+            prepare.assert_not_called()
+            run.assert_not_called()
+        with patch.object(runner.sys, 'argv', ['runner', '--prepare-only', '--app', 'limited', '--target', 'mt']), \
+                patch.object(runner, 'load_manifest', return_value=manifest), \
+                patch.object(runner, 'prepare', return_value={'limited': []}) as prepare, \
+                patch.object(runner, 'run_app') as run:
+            self.assertEqual(runner.main(), 0)
+        prepare.assert_called_once()
+        run.assert_not_called()
+
     def test_shared_archive_prepares_browser_apps_and_excludes_native_only_apps(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)

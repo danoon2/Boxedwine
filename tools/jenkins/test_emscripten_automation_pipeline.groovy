@@ -1,18 +1,35 @@
 // Exercise the real Jenkinsfile helper without a controller, browsers, or network.
 // Usage: groovy tools/jenkins/test_emscripten_automation_pipeline.groovy [Jenkinsfile]
 import groovy.json.JsonSlurper
+import groovy.json.JsonOutput
 
 def jenkinsfile = new File(args ? args[0] : 'Jenkinsfile')
-def manifest = new JsonSlurper().parse(new File(jenkinsfile.parentFile ?: new File('.'),
+def baseManifest = new JsonSlurper().parse(new File(jenkinsfile.parentFile ?: new File('.'),
                                               'tools/jenkins/emscripten-automation.json'))
 def targets = ['st', 'mt', 'jit', 'mtjit']
-def appCount = manifest.apps.size()
-def expected = targets.collectMany { target -> manifest.apps.collect { app -> "${target}/${app}".toString() } } as Set
-assert appCount > 0 && expected.size() == targets.size() * appCount
+def appCount = baseManifest.apps.size()
+assert appCount > 0
 def declaration = jenkinsfile.text.split("stage \\('Emscripten App Automation'\\)")[1].split("stage \\('Linux ")[0]
 assert declaration.contains('agent none')
 
-['success', 'app failure', 'restore failure', 'prepare failure', 'user abort'].each { scenario ->
+def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets': ['st', 'st'],
+                       'invalid unknown targets': ['other'], 'invalid null targets': null,
+                       'invalid string targets': 'st']
+(['success', 'app failure', 'restore failure', 'prepare failure', 'user abort', 'selective targets'] +
+ invalidSettings.keySet()).each { scenario ->
+    def manifest = new JsonSlurper().parseText(JsonOutput.toJson(baseManifest))
+    boolean invalid = invalidSettings.containsKey(scenario)
+    if (scenario == 'selective targets' || invalid) {
+        manifest.app_settings.abiword = [targets: invalid ? invalidSettings[scenario] : ['jit', 'st']]
+        if (!invalid) manifest.app_settings.norse = [targets: ['mtjit']]
+    }
+    def selectedTargets = { app ->
+        def requested = manifest.app_settings?.get(app)?.targets ?: targets
+        targets.findAll { requested.contains(it) }
+    }
+    def expected = invalid ? [] as Set : manifest.apps.collectMany { app ->
+        selectedTargets(app).collect { target -> "${target}/${app}".toString() }
+    } as Set
     def environment = [WORKSPACE: '/workspace with spaces', BUILD_NUMBER: '42']
     def workers = ['Linux x64', 'Linux Arm64 M1', 'Mac M4']
     def stashes = [:]
@@ -68,9 +85,9 @@ assert declaration.contains('agent none')
                 dispatched = true
             } else {
                 assert nodeDepth == 1 && prepared
-                assert restored == ['emscripten-app-harness'] + targets.collect { "emscripten-app-${it}".toString() }
                 def app = stageName.split(' / ')[1]
-                assert branches.keySet() == targets.collect { "Emscripten ${it} / ${app}".toString() } as Set
+                assert restored == ['emscripten-app-harness'] + selectedTargets(app).collect { "emscripten-app-${it}".toString() }
+                assert branches.keySet() == selectedTargets(app).collect { "Emscripten ${it} / ${app}".toString() } as Set
                 assert !(manifest.app_settings?.get(app)?.sequential_labels ?: []).any { environment.NODE_LABELS.split(' ').contains(it) }
                 parallelApps << app
                 groups++
@@ -114,7 +131,7 @@ assert declaration.contains('agent none')
             assert nodeDepth == 1
             if (command.contains('--prepare-only')) {
                 assert !prepared && command.contains('--reuse-prepared')
-                assert restored.size() == 5
+                assert restored.size() == 1 + selectedTargets(stageName.split(' / ')[1]).size()
                 preparations++
                 if (scenario == 'prepare failure' && stageName == 'Emscripten / daytona') {
                     throw new IOException('Fixture failed preparation')
@@ -139,14 +156,26 @@ assert declaration.contains('agent none')
             assert options.catchInterruptions == false
             try { body() } catch (IOException error) { failures++ }
         },
+        error: { message -> throw new IllegalArgumentException(message.toString()) },
         archiveArtifacts: { options -> archives << options.artifacts.toString() },
         junit: { options -> junitReports << options.testResults.toString() },
     ])
     def pipeline = new GroovyShell(binding).parse(jenkinsfile)
     boolean aborted = false
+    boolean invalidRejected = false
     try { pipeline.runDistributedEmscriptenAutomation() }
     catch (InterruptedException error) { assert scenario == 'user abort'; aborted = true }
+    catch (IllegalArgumentException error) {
+        assert invalid && error.message.contains('abiword: targets must be a nonempty list of unique')
+        invalidRejected = true
+    }
     assert nodeDepth == 0
+    if (invalid) {
+        assert invalidRejected && !dispatched && allocations == 0 && stashes.isEmpty()
+        assert runs.isEmpty() && archives.isEmpty() && junitReports.isEmpty()
+        println "PASS: ${scenario}"
+        return
+    }
     assert stashes.size() == 5
     assert stashes['emscripten-app-harness'].contains('webgl_build_identity.py')
     assert stashes.values().every { !it.contains('automation-assets') && !it.contains('filesystem.zip') }
@@ -163,14 +192,14 @@ assert declaration.contains('agent none')
         assert archives.size() == expectedRuns.size() && junitReports.size() == expectedRuns.size()
         assert (archives as Set).size() == expectedRuns.size() && (junitReports as Set).size() == expectedRuns.size()
         manifest.apps.findAll { !setupFailed || it != 'daytona' }.each { app ->
-            assert targets.collect { caseWorkers["${it}/${app}".toString()] }.toSet().size() == 1
+            assert selectedTargets(app).collect { caseWorkers["${it}/${app}".toString()] }.toSet().size() == 1
             if (app == 'firefight') assert caseWorkers['st/firefight'] != 'Linux Arm64 M1'
             if (app == 'movies') assert caseWorkers['st/movies'] == 'Linux Arm64 M1'
-            def labels = workerLabels[caseWorkers["st/${app}".toString()]].split(' ')
+            def labels = workerLabels[caseWorkers["${selectedTargets(app)[0]}/${app}".toString()]].split(' ')
             def serial = (manifest.app_settings?.get(app)?.sequential_labels ?: []).any { labels.contains(it) }
             assert parallelApps.contains(app) == !serial
         }
-        assert failures == (scenario == 'success' ? 0 : 1)
+        assert failures == (scenario in ['success', 'selective targets'] ? 0 : 1)
     }
     println "PASS: ${scenario}"
 }

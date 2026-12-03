@@ -189,6 +189,7 @@ void runDistributedEmscriptenAutomation() {
     def apps = []
     def agentLabels = [:]
     def appSettings = [:]
+    def appTargets = [:]
     // Compile once, then release this executor so it can also take queued tests.
     node('emscripten && linux64') {
         ws("${env.WORKSPACE}@EmscriptenAppBuild") {
@@ -209,6 +210,16 @@ void runDistributedEmscriptenAutomation() {
                 apps = manifest.apps
                 agentLabels = manifest.agent_labels ?: [:]
                 appSettings = manifest.app_settings ?: [:]
+                apps.each { app ->
+                    def settings = appSettings[app] ?: [:]
+                    def requested = settings.containsKey('targets') ? settings.targets : targets.keySet().toList()
+                    if (!(requested instanceof List) || requested.isEmpty() ||
+                        requested.any { !(it instanceof String) || !targets.containsKey(it) } ||
+                        requested.toSet().size() != requested.size()) {
+                        error("${app}: targets must be a nonempty list of unique st, mt, jit or mtjit names")
+                    }
+                    appTargets[app.toString()] = targets.findAll { target, buildDir -> requested.contains(target) }
+                }
                 stash name: 'emscripten-app-harness', includes: [
                     'tools/jenkins/run_emscripten_automation.py',
                     'tools/jenkins/emscripten-automation-client.js',
@@ -229,20 +240,21 @@ void runDistributedEmscriptenAutomation() {
     def demos = [:]
     apps.each { app ->
         def caseApp = app.toString()
+        def caseTargets = appTargets[caseApp]
         def demoName = "Emscripten / ${caseApp}".toString()
         demos[demoName] = {
             stage(demoName) {
                 // Preparation failures must not cancel other queued demos.
                 catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
                     // One executor reserves this machine for the entire demo.
-                    // Its four target branches share this node, with no further
+                    // Its enabled target branches share this node, with no further
                     // executor requests that could deadlock a one-executor agent.
                     // Memory-heavy demos may serialize their targets on selected
                     // workers while retaining one executor for the whole group.
                     node(agentLabels[caseApp] ?: 'emscripten') {
                         ws("${env.WORKSPACE}@EmscriptenApps") {
                             unstash 'emscripten-app-harness'
-                            targets.each { target, buildDir ->
+                            caseTargets.each { target, buildDir ->
                                 unstash "emscripten-app-${target}"
                             }
                             // Complete all shared writes before starting browsers.
@@ -252,7 +264,7 @@ void runDistributedEmscriptenAutomation() {
                                 python3 tools/jenkins/run_emscripten_automation.py --reuse-prepared --prepare-only
                             '''
                             def cases = [:]
-                            targets.each { target, buildDir ->
+                            caseTargets.each { target, buildDir ->
                                 def caseTarget = target.toString()
                                 def caseName = "Emscripten ${caseTarget} / ${caseApp}".toString()
                                 def results = "project/emscripten/automation-results/${env.BUILD_NUMBER}/${caseTarget}/${caseApp}".toString()

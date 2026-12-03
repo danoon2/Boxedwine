@@ -37,6 +37,15 @@ PHASES = ('Install', 'Install2', 'Play')
 PROFILE_CLEANUP_TIMEOUT_SECONDS = 30
 
 
+def app_targets(manifest, app):
+    requested = manifest.get('app_settings', {}).get(app, {}).get('targets', list(TARGETS))
+    if (not isinstance(requested, list) or not requested
+            or any(not isinstance(target, str) or target not in TARGETS for target in requested)
+            or len(set(requested)) != len(requested)):
+        raise ValueError(f'{app}: targets must be a nonempty list of unique st, mt, jit or mtjit names')
+    return [target for target in TARGETS if target in requested]
+
+
 def graphics_profile(settings):
     profiles = settings.get('profiles', {})
     if not profiles:
@@ -160,6 +169,7 @@ def prepare(cache, manifest):
             raise ValueError('asset suite differs from the pinned app list')
         registry = automation_registry(root.read('home/username/.wine/user.reg'))
         for app in apps:
+            app_targets(manifest, app)
             prefix = f'automation/scripts/{app}/'
             settings = manifest.get('app_settings', {}).get(app, {})
             graphics = settings.get('graphics', 'gdi')
@@ -536,6 +546,17 @@ def main():
         parser.error('unknown app')
     if args.retries < 1 or (args.timeout is not None and args.timeout < 1):
         parser.error('retries and timeout must be positive')
+    supported = {app: app_targets(manifest, app) for app in apps}
+    selected_targets = list(dict.fromkeys(args.target or TARGETS))
+    requested = [(target, app) for target in selected_targets for app in args.app or apps]
+    excluded = [dict(target=target, app=app, reason='not enabled in app_settings.targets')
+                for target, app in requested if target not in supported[app]]
+    if not args.prepare_only and args.app and args.target and excluded:
+        parser.error('disabled app/target combination: ' + ', '.join(
+            f"{case['target']}/{case['app']}" for case in excluded))
+    cases = [(target, app) for target, app in requested if target in supported[app]]
+    if not args.prepare_only and not cases:
+        parser.error('no enabled app/target combinations')
     prepare_assets = read_prepared if args.prepared else reuse_prepared if args.reuse_prepared else prepare
     launches = prepare_assets(args.cache.resolve(), manifest)
     if args.prepare_only:
@@ -545,20 +566,22 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     chrome = find_chrome(args.chrome)
-    builds = {target: REPO / 'project/emscripten/Build' / TARGETS[target] for target in args.target or TARGETS}
+    builds = {target: REPO / 'project/emscripten/Build' / TARGETS[target]
+              for target in selected_targets if any(case[0] == target for case in cases)}
     inputs = dict(manifest=manifest, chrome=str(chrome), builds={
         target: {name: digest(build / name) for name in ('boxedwine.js', 'boxedwine.wasm', 'boxedwine-shell.js')}
         for target, build in builds.items()
-    })
+    }, excluded_cases=excluded)
     inputs['harness'] = {path.name: digest(path) for path in (Path(__file__), HERE / 'emscripten-automation-client.js')}
     (output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
     results = []
-    for target, build in builds.items():
-        for app in args.app or apps:
-            result = run_app(chrome, build, args.cache.resolve(), app, launches[app], output / target / app,
-                             args.port, args.timeout or manifest.get('app_settings', {}).get(app, {}).get('timeout', 900), args.retries)
-            results.append(dict(target=target, app=app, **result))
-            write_results(output, results)
+    for case in excluded:
+        print(f"Excluded {case['target']}/{case['app']}: {case['reason']}", flush=True)
+    for target, app in cases:
+        result = run_app(chrome, builds[target], args.cache.resolve(), app, launches[app], output / target / app,
+                         args.port, args.timeout or manifest.get('app_settings', {}).get(app, {}).get('timeout', 900), args.retries)
+        results.append(dict(target=target, app=app, **result))
+        write_results(output, results)
     return 0 if all(result['passed'] for result in results) else 1
 
 
