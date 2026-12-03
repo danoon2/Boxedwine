@@ -97,11 +97,16 @@ public class RunnerTests {
     }
 
     private static String run(Path fixture, Path jar, Path executable, int expected, String... options) throws Exception {
+        return runWithExtra(fixture, jar, executable, expected, java.util.Collections.emptyList(), options);
+    }
+
+    private static String runWithExtra(Path fixture, Path jar, Path executable, int expected, List<String> extra, String... options) throws Exception {
         Path log = fixture.resolve("runner.log");
         String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
         List<String> command = new java.util.ArrayList<>(Arrays.asList(java, "-Xmx32m", "-Dboxedwine.runner.timeout.seconds=1", "-jar", jar.toString()));
         command.addAll(Arrays.asList(options));
         command.addAll(Arrays.asList(fixture.resolve("unused.zip").toString(), fixture.resolve("scripts").toString(), executable.toString()));
+        command.addAll(extra);
         Process process = new ProcessBuilder(command)
                 .directory(fixture.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
@@ -148,6 +153,27 @@ public class RunnerTests {
         for (String invalid : Arrays.asList("native-metal,", ",native-asahi", "native-metal,,native-asahi", "native-metal,../outside")) {
             output = run(profiles, jar, executable, 1, "-graphics-profile", invalid);
             check(output.contains("Invalid graphics profile"), "invalid profile list accepted: " + invalid);
+        }
+
+        Path vulkan = fixture(root, "vulkan-options");
+        Path vulkanApp = vulkan.resolve("scripts/app");
+        Files.write(vulkanApp.resolve("automation.properties"), Arrays.asList("graphics=vulkan"), StandardCharsets.UTF_8);
+        Path vulkanProfile = Files.createDirectories(vulkanApp.resolve("profiles/native-nvidia/play"));
+        Files.write(vulkanProfile.resolve("script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+        Path gdiRegistry = vulkan.resolve("gdi.reg");
+        Files.write(gdiRegistry, Arrays.asList("GDI settings must not reach Vulkan apps"), StandardCharsets.UTF_8);
+        // Check during the child process: a successful run removes its writable root.
+        Files.write(executable, Arrays.asList("#!/bin/sh",
+                "test ! -f '" + vulkanApp.resolve("root").resolve(PrepareFilesystem.USER_REG) + "' || exit 1",
+                "echo 'script: success'", "exit 111"), StandardCharsets.UTF_8);
+        output = runWithExtra(vulkan, jar, executable, 0, Arrays.asList("-nosound", "-novideo", "-hideWindow"), "-user-reg", gdiRegistry.toString());
+        check(output.contains("OK     app"), "Vulkan profile did not run");
+        try (Stream<Path> runs = Files.list(vulkan.resolve("automation-results"))) {
+            Path command = runs.findFirst().get().resolve("app/attempt-1/play/command.txt");
+            String arguments = new String(Files.readAllBytes(command), StandardCharsets.UTF_8);
+            check(arguments.contains("profiles/native-nvidia/play"), "Vulkan used wrong recording");
+            check(arguments.split("-hideWindow", -1).length == 2 && !arguments.contains("-novideo"), "Vulkan did not use one hidden native window option");
+            check(arguments.contains("-nosound"), "Vulkan lost an unrelated runtime option");
         }
 
         Path retry = fixture(root, "retries");

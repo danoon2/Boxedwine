@@ -71,7 +71,7 @@ public class Main {
             }
         }
         String graphics = settings.getProperty("graphics", "gdi");
-        if (!graphics.equals("gdi") && !graphics.equals("opengl")) {
+        if (!graphics.equals("gdi") && !graphics.equals("opengl") && !graphics.equals("vulkan")) {
             throw new IOException("Unknown automation graphics mode: " + graphics);
         }
         return settings;
@@ -89,7 +89,7 @@ public class Main {
     }
 
     static String recordingDirectory(String directory, String phase, Properties settings) throws IOException {
-        if (!settings.getProperty("graphics", "gdi").equals("opengl")) return phase;
+        if (settings.getProperty("graphics", "gdi").equals("gdi")) return phase;
         for (String profile : graphicsProfile.split(",")) {
             Path profileDirectory = Paths.get(directory, "profiles", profile);
             if (!Files.exists(profileDirectory)) continue;
@@ -160,7 +160,7 @@ public class Main {
 
     public static void runBoxedWine(String name, String directory, String scriptDir, String[] parts, Results results) throws IOException {
         Properties settings = appSettings(directory);
-        boolean openGl = settings.getProperty("graphics", "gdi").equals("opengl");
+        boolean nativeGraphics = !settings.getProperty("graphics", "gdi").equals("gdi");
         results.exitCode = 1;
         results.scriptFinished = false;
         results.output.clear();
@@ -192,9 +192,9 @@ public class Main {
         }
         for (int i=0;i<extraCommands.size();i++) {
             String option = extraCommands.elementAt(i);
-            if (!openGl || (!option.equals("-novideo") && !option.equals("-hideWindow"))) commands.add(option);
+            if (!nativeGraphics || (!option.equals("-novideo") && !option.equals("-hideWindow"))) commands.add(option);
         }
-        if (openGl) commands.add("-hideWindow");
+        if (nativeGraphics) commands.add("-hideWindow");
         commands.add("/bin/wine");
         commands.add(parts[1]);
         if (lastIndex > 1) {
@@ -315,7 +315,7 @@ public class Main {
             deleteDir(rootPath);
         }
         rootPath.mkdir();
-        if (userRegistry != null && !settings.getProperty("graphics", "gdi").equals("opengl")) {
+        if (userRegistry != null && settings.getProperty("graphics", "gdi").equals("gdi")) {
             Path registry = rootPath.toPath().resolve(PrepareFilesystem.USER_REG);
             Files.createDirectories(registry.getParent());
             Files.copy(userRegistry, registry, REPLACE_EXISTING);

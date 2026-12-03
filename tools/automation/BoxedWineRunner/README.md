@@ -27,13 +27,17 @@ Jenkins downloads Wine filesystem revision 50 independently of this asset bundle
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 
-## OpenGL recordings
+## Native graphics recordings
 
 `automation51.zip` adds Movies. Its `automation.properties` selects
 `graphics=opengl` and `overlay=files/game.zip`. The runner mounts that unchanged
 installed overlay, retains the pinned filesystem's original GL settings instead
 of copying the GDI test registry, and uses a hidden window for native OpenGL.
 Each attempt still receives a fresh writable root.
+
+Vulkan recordings select `graphics=vulkan`. They use the same hidden-window,
+original-registry and explicit profile handling as OpenGL recordings. Vulkan
+apps require a native Vulkan driver; this mode does not enable browser support.
 
 Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
 `native-nvidia` before the filesystem argument to select the packaged
