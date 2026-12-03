@@ -113,6 +113,18 @@ class AutomationTests(unittest.TestCase):
                 # The shell reads this delimiter before URL decoding values.
                 self.assertIn('em-env=%22BOXEDWINE_WEBGL_THREAD_CANVAS:0%22', server.launch_url)
 
+    def test_pthread_runtime_retains_worker_error_stacks(self):
+        with self.phase_server() as (server, base, origin):
+            runtime = b'var Module = {};\n// original runtime bytes\n'
+            (base / 'boxedwine.js').write_bytes(runtime)
+            with urlopen(origin + '/boxedwine.js?worker=1', timeout=5) as response:
+                body = response.read()
+                self.assertEqual(int(response.headers['Content-Length']), len(body))
+                self.assertIn('javascript', response.headers['Content-Type'])
+            self.assertTrue(body.endswith(runtime))
+            self.assertIn(b'BOXEDWINE_WORKER_ERROR', body[:-len(runtime)])
+            self.assertEqual((base / 'boxedwine.js').read_bytes(), runtime)
+
     def test_next_phase_is_not_visible_until_client_and_url_are_ready(self):
         with self.phase_server() as (server, base, origin), ThreadPoolExecutor() as pool:
             old_token, old_url = server.token, server.launch_url

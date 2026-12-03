@@ -27,7 +27,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / 'tools/testing/wine'))
-from wineGraphicsBrowser import find_chrome, build_chrome_command, _terminate_process_tree
+from wineGraphicsBrowser import find_chrome, build_chrome_command, _terminate_process_tree, _worker_error_observer_script
 
 TARGETS = {
     'st': 'Automation', 'mt': 'AutomationMultiThreaded',
@@ -299,7 +299,20 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == '/boxedwine-shell.js':
+        if path == '/boxedwine.js':
+            file = self.server.build / 'boxedwine.js'
+            if not file.is_file():
+                self.send_error(404, 'File not found')
+                return
+            # Pthread errors can reach the page as an opaque Event. Retain the
+            # original worker stack in chrome.log before Emscripten forwards it.
+            data = _worker_error_observer_script().encode() + file.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == '/boxedwine-shell.js':
             with self.server.lock:
                 client = self.server.client
             data = (self.server.build / 'boxedwine-shell.js').read_bytes() + b'\n' + client.encode()
