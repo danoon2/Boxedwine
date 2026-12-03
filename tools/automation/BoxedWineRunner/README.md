@@ -44,6 +44,9 @@ Each attempt still receives a fresh writable root.
 Vulkan recordings select `graphics=vulkan`. They use the same hidden-window,
 original-registry and explicit profile handling as OpenGL recordings. Vulkan
 apps require a native Vulkan driver; this mode does not enable browser support.
+The Mac automation target enables Vulkan in all configurations and bundles the
+MoltenVK version pinned in `resources/moltenvk.lock.json`. Its build verifies
+that dependency before linking and signs the bundled library with the app.
 
 Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
 `native-nvidia` before the filesystem argument to select the packaged

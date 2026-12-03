@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A07312030000000000000002 /* libMoltenVK.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = 718F07692D31C20F00D41270 /* libMoltenVK.dylib */; };
+		A07312030000000000000003 /* libMoltenVK.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 718F07692D31C20F00D41270 /* libMoltenVK.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		1A0F955B2C912BD100E5A9BF /* knativescreenGL.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1A0F95542C912BD000E5A9BF /* knativescreenGL.cpp */; };
 		1A0F955D2C912BD100E5A9BF /* knativescreenGL.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1A0F95542C912BD000E5A9BF /* knativescreenGL.cpp */; };
 		1A0F95612C912BD100E5A9BF /* knativescreenSDL.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1A0F95552C912BD000E5A9BF /* knativescreenSDL.cpp */; };
@@ -295,6 +297,7 @@
 			dstSubfolderSpec = 10;
 			files = (
 				1A80F2D8276EBF170032A70A /* SDL2.framework in Embed Frameworks */,
+				A07312030000000000000003 /* libMoltenVK.dylib in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -551,6 +554,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A07312030000000000000002 /* libMoltenVK.dylib in Frameworks */,
 				1A5405292A054D460061653D /* libcurl.4.tbd in Frameworks */,
 				1A80F2CA276EBF170032A70A /* OpenGL.framework in Frameworks */,
 				1A80F2CB276EBF170032A70A /* Carbon.framework in Frameworks */,
@@ -1044,6 +1048,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1A80F2DE276EBF170032A70A /* Build configuration list for PBXNativeTarget "BoxedwineAutomation" */;
 			buildPhases = (
+				A07312030000000000000001 /* Prepare Pinned MoltenVK */,
 				2AB674AA3FA04ACF896B4B77 /* Remove Retired Mesa Libraries */,
 				1A80F092276EBF170032A70A /* Sources */,
 				1A80F2C9276EBF170032A70A /* Frameworks */,
@@ -1514,6 +1519,7 @@
 					BOXEDWINE_POSIX,
 					BOXEDWINE_RECORDER,
 					BOXEDWINE_AUTOMATION,
+					BOXEDWINE_VULKAN,
 					BOXEDWINE_CORE_AUDIO,
 					BOXEDWINE_MAC_JIT,
 					__MACOSX_CORE__,
@@ -1525,7 +1531,10 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = "$(inherited)";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../../lib/mac/vulkan/lib",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				OTHER_CPLUSPLUSFLAGS = "$(OTHER_CFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = org.boxedwine;
@@ -1570,6 +1579,7 @@
 					BOXEDWINE_POSIX,
 					BOXEDWINE_RECORDER,
 					BOXEDWINE_AUTOMATION,
+					BOXEDWINE_VULKAN,
 					BOXEDWINE_CORE_AUDIO,
 					BOXEDWINE_MAC_JIT,
 					__MACOSX_CORE__,
@@ -1581,7 +1591,10 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = "$(inherited)";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../../lib/mac/vulkan/lib",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_CPLUSPLUSFLAGS = "$(OTHER_CFLAGS)";
@@ -3455,6 +3468,7 @@
 					"BOXEDWINE_POSIX",
 					"BOXEDWINE_RECORDER",
 					"BOXEDWINE_AUTOMATION",
+					"BOXEDWINE_VULKAN",
 					"BOXEDWINE_CORE_AUDIO",
 					"BOXEDWINE_MAC_JIT",
 					"__MACOSX_CORE__",
@@ -3466,7 +3480,10 @@
 				"MACOSX_DEPLOYMENT_TARGET" = "12.0";
 				"DEVELOPMENT_ASSET_PATHS" = "";
 				"DEAD_CODE_STRIPPING" = "YES";
-				"LIBRARY_SEARCH_PATHS" = "$(inherited)";
+				"LIBRARY_SEARCH_PATHS" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../../lib/mac/vulkan/lib",
+				);
 				"FRAMEWORK_SEARCH_PATHS" = "$(PROJECT_DIR)/../../../lib/mac";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
@@ -3598,6 +3615,18 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
+		};
+		A07312030000000000000001 /* Prepare Pinned MoltenVK */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py");
+			name = "Prepare Pinned MoltenVK";
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib");
+			alwaysOutOfDate = 1;
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
 		};
 
 	};
