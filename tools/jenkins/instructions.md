@@ -25,6 +25,12 @@ matches the shared archive exactly, then creates overlays only for `apps`.
 Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
+The requested 3DMark browser scope is 2001 SE, 03 and 05. 3DMark05 is already
+included; 2001 SE and 03 remain under qualification. Later versions, including
+06 and Vantage, are being qualified for native automation only. Previous
+browser diagnostics for those later versions are retained as evidence, but
+their browser compatibility issues do not block the remaining native work.
+
 Browser apps default to all four targets. An app can specify a nonempty, unique
 `targets` list under `app_settings`, such as `["st", "jit"]`, when a documented
 compatibility limitation excludes other modes. Jenkins restores and runs only
@@ -3832,7 +3838,8 @@ application's warning are retained under
 ### Native Vantage worker trials
 
 Fresh complete trials with the private filesystem54 candidate passed on local
-NVIDIA Win64, Intel Win64, Adreno WinARM64 and Mesa Linux x64. All five installer
+NVIDIA Win64, Intel Win32 and Win64, Adreno WinARM64 and Mesa Linux x64. A local
+NVIDIA Win32 trial also passed with the web filesystem54 ZIP. All five installer
 checkpoints and all five playback checkpoints matched the unchanged NVIDIA
 recording, including the completed-results screen after the original GPU and
 feature tests. Both phases exited with 111 on their first attempt. The physical
@@ -3851,6 +3858,6 @@ The probe output and runtime identity are retained in
 These passes do not clear the earlier intermittent local failure: one fresh
 filesystem54 playback stalled in the SystemInfo scan, with guest threads
 waiting on Wine's `loader_section` owned by thread 01ec. The later untraced local
-run and three physical workers passed without that wait. Its cause remains
+and worker trials passed without that wait. Its cause remains
 unresolved, and filesystem54 remains private. The published automation pin is
 still filesystem53; Vantage has not been added to Jenkins.
