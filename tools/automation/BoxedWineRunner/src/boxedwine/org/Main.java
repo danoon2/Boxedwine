@@ -27,12 +27,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Properties;
 import java.util.Vector;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -47,6 +50,7 @@ public class Main {
     static boolean verbose = false;
     static String perfName = "Performance";
     static String graphicsProfile = "native-nvidia";
+    static Set<String> exclusiveTests = new HashSet<>();
     static volatile boolean atleastOneFailed = false;
     static Path resultsDirectory;
     static final long DEFAULT_BOXEDWINE_TIMEOUT_SECONDS = TimeUnit.MINUTES.toSeconds(30);
@@ -557,6 +561,14 @@ public class Main {
                 graphicsProfile = args[++index];
                 if (!graphicsProfile.matches("[a-z0-9-]+(,[a-z0-9-]+)*")) throw new IllegalArgumentException("Invalid graphics profile");
                 continue;
+            } else if (args[index].equals("-exclusive-tests")) {
+                if (++index == args.length) throw new IllegalArgumentException("Missing exclusive test names");
+                for (String name : args[index].split(",", -1)) {
+                    if (!name.matches("[a-z0-9][a-z0-9_-]*") || !exclusiveTests.add(name)) {
+                        throw new IllegalArgumentException("Invalid exclusive test list: " + args[index]);
+                    }
+                }
+                continue;
             } else {
                 break;
             }
@@ -587,6 +599,11 @@ public class Main {
             return;
         }
         Arrays.sort(scripts);
+        for (String name : exclusiveTests) {
+            if (!Files.isDirectory(Paths.get(scriptDir, name))) {
+                throw new IllegalArgumentException("Unknown exclusive test: " + name);
+            }
+        }
         try {
             Path parent = Paths.get("automation-results").toAbsolutePath();
             Files.createDirectories(parent);
@@ -606,11 +623,30 @@ public class Main {
         }
         System.out.println("Starting automation: using " + cores + " cores.");
         ExecutorService exec = Executors.newFixedThreadPool(cores);
+        // Taking every permit keeps a memory-heavy app, including its retries,
+        // alone. Fairness stops later ordinary tests from delaying it forever.
+        final int allSlots = cores;
+        Semaphore slots = new Semaphore(allSlots, true);
         List<Future<?>> tests = new ArrayList<>();
         for (File f : scripts) {
             if (f.isDirectory()) {
                 tests.add(exec.submit(() -> {
-                    runTest(f.getName());
+                    int permits = exclusiveTests.contains(f.getName()) ? allSlots : 1;
+                    try {
+                        slots.acquire(permits);
+                    } catch (InterruptedException e) {
+                        atleastOneFailed = true;
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    try {
+                        if (exclusiveTests.contains(f.getName())) {
+                            System.out.println("Running exclusively: " + f.getName());
+                        }
+                        runTest(f.getName());
+                    } finally {
+                        slots.release(permits);
+                    }
                 }));
             }
         }

@@ -890,7 +890,7 @@ pipeline {
                             retry(3) {
                                 sh '''#!/bin/bash
                                     source ./opengl-automation-env.sh
-                                    java -jar bin/BoxedWineRunner.jar -graphics-profile native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
+                                    java -jar bin/BoxedWineRunner.jar -exclusive-tests 3dmark06 -graphics-profile native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/scripts/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
                                 '''
                             }
                             retryCinebench('Cinebench-Linux-Arm64') {

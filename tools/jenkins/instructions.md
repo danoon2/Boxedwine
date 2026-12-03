@@ -4042,3 +4042,17 @@ The archive is 3,893,108,301 bytes, SHA-256
 `64d1435a1517000782d661f184a891beda530b6fab2f3a34dd030f73fab7675d`. Qualification is embedded in
 `automation/provenance/catalog76.json`. Full Jenkins verification follows this
 pin update; the private filesystem54 and texgen80 experiments are not included.
+
+Build49 exposed a native concurrency limit on the 16 GiB Linux ARM worker.
+3DMark06's first playback exited 137 after 75.52 seconds. The kernel journal at
+2026-12-03 23:30:41 UTC records a global OOM kill of Boxedwine with about 3.8 GiB
+of anonymous resident memory. Five native apps were scheduled concurrently;
+the subsequent snapshot showed swap exhausted while 3DMark05, the 3DMark06
+retry and three other apps ran. A second Boxedwine OOM kill followed at 23:35:37
+UTC. The isolated 3DMark06 qualification had passed.
+Jenkins now passes `-exclusive-tests 3dmark06` to the ARM native runner. Its fair
+permit reservation prevents other apps from overlapping that complete test,
+including retries, while retaining normal concurrency elsewhere. This does not
+change the browser schedule or the archive. The runner regression suite passed,
+including simultaneous ordinary children, exclusive execution through a retry,
+and invalid-option rejection before child launch. A full CI verification is pending.

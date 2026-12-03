@@ -101,9 +101,15 @@ public class RunnerTests {
     }
 
     private static String runWithExtra(Path fixture, Path jar, Path executable, int expected, List<String> extra, String... options) throws Exception {
+        return runWithJvm(fixture, jar, executable, expected, java.util.Collections.emptyList(), extra, options);
+    }
+
+    private static String runWithJvm(Path fixture, Path jar, Path executable, int expected, List<String> jvm, List<String> extra, String... options) throws Exception {
         Path log = fixture.resolve("runner.log");
         String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
-        List<String> command = new java.util.ArrayList<>(Arrays.asList(java, "-Xmx32m", "-Dboxedwine.runner.timeout.seconds=1", "-jar", jar.toString()));
+        List<String> command = new java.util.ArrayList<>(Arrays.asList(java, "-Xmx32m", "-Dboxedwine.runner.timeout.seconds=1"));
+        command.addAll(jvm);
+        command.addAll(Arrays.asList("-jar", jar.toString()));
         command.addAll(Arrays.asList(options));
         command.addAll(Arrays.asList(fixture.resolve("unused.zip").toString(), fixture.resolve("scripts").toString(), executable.toString()));
         command.addAll(extra);
@@ -278,6 +284,52 @@ public class RunnerTests {
         check(!output.contains("SKIP   app"), "missing profile reported as unsupported");
     }
 
+    private static void checkExclusiveTests(Path root, Path jar) throws Exception {
+        if (File.separatorChar != '/') return;
+        Path suite = Files.createDirectory(root.resolve("exclusive-scheduling"));
+        Path state = Files.createDirectory(suite.resolve("state"));
+        for (String name : Arrays.asList("a", "b", "exclusive", "z")) {
+            Path app = Files.createDirectories(suite.resolve("scripts/" + name + "/files")).getParent();
+            Files.write(app.resolve("Play.txt"), Arrays.asList("/files", "fake.exe"), StandardCharsets.UTF_8);
+        }
+        Path executable = suite.resolve("fake-boxedwine");
+        Files.write(executable, Arrays.asList("#!/bin/sh", "set -eu",
+                "app=$(basename \"$PWD\")", "cd '" + state + "'",
+                "echo start-$app >> events",
+                "if [ \"$app\" = exclusive ]; then",
+                "  for other in a b z; do test ! -e active-$other || touch violation; done",
+                "  touch active-exclusive", "  sleep 0.2", "  rm active-exclusive",
+                "else",
+                "  test ! -e active-exclusive || touch violation", "  touch active-$app",
+                "  if [ \"$app\" = a ] || [ \"$app\" = b ]; then",
+                "    touch started-$app", "    count=0",
+                "    while [ ! -e started-a ] || [ ! -e started-b ]; do",
+                "      count=$((count+1)); test $count -lt 200 || exit 3; sleep 0.01",
+                "    done", "  fi", "  sleep 0.2", "  rm active-$app", "fi",
+                "echo end-$app >> events",
+                "if [ \"$app\" = exclusive ] && [ ! -e retried ]; then touch retried; exit 2; fi",
+                "echo 'script: success'", "exit 111"), StandardCharsets.UTF_8);
+        check(executable.toFile().setExecutable(true), "cannot make scheduling child executable");
+        String output = runWithJvm(suite, jar, executable, 0,
+                Arrays.asList("-XX:ActiveProcessorCount=2", "-Dboxedwine.runner.timeout.seconds=10"),
+                java.util.Collections.emptyList(), "-exclusive-tests", "exclusive");
+        check(!Files.exists(state.resolve("violation")), "exclusive child overlapped another app");
+        check(output.contains("RETRY  exclusive") && !output.contains("RETRY  a") && !output.contains("RETRY  b")
+                && !output.contains("RETRY  z"), "ordinary apps failed to run concurrently: " + output);
+        List<String> events = Files.readAllLines(state.resolve("events"));
+        check(events.size() == 10, "unexpected child attempts: " + events);
+        int first = events.indexOf("start-exclusive"), last = events.lastIndexOf("end-exclusive");
+        check(first > events.indexOf("end-a") && first > events.indexOf("end-b"), "exclusive started before earlier apps finished");
+        check(events.indexOf("end-z") < first || events.indexOf("start-z") > last, "exclusive retries released their reservation");
+        check(events.indexOf("start-a") < events.indexOf("end-b")
+                && events.indexOf("start-b") < events.indexOf("end-a"), "ordinary apps were serialized");
+        for (String invalid : Arrays.asList("", "exclusive,", "exclusive,exclusive", "../outside", "missing")) {
+            output = run(suite, jar, executable, 1, "-exclusive-tests", invalid);
+            check(output.contains("exclusive test"), "invalid exclusive list accepted: " + invalid);
+            check(Files.readAllLines(state.resolve("events")).equals(events), "invalid option launched a child");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         checkOutputLimits(100);
         checkOutputLimits(4096);
@@ -324,6 +376,7 @@ public class RunnerTests {
             FilesystemTests.run(Files.createDirectory(root.resolve("filesystem")));
             checkUnsupportedProfiles(root, Paths.get(args[0]).toAbsolutePath());
             checkProcesses(root, Paths.get(args[0]).toAbsolutePath());
+            checkExclusiveTests(root, Paths.get(args[0]).toAbsolutePath());
         } finally {
             try (Stream<Path> paths = Files.walk(root)) {
                 List<Path> files = paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList());

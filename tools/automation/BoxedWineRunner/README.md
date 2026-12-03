@@ -14,6 +14,13 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
+Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
+native runner for that app's complete install/play sequence and any retries.
+Other apps retain their usual concurrency. The option accepts comma-separated
+app directory names and rejects missing, duplicate or unknown names. It applies
+within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
+running that app alongside four other native tests exhausted memory in build49.
+
 The current bundle is `automation76.zip`: 53 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 47 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
