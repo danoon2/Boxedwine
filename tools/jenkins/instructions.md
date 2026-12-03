@@ -3861,3 +3861,27 @@ waiting on Wine's `loader_section` owned by thread 01ec. The later untraced loca
 and worker trials passed without that wait. Its cause remains
 unresolved, and filesystem54 remains private. The published automation pin is
 still filesystem53; Vantage has not been added to Jenkins.
+
+### Native 3DMark06 qualification
+
+The native candidate checks seven installer checkpoints and eighteen playback
+checkpoints, including four original image-quality scenes saved by 3DMark06.
+Fresh Linux x64 and Mac trials with the build47 runtimes and published
+filesystem53 passed on their first attempts in 454 and 479 seconds. Dedicated
+`native-mesa` and `native-metal` profiles retain the original actions and UI
+references and use reviewed crops from each renderer for the four scene images.
+The original NVIDIA references and every original demo file remain unchanged.
+Input hashes and all ordered checkpoints are retained in
+`tmp/catalog-automation/qualification74/3dmark06-native75b-proof.json`.
+
+The initial Windows ARM trial stayed at registration with an empty code field.
+A diagnostic retaining the original input sequence also captured an empty field
+before the Register click; it did not establish why the edit field missed input.
+The Intel Win64 trial completed installation and saved the Proxycon scene, then
+exited during Firefly after Wine reported undefined graphics state. The Windows
+event and exact matching PDB resolve the native failure to `abort()` with
+exception `c0000409`, parameter 7. That identifies the exit path, not its caller
+or root cause; no crash dump was retained. Win32 and Linux ARM qualification
+remain pending. These findings are not successful automation qualifications or
+evidence that the original demo is defective. 3DMark06 remains outside the
+published archive and is native-only under the requested browser scope.
