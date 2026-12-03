@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation71.zip",
-    "size": 2716547504,
-    "sha256": "c7f1da81cbaa4bc673b6310a7b76e79709e3fdd63d374e9aa94c712baf3a5ed3"
+    "url": "https://boxedwine.org/v2/1/automation72.zip",
+    "size": 2716718360,
+    "sha256": "e4c0eecd5b940c55d38dcf5dd901d57266d54319df22309803600ba4eeacdea4"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -56,6 +56,7 @@
     },
     "monkeyisland": {
       "graphics": "opengl",
+      "timeout": 1800,
       "sequential_labels": [
         "linuxArm64"
       ]
@@ -119,7 +120,6 @@
     },
     "descent3": {
       "graphics": "opengl",
-      "webgl_thread_canvas": false,
       "sequential_labels": [
         "linuxArm64"
       ],

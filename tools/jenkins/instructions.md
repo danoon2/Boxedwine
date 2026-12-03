@@ -3561,3 +3561,89 @@ then failed the paused-world comparison with the menu closed; a fresh second
 attempt passed. Its failed screen, original recording and logs are retained
 for input/capture timing investigation. This archive does not change that
 recording or claim to resolve that retry.
+
+### Jenkins retry fixes: automation72
+
+Build 45 completed all 300 native cases, with first-attempt retries for
+MechCommander2 Win32 and Force Commander Windows ARM64. Before it was stopped,
+134 of 139 completed browser cases passed; Monkey Island's four browser targets
+and Descent 3 MT failed. The aborted build is not a complete matrix pass.
+
+MechCommander2's selected-unit comparison now retains the Razorback name but
+excludes the moving health bar over the adjacent text. The 81-by-11 region
+becomes 45-by-11, cropped from each existing reference. Seven affected native
+platform/architecture cases passed with every checkpoint and exit code 111.
+The Adreno profile is unchanged.
+
+Monkey Island's transparent quit prompt allowed both an animated rope and the
+character to overlap the comparison. All five profiles now use a 104-by-24
+region containing the stable middle of the same prompt. The reference pixels
+come directly from the previous images; matching tolerance and the interaction,
+dialogue and menu checkpoints are unchanged. Native qualification covers eight
+platform/architecture configurations on filesystem 50, including three fresh
+normal Linux runs. Final filesystem 52 qualification passed Win32/x64 native
+installation/gameplay and all four browser targets on local Windows, Linux x64,
+Mac and Linux ARM64, without retries.
+
+The default/browser install script also allows 900 rather than 600 seconds to
+reach the first license screen. A fresh ARM MT run with an extended diagnostic
+budget completed installation in 674.64 seconds and gameplay in 329.04 seconds,
+without additional input. Live samples showed continued installer/file activity;
+the earlier failure was before the first checkpoint. Total installation time
+is not the first-checkpoint time. Final browser qualification uses the bounded
+900-second first checkpoint, unchanged subsequent 600/1800-second checkpoints,
+and a 1800-second outer phase timeout. Native-specific installer profiles are
+unchanged. This startup allowance alone did not fix repeated ARM MT installer
+stalls: three bounded runs still failed. Read-only guest-memory samples traced
+the stall to the original InstallShield cleanup helper's timer retaining the
+Win16 lock while scanning files. Filesystem 52 fixes Wine's `GetMessage16` and
+`PeekMessage16` to yield for timer/paint messages and restore nested lock
+ownership, preserving `PM_NOYIELD`. The final packaged ARM MT case passed
+installation in 632.50 seconds and gameplay in 341.50 seconds on its first
+attempt. No installer, helper or game binary was modified.
+
+Force Commander's Adreno recording uses shorter menu key presses, preserves
+longer mouse presses, and keeps Escape recovery enabled until the paused-world
+image matches. Two normal fresh runs passed. A separate control deliberately
+closed the menu after its checkpoint; five recovery presses reopened it and
+the run completed. Only the Adreno play script changes, with all images and
+original demo files retained.
+
+Descent 3 now uses the default worker-owned WebGL context. The original game's
+scanline catch-up loop draws every overdue row before wrapping the scanline.
+On ARM MT, synchronous dispatch to the page rendered about 488 draw calls per
+second while the loop required roughly 850, creating progressively more work.
+The rendering loop advanced slowly rather than deadlocking. With the worker-owned
+context, the previously failing ARM MT play phase completed in 213.54 seconds
+instead of timing out after 1800 seconds. All four browser targets passed on
+each of local Windows, Linux x64, Mac and Linux ARM64, using unchanged game
+files, recording checkpoints, images and the original 600-second play timeout.
+
+Both runners use `automation72.zip`, 2,716,718,360 bytes, SHA-256
+`e4c0eecd5b940c55d38dcf5dd901d57266d54319df22309803600ba4eeacdea4`.
+Exactly 22 existing script/reference files and the separate filesystem pin
+change; no demo files change. ZIP CRCs, every preserved member, all 46 prepared
+browser apps, cache reuse, profile selection and the complete published HTTPS download were
+verified. The suite remains 300 native cases and 184 browser cases on filesystem
+revision 52. The Descent and other physical native recording qualification above
+used filesystem 50; the full Jenkins run covers the combined filesystem 52 pin.
+Detailed qualification and these input identities are in
+`automation/provenance/catalog72.json`.
+
+Separate intermittent observations remain recorded: a private native Linux
+Monkey Island startup produced a black screen before its first checkpoint;
+three subsequent normal runs, three debugger-launched runs and three fresh
+MechCommander2-to-Monkey-Island pairs passed. The ordering reproduction used
+no debugger attachment. An earlier browser worker ErrorEvent and the earlier
+ARM MechCommander2 installer
+stall have not been reproduced or assigned a proven cause. Immediate browser
+error reporting prevents waiting for a guest exit that may never occur, but
+does not claim to fix the underlying worker fault. These are not classified as
+demo bugs or represented as successful runs.
+
+Automation also retains uncaught worker stacks in `chrome.log` before Emscripten
+forwards them to the page as an opaque Event. Earlier demo matrices predate this
+observer; it passed separate real Chrome worker success/failure controls and
+Castle on all four Emscripten targets. The final filesystem 52 Monkey Island
+matrix also includes it. It shares the existing graphics-test observer and
+does not change the runtime WASM.
