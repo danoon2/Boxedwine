@@ -3862,6 +3862,20 @@ and worker trials passed without that wait. Its cause remains
 unresolved, and filesystem54 remains private. The published automation pin is
 still filesystem53; Vantage has not been added to Jenkins.
 
+Two further fresh local Win64 trials with the symbolized runtime and the same
+filesystem54 candidate produced one complete pass in 1,219 seconds and one
+recorder timeout. The second trial passed installation and the four playback
+checkpoints through graphics selection, but did not reach completed results.
+A read-only copy of the recorder's cached frame showed Adobe Flash Player 10's
+slow-script dialog asking whether to abort the script. No input was injected
+to dismiss it. Playback exited with 2 after 1,701 seconds; the outer runner
+deadline did not fire. This run logged no `loader_section` warning, so it is
+not established as another instance of the earlier loader-lock wait.
+Guest thread snapshots, the cached frame, a native stack minidump, and the
+unattended results are retained under
+`tmp/catalog-automation/qualification74/vantage-fresh76`.
+Both failure states remain unresolved; later passes do not clear either one.
+
 ### Native 3DMark06 qualification
 
 The native candidate checks seven installer checkpoints and eighteen playback
@@ -3894,18 +3908,31 @@ Hidden windows now skip that automatic desktop fit. The existing
 the control reported `last=125,133 FAIL`; the corrected runtime reported
 `last=100,100 PASS`, with both the button event and polling observed and no
 stale cursor. Both recorder processes exited 111, so checking the probe's own
-result was essential. The ARM64 build also compiled, but the full Windows ARM
-3DMark06 replay still needs verification after Jenkins releases that worker.
+result was essential. On the physical Windows ARM worker, the fixed runtime
+then passed all fourteen playback UI checkpoints, including registration and
+scene saving. Its four generated scenes retained the NVIDIA scene geometry and
+materials, with small renderer-dependent pixel differences. The private
+`3dmark06-76b` candidate adds a separate `native-adreno` profile with those four
+reviewed crops; all original files, actions and existing profiles are unchanged.
+A fresh independent install/play passed all 25 checkpoints on its first attempt
+in 598 seconds with published filesystem53 and the fixed ARM64 runtime.
+Hashes and ordered checkpoints are retained in
+`tmp/catalog-automation/qualification74/3dmark06-native76-WinARM64-proof.json`.
 
 The Intel Win64 trial completed installation and saved the Proxycon scene, then
 exited during Firefly after Wine reported undefined graphics state. The Windows
 event and exact matching PDB resolve the native failure to `abort()` with
 exception `c0000409`, parameter 7. That identifies the exit path, not its caller
-or root cause; no crash dump was retained. Linux ARM qualification and fixes for
-the two failed Windows platforms remain pending. The failed trials are not
-successful automation qualifications or
-evidence that the original demo is defective. 3DMark06 remains outside the
-published archive and is native-only under the requested browser scope.
+or root cause; no crash dump was retained. A later fresh, isolated Win64 replay
+using the exact same earlier runtime and the reviewed Intel profile passed all
+25 checkpoints in 706 seconds. ProcDump was attached for unhandled exceptions
+in both phases; both processes exited normally and no dump was produced.
+That pass does not explain or fix the earlier abort. Evidence is retained in
+`tmp/catalog-automation/qualification74/3dmark06-native76-Win64-proof.json`.
+Linux ARM qualification and the intermittent Intel abort remain pending.
+The failed trials are not evidence that the original demo is defective.
+3DMark06 remains outside the published archive and is native-only under the
+requested browser scope.
 
 ### Recording corrections: automation75
 
