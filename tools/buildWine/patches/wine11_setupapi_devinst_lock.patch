@@ -1,0 +1,142 @@
+setupapi: Serialize device instance table allocation and lookups.
+
+Concurrent enumeration can see a published table size before the initial
+allocation, or use an array invalidated by realloc. Retain immutable ID
+strings while holding the table lock and release it before opening devices.
+
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -245,7 +245,28 @@
+ 
+ static WCHAR **devinst_table;
+ static unsigned int devinst_table_size;
+-
++static CRITICAL_SECTION devinst_cs;
++static CRITICAL_SECTION_DEBUG devinst_cs_debug =
++{
++    0, 0, &devinst_cs,
++    { &devinst_cs_debug.ProcessLocksList, &devinst_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": devinst_cs") }
++};
++static CRITICAL_SECTION devinst_cs = { &devinst_cs_debug, -1, 0, 0, 0, 0 };
++
++/* Device IDs are immutable and retained for the lifetime of the DLL. Only the
++ * table can move, so callers may use the returned ID after releasing the lock. */
++static const WCHAR *get_device_id_for_devinst(DEVINST devnode)
++{
++    const WCHAR *id;
++
++    EnterCriticalSection(&devinst_cs);
++    id = devnode < devinst_table_size ? devinst_table[devnode] : NULL;
++    LeaveCriticalSection(&devinst_cs);
++    return id;
++}
++
++/* Caller must hold devinst_cs. */
+ static DEVINST get_devinst_for_device_id(const WCHAR *id)
+ {
+     unsigned int i;
+@@ -264,6 +285,7 @@
+ {
+     DEVINST ret;
+ 
++    EnterCriticalSection(&devinst_cs);
+     ret = get_devinst_for_device_id(id);
+     if (ret == devinst_table_size)
+     {
+@@ -281,6 +303,7 @@
+     }
+     if (!devinst_table[ret])
+         devinst_table[ret] = wcsdup(id);
++    LeaveCriticalSection(&devinst_cs);
+     return ret;
+ }
+ 
+@@ -896,9 +919,11 @@
+ 
+ static struct device *get_devnode_device(DEVINST devnode, HDEVINFO *set, SP_DEVINFO_DATA *data)
+ {
++    const WCHAR *id = get_device_id_for_devinst(devnode);
++
+     data->cbSize = sizeof(*data);
+     *set = NULL;
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
++    if (!id)
+     {
+         WARN("device node %lu not found\n", devnode);
+         return NULL;
+@@ -906,7 +931,7 @@
+ 
+     *set = SetupDiCreateDeviceInfoListExW(NULL, NULL, NULL, NULL);
+     if (*set == INVALID_HANDLE_VALUE) return NULL;
+-    if (!SetupDiOpenDeviceInfoW(*set, devinst_table[devnode], NULL, 0, data))
++    if (!SetupDiOpenDeviceInfoW(*set, id, NULL, 0, data))
+     {
+         SetupDiDestroyDeviceInfoList(*set);
+         *set = NULL;
+@@ -4546,12 +4571,14 @@
+  */
+ CONFIGRET WINAPI CM_Get_Device_IDA(DEVINST devnode, char *buffer, ULONG len, ULONG flags)
+ {
++    const WCHAR *id = get_device_id_for_devinst(devnode);
++
+     TRACE("%lu, %p, %lu, %#lx\n", devnode, buffer, len, flags);
+ 
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
++    if (!id)
+         return CR_NO_SUCH_DEVINST;
+ 
+-    WideCharToMultiByte(CP_ACP, 0, devinst_table[devnode], -1, buffer, len, 0, 0);
++    WideCharToMultiByte(CP_ACP, 0, id, -1, buffer, len, 0, 0);
+     TRACE("Returning %s\n", debugstr_a(buffer));
+     return CR_SUCCESS;
+ }
+@@ -4561,12 +4588,14 @@
+  */
+ CONFIGRET WINAPI CM_Get_Device_IDW(DEVINST devnode, WCHAR *buffer, ULONG len, ULONG flags)
+ {
++    const WCHAR *id = get_device_id_for_devinst(devnode);
++
+     TRACE("%lu, %p, %lu, %#lx\n", devnode, buffer, len, flags);
+ 
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
++    if (!id)
+         return CR_NO_SUCH_DEVINST;
+ 
+-    lstrcpynW(buffer, devinst_table[devnode], len);
++    lstrcpynW(buffer, id, len);
+     TRACE("Returning %s\n", debugstr_w(buffer));
+     return CR_SUCCESS;
+ }
+@@ -4576,12 +4605,14 @@
+  */
+ CONFIGRET WINAPI CM_Get_Device_ID_Size(ULONG *len, DEVINST devnode, ULONG flags)
+ {
++    const WCHAR *id = get_device_id_for_devinst(devnode);
++
+     TRACE("%p, %lu, %#lx\n", len, devnode, flags);
+ 
+-    if (devnode >= devinst_table_size || !devinst_table[devnode])
++    if (!id)
+         return CR_NO_SUCH_DEVINST;
+ 
+-    *len = lstrlenW(devinst_table[devnode]);
++    *len = lstrlenW(id);
+     return CR_SUCCESS;
+ }
+ 
+@@ -4657,11 +4688,14 @@
+         return CR_CALL_NOT_IMPLEMENTED;
+     }
+ 
++    EnterCriticalSection(&devinst_cs);
+     if ((ret = get_devinst_for_device_id(device_id)) < devinst_table_size && devinst_table[ret])
+     {
+         *devinst = ret;
++        LeaveCriticalSection(&devinst_cs);
+         return CR_SUCCESS;
+     }
++    LeaveCriticalSection(&devinst_cs);
+ 
+     return CR_NO_SUCH_DEVNODE;
+ }

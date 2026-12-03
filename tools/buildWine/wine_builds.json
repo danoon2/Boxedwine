@@ -586,6 +586,14 @@
       },
       "apply_patch": "wine11_win16_message_yield.patch",
       "reason": "Yield the Win16 lock when retrieving timer and paint messages so busy low-priority queues cannot starve other tasks; preserve PM_NOYIELD and nested ownership"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_setupapi_devinst_lock.patch",
+      "reason": "Serialize device-instance table allocation, growth and lookups so concurrent hardware enumeration cannot read an unallocated or relocated table"
     }
   ]
 }

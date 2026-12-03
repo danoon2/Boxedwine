@@ -64,6 +64,41 @@ Expected result: `PASS: 211 checks, 0 failures`. Compare both the unmodified
 filesystem and the candidate Wine DLL, then verify actual movie and gameplay
 audio in Force Commander. The probe does not validate sound playback quality.
 
+## SetupAPI concurrent device enumeration
+
+`tests/setupapi_enumeration_probe.c` starts 32 threads together, each enumerating
+present devices and reading their instance IDs. Wine 11's unsynchronized device
+table can expose its size before allocating the table, or invalidate readers
+when growing it. The original filesystem reproduced the NULL read in SetupAPI;
+the same read-only probe passed on Windows. The Wine build applies
+`wine11_setupapi_devinst_lock.patch` to serialize table access while retaining
+immutable device-ID strings before releasing the lock.
+
+`tests/setupapi_device_table_growth_probe.c` additionally creates 640 phantom
+devices across 16 threads to force table growth, then checks ANSI/Wide IDs,
+lengths and lookup by ID. It requires a disposable Wine root and refuses to run
+on native Windows. Neither probe changes demo files.
+
+Build the 32-bit probes from the repository root:
+
+```sh
+i686-w64-mingw32-gcc -O2 -Wall -Wextra \
+    tools/testing/wine/tests/setupapi_enumeration_probe.c \
+    -o device-enumeration.exe -lsetupapi -lcfgmgr32
+i686-w64-mingw32-gcc -O2 -Wall -Wextra \
+    tools/testing/wine/tests/setupapi_device_table_growth_probe.c \
+    -o device-table-growth.exe -lsetupapi -lcfgmgr32
+```
+
+Mount the probe directory into a fresh Boxedwine root and run each executable
+through `/bin/wine`. Check for `SETUPAPI COMPLETE devices=N errors=0` with a
+positive device count, or `GROWTH COMPLETE created=640 errors=0`, and normal
+completion. The recorder's exit code alone does not validate these assertions.
+Repeat in fresh processes to exercise first allocation. For release testing,
+use both packaged filesystems without loose DLL overrides, native Win32/Win64
+and all four browser modes. These focused checks do not replace the original
+hardware-scanning demo runs.
+
 ## Linux prerequisites
 
 On Ubuntu or Debian, install the BoxedWine build dependencies and Python 3:
