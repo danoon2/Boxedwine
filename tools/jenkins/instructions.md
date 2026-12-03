@@ -3885,3 +3885,35 @@ or root cause; no crash dump was retained. Win32 and Linux ARM qualification
 remain pending. These findings are not successful automation qualifications or
 evidence that the original demo is defective. 3DMark06 remains outside the
 published archive and is native-only under the requested browser scope.
+
+### Recording corrections: automation75
+
+`automation75.zip` addresses build47's Links failure and the BassTour and SimCity
+retries. Links holds nine short menu/wizard mouse presses for 750 ms and restores
+the original keyboard timing after each release. It adds no repeated clicks;
+the existing aim recovery remains. BassTour waits for the entry-form checkpoint
+before Cancel. SimCity moves the cursor away before opening menus, avoiding the
+tooltip that obscured the recorded menu region.
+
+All eighteen local cases passed with published filesystem53: Win32, Win64 and
+four browser targets for each corrected app. Twelve worker cases also passed
+on their first attempts: both ARM browser quartets for Links and BassTour,
+Links on Linux x64 and Mac, and SimCity on Win64 and WinARM64. Links' final ARM
+phase totals were 451.64 seconds MTJIT, 720.36 MT, 812.03 ST and 303.10 JIT.
+The native Adreno Links recording is unchanged. The SimCity test did not force
+the original timing failure, so its passes are not a controlled reproduction.
+
+The archive replaces six scripts and adds one BassTour reference crop. All
+original demo files, existing reference images, other app/benchmark files and
+the bundled filesystem53 pin are preserved byte-for-byte. It contains no
+filesystem54 candidate or new 3DMark06/Vantage recordings. Preparation of all
+47 browser apps, 188 selected browser cases, 100 changed-script reference paths,
+and cache reuse passed. Qualification is embedded in
+`automation/provenance/catalog75.json`; the suite remains 52 native apps plus
+Cinebench (318 native cases) and 47 browser apps (188 cases).
+
+The archive is 3,279,749,316 bytes, SHA-256
+`99988340a2a28b81988acd648a2ab87b7c7d8f96ac4e1996ba6893ebe5243171`. The complete published HTTPS download was verified against this pin.
+Both native and browser Jenkins runners select it. Broad Jenkins validation
+follows publication; the previously documented unrelated intermittent issues
+are not declared fixed by this recording update.

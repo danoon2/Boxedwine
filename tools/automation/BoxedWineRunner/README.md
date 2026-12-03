@@ -14,7 +14,7 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation74.zip`: 52 native app recordings plus the
+The current bundle is `automation75.zip`: 52 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 47 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
