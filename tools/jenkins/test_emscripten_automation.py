@@ -84,6 +84,41 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(runner.automation_browser_command(None, None, 'url', 'opengl'),
                              ['chrome', '--enable-gpu', '--use-gl=angle', '--use-angle=gl', 'url'])
 
+    def test_renderer_memory_limit_is_opt_in_and_linux_only(self):
+        for system in ('linux', 'win32', 'darwin'):
+            for enabled in (False, True):
+                with self.subTest(system=system, enabled=enabled), patch.object(runner.sys, 'platform', system):
+                    command = runner.automation_browser_command(Path('chrome'), Path('profile'), 'url', 'opengl',
+                            higher_renderer_memory_limit=enabled)
+                    self.assertEqual('--enable-features=HigherRendererMemoryLimit' in command,
+                                     enabled and system == 'linux')
+                    self.assertEqual(command[-1], 'url')
+                    self.assertNotIn('--no-sandbox', command)
+                    self.assertNotIn('--disable-setuid-sandbox', command)
+
+    def test_renderer_memory_setting_reaches_every_phase_and_invalidates_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with zipfile.ZipFile(cache / 'automation-assets.zip', 'w') as z:
+                for phase in ('Install', 'Play'):
+                    z.writestr(f'automation/scripts/app/{phase}.txt', '/files\napp.exe\n')
+                    z.writestr(f'automation/scripts/app/{phase.lower()}/script.txt', 'DONE\n')
+            with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
+                z.writestr('home/username/.wine/user.reg', 'registry')
+            settings = {'higher_renderer_memory_limit': True}
+            manifest = dict(assets={}, filesystem={}, apps=['app'], app_settings={'app': settings})
+            with patch.object(runner, 'download'):
+                launches = runner.prepare(cache, manifest)
+                self.assertEqual([p['higher_renderer_memory_limit'] for p in launches['app']], [True, True])
+                self.assertEqual(runner.read_prepared(cache, manifest), launches)
+                settings['higher_renderer_memory_limit'] = False
+                with self.assertRaisesRegex(ValueError, 'different manifest'):
+                    runner.read_prepared(cache, manifest)
+                for invalid in (0, 1, 'false', None):
+                    settings['higher_renderer_memory_limit'] = invalid
+                    with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'must be a boolean'):
+                        runner.prepare(cache, manifest)
+
     @contextmanager
     def phase_server(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -434,7 +469,12 @@ while url:
                 profiles.append(profile)
                 return [sys.executable, str(client), url, str(len(profiles))]
             phases = [dict(phase=p) for p in ('install', 'install2', 'play')]
-            with patch.object(runner, 'build_chrome_command', side_effect=command):
+            phases[-1]['higher_renderer_memory_limit'] = True
+            def browser_command(chrome, profile, url, graphics, *, higher_renderer_memory_limit):
+                # The play requirement applies before either install attempt.
+                self.assertTrue(higher_renderer_memory_limit)
+                return command(chrome, profile, url)
+            with patch.object(runner, 'automation_browser_command', side_effect=browser_command):
                 result = runner.run_app(Path('unused'), build, cache, 'app', phases, output, 0, 10, 2)
             self.assertTrue(result['passed'])
             self.assertEqual(len(profiles), 2)

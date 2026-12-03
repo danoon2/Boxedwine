@@ -2334,6 +2334,13 @@ context and corrected guest-thread selection, its original installer and
 playback pass all four browser targets without retries. Other apps retain
 the default context mode.
 
+An app setting of `"higher_renderer_memory_limit": true` opts Linux Chromium
+into its `HigherRendererMemoryLimit` feature. Large installer-to-game handoffs
+can exceed Chromium's renderer data limit even when the guest WebAssembly heap
+has room. The setting applies when the browser starts, including each fresh
+retry, because all phases share that browser. Windows and macOS ignore it.
+The browser sandbox and the normal phase-navigation flow remain enabled.
+
 ## World of Goo, Diablo II and Settlers IV (automation54)
 
 `automation54.zip` adds these three original catalog demos, bringing the suite

@@ -53,11 +53,15 @@ def selected_profiles(manifest):
             if settings.get('profiles')}
 
 
-def automation_browser_command(chrome, profile, url, graphics):
+def automation_browser_command(chrome, profile, url, graphics, *, higher_renderer_memory_limit=False):
     command = build_chrome_command(chrome, profile, url, headless=True)
     if graphics == 'opengl' and sys.platform.startswith('linux'):
         # SwiftShader cannot load Movies within its interpreter time budget.
         command[-1:-1] = ['--enable-gpu', '--use-gl=angle', '--use-angle=gl']
+    if higher_renderer_memory_limit and sys.platform.startswith('linux'):
+        # Large installer/game handoffs can exceed Chromium's 8 GiB Linux
+        # renderer data limit. Opt in per app without changing the sandbox.
+        command[-1:-1] = ['--enable-features=HigherRendererMemoryLimit']
     return command
 
 
@@ -163,6 +167,8 @@ def prepare(cache, manifest):
                 raise ValueError('unsupported graphics mode: ' + graphics)
             if 'webgl_thread_canvas' in settings and type(settings['webgl_thread_canvas']) is not bool:
                 raise ValueError('webgl_thread_canvas must be a boolean')
+            if 'higher_renderer_memory_limit' in settings and type(settings['higher_renderer_memory_limit']) is not bool:
+                raise ValueError('higher_renderer_memory_limit must be a boolean')
             profile = graphics_profile(settings)
             launches[app] = []
             with zipfile.ZipFile(cache / (app + '.zip'), 'w', zipfile.ZIP_DEFLATED) as overlay:
@@ -203,6 +209,8 @@ def prepare(cache, manifest):
                     launch.update(script='/automation/' + recording, graphics=graphics)
                     if 'webgl_thread_canvas' in settings:
                         launch['webgl_thread_canvas'] = settings['webgl_thread_canvas']
+                    if 'higher_renderer_memory_limit' in settings:
+                        launch['higher_renderer_memory_limit'] = settings['higher_renderer_memory_limit']
                     launches[app].append(dict(phase=phase.lower(), **launch))
             if not launches[app] or launches[app][-1]['phase'] != 'play':
                 raise ValueError('missing Play.txt for ' + app)
@@ -428,6 +436,9 @@ def browser_profile(directory=None):
 
 
 def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
+    # One browser navigates through all phases. A later phase's requirement
+    # must therefore be applied when the install browser first starts.
+    higher_renderer_memory_limit = any(phase.get('higher_renderer_memory_limit', False) for phase in phases)
     server = AutomationServer(build, cache, app, port)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -453,7 +464,9 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                             server.phase(launch, folder)
                             start = time.monotonic()
                             if process is None:
-                                command = automation_browser_command(chrome, Path(profile), server.launch_url, launch.get('graphics', 'gdi'))
+                                command = automation_browser_command(chrome, Path(profile), server.launch_url,
+                                        launch.get('graphics', 'gdi'),
+                                        higher_renderer_memory_limit=higher_renderer_memory_limit)
                                 (attempt_dir / 'browser-command.json').write_text(json.dumps(command, indent=2) + '\n')
                                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                             failure = {}
