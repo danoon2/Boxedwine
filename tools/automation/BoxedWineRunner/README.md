@@ -60,6 +60,15 @@ Metal profile when the app provides one, otherwise its qualified shared Asahi
 profile. Comma-separated profiles are tried in order. Once a profile directory
 is selected, a missing phase fails instead of mixing recordings across profiles.
 Missing GL recordings fail; ordinary GDI recordings keep their existing paths.
+For a verified platform limitation, an app's `automation.properties` can declare
+`unsupported.native-metal=Requires D3D10 feature level 10_0; this driver exposes 9_3`.
+The runner checks this alongside profile directories, in the requested profile
+order. An explicit limitation stops fallback and prints `SKIP` with its reason;
+it neither launches the app nor removes its existing writable root. Diagnostics
+record `status=skipped`, `graphicsProfile` and `reason` in the app's first attempt.
+This is not a passed recording. Missing profiles and phases still fail. Empty
+reasons, invalid profile names, GDI exclusions, and profiles that have both
+recordings and an unsupported declaration are errors.
 Linux runs also source `tools/jenkins/opengl-automation-env.sh` for desktop GL
 access; the helper is included in Jenkins' runner stash.
 

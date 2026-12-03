@@ -216,6 +216,68 @@ public class RunnerTests {
         }
     }
 
+    private static void checkUnsupportedProfiles(Path root, Path jar) throws Exception {
+        Path fixture = fixture(root, "unsupported-profile");
+        Path app = fixture.resolve("scripts/app");
+        Path marker = Files.createDirectories(app.resolve("root")).resolve("preserve.txt");
+        Files.write(marker, Arrays.asList("existing writable root"), StandardCharsets.UTF_8);
+        Path fallback = Files.createDirectories(app.resolve("profiles/native-asahi/play"));
+        Files.write(fallback.resolve("script.txt"), Arrays.asList("DONE"), StandardCharsets.UTF_8);
+        Path settings = app.resolve("automation.properties");
+        String reason = "Requires D3D10 feature level 10_0; driver exposes 9_3";
+        Files.write(settings, Arrays.asList("graphics=opengl", "unsupported.native-metal=" + reason), StandardCharsets.UTF_8);
+        // A nonexistent executable proves a skipped case never attempts launch,
+        // even when a shared fallback recording exists.
+        String output = run(fixture, jar, fixture.resolve("nonexistent"), 0,
+                "-graphics-profile", "native-metal,native-asahi");
+        check(output.contains("SKIP   app (native-metal): " + reason), "missing explicit skip reason");
+        check(!output.contains("OK     app") && !output.contains("RETRY  app"), "skip reported as pass or retry");
+        check(Files.readAllLines(marker).equals(Arrays.asList("existing writable root")), "skip removed existing root");
+        try (Stream<Path> runs = Files.list(fixture.resolve("automation-results"))) {
+            Path attempt = runs.findFirst().get().resolve("app/attempt-1");
+            java.util.Properties diagnostic = new java.util.Properties();
+            try (java.io.Reader reader = Files.newBufferedReader(attempt.resolve("result.properties"), StandardCharsets.UTF_8)) {
+                diagnostic.load(reader);
+            }
+            check("skipped".equals(diagnostic.getProperty("status")), "missing skipped status");
+            check("native-metal".equals(diagnostic.getProperty("graphicsProfile")), "wrong skipped profile");
+            check(reason.equals(diagnostic.getProperty("reason")), "skip diagnostic lost reason");
+            check(!diagnostic.containsKey("exitCode") && !Files.exists(attempt.resolve("play")), "skip fabricated a phase result");
+        }
+        Main.graphicsProfile = "native-asahi,native-metal";
+        check(Main.recordingDirectory(app.toString(), "play", Main.appSettings(app.toString()))
+                .equals("profiles/native-asahi/play"), "later exclusion overrode a qualified preferred profile");
+        Main.graphicsProfile = "native-missing,native-metal,native-asahi";
+        check(Main.recordingProfile(app.toString(), Main.appSettings(app.toString())).equals("native-metal"),
+                "missing preferred profile bypassed an explicit fallback limitation");
+        Main.graphicsProfile = "native-nvidia";
+
+        for (String invalid : Arrays.asList("unsupported.native-metal=", "unsupported.native-metal=   ",
+                "unsupported.../outside=invalid", "unsupported.native-metal=first\\nsecond",
+                "unsupported.native-asahi=conflicts with recordings")) {
+            Files.write(settings, Arrays.asList("graphics=opengl", invalid), StandardCharsets.UTF_8);
+            try {
+                Main.appSettings(app.toString());
+                throw new AssertionError("accepted invalid unsupported profile: " + invalid);
+            } catch (IOException expected) { }
+        }
+        Files.write(settings, Arrays.asList("graphics=gdi", "unsupported.native-metal=" + reason), StandardCharsets.UTF_8);
+        try {
+            Main.appSettings(app.toString());
+            throw new AssertionError("GDI app accepted graphics exclusion");
+        } catch (IOException expected) { }
+
+        Files.write(settings, Arrays.asList("graphics=vulkan", "unsupported.native-metal=" + reason), StandardCharsets.UTF_8);
+        output = run(fixture, jar, fixture.resolve("nonexistent"), 0, "-graphics-profile", "native-metal");
+        check(output.contains("SKIP   app"), "Vulkan platform exclusion failed");
+
+        Files.write(settings, Arrays.asList("graphics=opengl"), StandardCharsets.UTF_8);
+        output = run(fixture, jar, fixture.resolve("nonexistent"), 1, "-graphics-profile", "native-metal");
+        check(output.contains("FAILED app") && output.contains("No qualified native-metal recording"),
+                "missing profile was silently skipped");
+        check(!output.contains("SKIP   app"), "missing profile reported as unsupported");
+    }
+
     public static void main(String[] args) throws Exception {
         checkOutputLimits(100);
         checkOutputLimits(4096);
@@ -260,6 +322,7 @@ public class RunnerTests {
                 throw new AssertionError("invalid overlay path accepted");
             } catch (IOException expected) { }
             FilesystemTests.run(Files.createDirectory(root.resolve("filesystem")));
+            checkUnsupportedProfiles(root, Paths.get(args[0]).toAbsolutePath());
             checkProcesses(root, Paths.get(args[0]).toAbsolutePath());
         } finally {
             try (Stream<Path> paths = Files.walk(root)) {

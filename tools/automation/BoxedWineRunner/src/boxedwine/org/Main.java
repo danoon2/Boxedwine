@@ -60,6 +60,8 @@ public class Main {
         int timeToComplete;
         Vector<String> output = new Vector<>();
         Path diagnosticsDirectory;
+        String skippedProfile;
+        String skipReason;
     }
 
     static Properties appSettings(String directory) throws IOException {
@@ -73,6 +75,18 @@ public class Main {
         String graphics = settings.getProperty("graphics", "gdi");
         if (!graphics.equals("gdi") && !graphics.equals("opengl") && !graphics.equals("vulkan")) {
             throw new IOException("Unknown automation graphics mode: " + graphics);
+        }
+        for (String key : settings.stringPropertyNames()) {
+            if (!key.startsWith("unsupported.")) continue;
+            String profile = key.substring("unsupported.".length());
+            String reason = settings.getProperty(key).trim();
+            if (graphics.equals("gdi") || !profile.matches("[a-z0-9-]+") || reason.isEmpty()
+                    || reason.contains("\n") || reason.contains("\r")) {
+                throw new IOException("Invalid unsupported graphics profile: " + key);
+            }
+            if (Files.exists(Paths.get(directory, "profiles", profile))) {
+                throw new IOException("Graphics profile has both recordings and an unsupported reason: " + profile);
+            }
         }
         return settings;
     }
@@ -88,19 +102,29 @@ public class Main {
         return path;
     }
 
-    static String recordingDirectory(String directory, String phase, Properties settings) throws IOException {
-        if (settings.getProperty("graphics", "gdi").equals("gdi")) return phase;
+    static String recordingProfile(String directory, Properties settings) throws IOException {
+        if (settings.getProperty("graphics", "gdi").equals("gdi")) return null;
         for (String profile : graphicsProfile.split(",")) {
-            Path profileDirectory = Paths.get(directory, "profiles", profile);
-            if (!Files.exists(profileDirectory)) continue;
-            String recording = "profiles/" + profile + "/" + phase;
-            if (!Files.isRegularFile(Paths.get(directory, recording, "script.txt"))) {
-                // Once selected, every phase must come from this profile.
-                throw new IOException("No qualified " + profile + " recording for " + directory + "/" + phase);
-            }
-            return recording;
+            // An explicit platform limitation must not fall through to a
+            // shared recording intended for a different renderer.
+            if (settings.containsKey("unsupported." + profile)
+                    || Files.exists(Paths.get(directory, "profiles", profile))) return profile;
         }
-        throw new IOException("No qualified " + graphicsProfile + " recording for " + directory + "/" + phase);
+        throw new IOException("No qualified " + graphicsProfile + " recording for " + directory);
+    }
+
+    static String recordingDirectory(String directory, String phase, Properties settings) throws IOException {
+        String profile = recordingProfile(directory, settings);
+        if (profile == null) return phase;
+        if (settings.containsKey("unsupported." + profile)) {
+            throw new IOException("Unsupported " + profile + ": " + settings.getProperty("unsupported." + profile));
+        }
+        String recording = "profiles/" + profile + "/" + phase;
+        if (!Files.isRegularFile(Paths.get(directory, recording, "script.txt"))) {
+            // Once selected, every phase must come from this profile.
+            throw new IOException("No qualified " + profile + " recording for " + directory + "/" + phase);
+        }
+        return recording;
     }
     static public void copyFolder(Path src, Path dest) throws IOException {
         try (Stream<Path> files = Files.walk(src)) {
@@ -308,6 +332,24 @@ public class Main {
 
     public static void runTest(String name, String filesPath, String path, Results results) throws IOException {
         Properties settings = appSettings(path);
+        String profile = recordingProfile(path, settings);
+        String reason = profile == null ? null : settings.getProperty("unsupported." + profile);
+        if (reason != null) {
+            reason = reason.trim();
+            if (results.diagnosticsDirectory != null) {
+                Properties diagnostic = new Properties();
+                diagnostic.setProperty("status", "skipped");
+                diagnostic.setProperty("graphicsProfile", profile);
+                diagnostic.setProperty("reason", reason);
+                try (java.io.Writer writer = Files.newBufferedWriter(
+                        results.diagnosticsDirectory.resolve("result.properties"), StandardCharsets.UTF_8)) {
+                    diagnostic.store(writer, "Explicit native platform limitation; no process launched");
+                }
+            }
+            results.skippedProfile = profile;
+            results.skipReason = reason;
+            return;
+        }
         Files.deleteIfExists(Paths.get(path, "perf-" + perfName + ".csv"));
         Files.deleteIfExists(Paths.get(path, "perf-" + perfName + ".json"));
         File rootPath = new File(path+File.separator+"root");
@@ -465,6 +507,10 @@ public class Main {
                     atleastOneFailed = true;
                     return;
                 }
+            }
+            if (results.skipReason != null) {
+                System.out.println("SKIP   " + name + " (" + results.skippedProfile + "): " + results.skipReason);
+                return;
             }
             if (results.exitCode == 111) {
                 System.out.println("OK     " + name + " completed in " + results.timeToComplete + " seconds");
