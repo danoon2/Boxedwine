@@ -3794,7 +3794,7 @@ intermittent failures are not declared fixed by these additions.
 
 Vantage is not yet included in the shared automation archive. Its original
 installer and functional GPU/feature benchmark have passed native Win32 and
-Win64 trials; the other native workers still require qualification.
+Win64 trials. Further worker trials and remaining limits are recorded below.
 
 The browser trial reaches the original application's insufficient-hardware
 dialog, which specifically requires DirectX 10. The independent
@@ -3811,7 +3811,7 @@ workers, using their build 47 native runtimes and filesystem 53. Both create
 D3D10 and exact-level-10_0 devices and report a maximum level of 11_0. These
 checks use fresh roots in the workers' interactive desktop sessions; the
 headless Intel worker therefore has the basic graphics capability needed for
-further native Vantage trials. Full benchmark qualification is still pending.
+further native Vantage trials. This probe alone does not qualify the benchmark.
 Results are retained in
 `tmp/catalog-automation/qualification74/vantage-caps75b-workers-proof.json`.
 
@@ -3828,3 +3828,29 @@ It prints all three query results and exits normally when the queries finish;
 exit zero alone does not imply D3D10 support. Inputs, results and the original
 application's warning are retained under
 `tmp/catalog-automation/qualification74/vantage-caps`.
+
+### Native Vantage worker trials
+
+Fresh complete trials with the private filesystem54 candidate passed on local
+NVIDIA Win64, Intel Win64, Adreno WinARM64 and Mesa Linux x64. All five installer
+checkpoints and all five playback checkpoints matched the unchanged NVIDIA
+recording, including the completed-results screen after the original GPU and
+feature tests. Both phases exited with 111 on their first attempt. The physical
+worker runtimes were copied from build47; no demo files or reference images
+were modified. Input hashes and ordered checkpoint verification are retained in
+`tmp/catalog-automation/qualification74/vantage-full75-proof.json`.
+
+The Mac build47 runtime with that same filesystem does not create a D3D10 device
+or an exact-level-10_0 D3D11 device: both queries return `80004005`. Its maximum
+successful feature level is 9_3. The independent probe completed normally, and
+the full benchmark was skipped on that configuration. This is a limit of the
+tested graphics backend, not a finding that the original demo is defective.
+The probe output and runtime identity are retained in
+`tmp/catalog-automation/qualification74/native75-mac-evidence`.
+
+These passes do not clear the earlier intermittent local failure: one fresh
+filesystem54 playback stalled in the SystemInfo scan, with guest threads
+waiting on Wine's `loader_section` owned by thread 01ec. The later untraced local
+run and three physical workers passed without that wait. Its cause remains
+unresolved, and filesystem54 remains private. The published automation pin is
+still filesystem53; Vantage has not been added to Jenkins.
