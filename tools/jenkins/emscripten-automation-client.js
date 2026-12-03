@@ -4,6 +4,8 @@
     const output = [];
     const browserErrors = [];
     let finished = false;
+    let failureReason;
+    let resultSubmitted = false;
     for (const name of ['log', 'warn', 'error']) {
         const original = console[name].bind(console);
         console[name] = (...args) => {
@@ -35,19 +37,31 @@
         return pending;
     };
     const progress = setInterval(() => flush().catch(console.error), 5000);
+    const submitResult = async result => {
+        if (resultSubmitted) return;
+        resultSubmitted = true;
+        return post('result', JSON.stringify(result));
+    };
+    const failImmediately = reason => {
+        if (resultSubmitted || failureReason) return;
+        failureReason = reason;
+        finished = true;
+        clearInterval(progress);
+        // An uncaught worker/runtime error can prevent onExit or FS.syncfs
+        // from ever completing. Preserve its output and let the runner stop
+        // this failed browser; the next attempt gets a fresh filesystem.
+        flush().then(() => submitResult({reason, browserErrors}))
+            .catch(failure => console.error('Automation result delivery failed: ' + failure));
+    };
     const originalArchiveFailure = failArchiveSetup;
     failArchiveSetup = error => {
         originalArchiveFailure(error);
         if (finished) return;
-        finished = true;
-        clearInterval(progress);
         const detail = String(error && error.stack || error);
         browserErrors.push(detail);
         // Setup failed before the guest started: there is no installed state
         // to flush and onExit will never run. Keep the error and retry fresh.
-        flush().then(() => post('result', JSON.stringify({
-            reason: 'archive_setup_failed', browserErrors
-        }))).catch(failure => console.error('Automation result delivery failed: ' + failure));
+        failImmediately('archive_setup_failed');
     };
     const originalLoadFile = loadFile;
     loadFile = (pathPrefix, filename, callback) => {
@@ -109,7 +123,9 @@
             try {
                 await Promise.all(uploads);
                 await flush();
-                const response = await post('result', JSON.stringify({code, syncError: error ? String(error) : null, browserErrors}));
+                if (failureReason) return;
+                const response = await submitResult({code, syncError: error ? String(error) : null, browserErrors});
+                if (!response) return;
                 const next = await response.json();
                 if (next.url) location.replace(next.url);
             } catch (failure) {
@@ -121,10 +137,12 @@
         const detail = String(event.error && event.error.stack || event.message);
         browserErrors.push(detail);
         console.error('Browser error: ' + detail);
+        failImmediately('browser_error');
     });
     addEventListener('unhandledrejection', event => {
         const detail = String(event.reason && event.reason.stack || event.reason);
         browserErrors.push(detail);
         console.error('Browser rejection: ' + detail);
+        failImmediately('browser_rejection');
     });
 })();

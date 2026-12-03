@@ -188,20 +188,54 @@ test('filesystem flush failure cannot be reported as success', async () => {
     assert.match(JSON.parse(h.requests.at(-1).body).syncError, /disk full/);
 });
 
-test('errors retain their stacks and still fail a successful guest exit', async () => {
+test('uncaught browser errors report promptly without waiting for guest exit or filesystem sync', async () => {
     const h = harness();
+    h.context.FS.syncfs = () => assert.fail('failed runtime must not wait for filesystem sync');
     h.events.error({message: 'short message', error: {stack: 'Error: full stack\n    at guest (boxedwine.js:1:42)'}});
     h.events.unhandledrejection({reason: {stack: 'Error: rejected\n    at cleanup (boxedwine.js:1:84)'}});
     h.events.error({message: 'worker without an Error object'});
     h.context.Module.onExit(111);
-    await h.finishSync(null);
+    await new Promise(resolve => setImmediate(resolve));
     const result = JSON.parse(h.requests.at(-1).body);
-    assert.equal(result.code, 111);
+    assert.equal(result.reason, 'browser_error');
+    assert.equal(result.code, undefined);
     assert.deepEqual(result.browserErrors, [
         'Error: full stack\n    at guest (boxedwine.js:1:42)',
         'Error: rejected\n    at cleanup (boxedwine.js:1:84)',
         'worker without an Error object',
     ]);
+    assert.equal(h.requests.filter(r => r.path.endsWith('/result')).length, 1);
+    const lines = h.requests.filter(r => r.path.endsWith('/log')).flatMap(r => JSON.parse(r.body));
+    assert.ok(lines.some(line => line.includes('Error: full stack')));
+});
+
+test('an unhandled rejection fails even when onExit is never reached', async () => {
+    const h = harness();
+    h.context.FS.syncfs = () => assert.fail('unresponsive runtime');
+    h.events.unhandledrejection({reason: new Error('worker startup failed')});
+    await new Promise(resolve => setImmediate(resolve));
+    const result = JSON.parse(h.requests.at(-1).body);
+    assert.equal(result.reason, 'browser_rejection');
+    assert.match(result.browserErrors[0], /worker startup failed/);
+});
+
+test('a browser error during pending filesystem sync wins over a later successful exit report', async () => {
+    const h = harness();
+    h.context.Module.onExit(111);
+    h.events.error({message: 'worker stopped during sync'});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(JSON.parse(h.requests.at(-1).body).reason, 'browser_error');
+    await h.finishSync(null);
+    assert.equal(h.requests.filter(r => r.path.endsWith('/result')).length, 1);
+});
+
+test('late browser errors cannot submit another result after completion', async () => {
+    const h = harness();
+    h.context.Module.onExit(111);
+    await h.finishSync(null);
+    h.events.error({message: 'late teardown error'});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.requests.filter(r => r.path.endsWith('/result')).length, 1);
 });
 
 test('native options and argv retain boundaries', () => {
