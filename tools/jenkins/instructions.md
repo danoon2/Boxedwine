@@ -3806,6 +3806,15 @@ allowing lower levels succeeds at 9_3. The same executable on native Win64,
 on the same NVIDIA PC and filesystem 53, creates both requested devices and
 reports a maximum level of 11_0.
 
+The same probe also succeeds on the Intel Win64 and Adreno WinARM64 Jenkins
+workers, using their build 47 native runtimes and filesystem 53. Both create
+D3D10 and exact-level-10_0 devices and report a maximum level of 11_0. These
+checks use fresh roots in the workers' interactive desktop sessions; the
+headless Intel worker therefore has the basic graphics capability needed for
+further native Vantage trials. Full benchmark qualification is still pending.
+Results are retained in
+`tmp/catalog-automation/qualification74/vantage-caps75b-workers-proof.json`.
+
 This matches the explicit 9_3 ceiling in
 [`webgl-adapter-context-caps-against-wine-11.0.patch`](../d3dToWebGL/webgl-adapter-context-caps-against-wine-11.0.patch).
 Browser Vantage remains unsupported by the current backend. Raising an advertised
