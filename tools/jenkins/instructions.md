@@ -3874,15 +3874,36 @@ The original NVIDIA references and every original demo file remain unchanged.
 Input hashes and all ordered checkpoints are retained in
 `tmp/catalog-automation/qualification74/3dmark06-native75b-proof.json`.
 
+The Intel Win32 candidate also passed a fresh install/play in 662 seconds with
+the build47 runtime and filesystem53. All 25 ordered checkpoints matched on the
+first attempt. Its four reviewed scene crops have the same geometry and
+materials as the NVIDIA images, with small renderer-dependent pixel differences;
+actions, UI references and original demo files remain unchanged. Evidence is in
+`tmp/catalog-automation/qualification74/3dmark06-native75c-Win32-proof.json`.
+
 The initial Windows ARM trial stayed at registration with an empty code field.
-A diagnostic retaining the original input sequence also captured an empty field
-before the Register click; it did not establish why the edit field missed input.
+A read-only guest cursor/focus observer then showed that the original recorded
+click at 604,616 arrived at 755,821, outside the edit rectangle
+(499,606)-(703,625). Native desktop fitting shrank the hidden 1280x1024 window
+to 1024x768 and applied that scale to playback input. Shift+Tab reached the
+field in a separate diagnostic, but is not an accepted recording workaround.
+Hidden windows now skip that automatic desktop fit. The existing
+`automationInputProbe.c` reproduced the problem independently on local x64 with
+`SDL_VIDEODRIVER=dummy`, `SDL_RENDER_DRIVER=software`, `-hideWindow`, and a
+1280x1024 guest resolution. With the recovery-click recording described above,
+the control reported `last=125,133 FAIL`; the corrected runtime reported
+`last=100,100 PASS`, with both the button event and polling observed and no
+stale cursor. Both recorder processes exited 111, so checking the probe's own
+result was essential. The ARM64 build also compiled, but the full Windows ARM
+3DMark06 replay still needs verification after Jenkins releases that worker.
+
 The Intel Win64 trial completed installation and saved the Proxycon scene, then
 exited during Firefly after Wine reported undefined graphics state. The Windows
 event and exact matching PDB resolve the native failure to `abort()` with
 exception `c0000409`, parameter 7. That identifies the exit path, not its caller
-or root cause; no crash dump was retained. Win32 and Linux ARM qualification
-remain pending. These findings are not successful automation qualifications or
+or root cause; no crash dump was retained. Linux ARM qualification and fixes for
+the two failed Windows platforms remain pending. The failed trials are not
+successful automation qualifications or
 evidence that the original demo is defective. 3DMark06 remains outside the
 published archive and is native-only under the requested browser scope.
 

@@ -1225,7 +1225,10 @@ void KNativeScreenSDL::recreateMainWindow() {
             // Browser layout scales the canvas with CSS. SDL's reported desktop
             // can still be the initial 800x600 canvas, so fitting to it would
             // leave a second scale in the guest mouse-coordinate conversion.
-            if (cx > dm.w || cy > dm.h) {
+            // Hidden automation windows do not need to fit the host desktop.
+            // Shrinking them also scales recorded mouse coordinates, so a
+            // headless worker with a smaller desktop clicks the wrong controls.
+            if (KSystem::videoOption != VIDEO_HIDE_WINDOW && (cx > dm.w || cy > dm.h)) {
                 cx = dm.w;
                 cy = dm.h;
                 input->scaleX = dm.w * 100 / input->width;
