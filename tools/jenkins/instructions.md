@@ -3118,6 +3118,28 @@ the incorrect output has not been accepted as a new reference. Evidence is in
 `tmp/catalog-automation/3dmark66b-intel-csmt0-generated`,
 `3dmark66-intel-gl33-generated`, and `3dmark66-intel-vkd3d-generated`.
 
+An explicit Vulkan diagnostic with filesystem53 instead faults in WineD3D's
+`shader_spirv_resource_bindings_init`: the fixed-function HLSL generator emits
+`mul(c.texture_matrices[0], )` for `CAMERASPACENORMAL`, compilation fails, and the
+draw dereferences missing shader backend data. Applying the existing WebGL
+camera-coordinate patches to private native Wine modules removes that shader
+error, but the four saved Vulkan scenes are black. Vulkan also does not advertise
+texture generation to the independent D3D9 probe. This is not a successful
+alternative backend or an accepted image reference.
+
+The same private patches correct native GLSL sphere-map coordinates. With both
+the full and web filesystem's native Wine module, the original control completes
+72 of 96 coordinate cases with 121 failures; the corrected module completes all
+96 cases and 2,236 assertions with no failures. All 384 coordinate components
+match the frozen Windows oracle. The shader patches and modules remain private;
+they have not changed the filesystem53 pin or the separate WebGL DLLs. Ordinary
+GLSL still produces Intel's white sunglasses, while `glsl-vkd3d` still loses
+other textures. Evidence is retained under
+`tmp/catalog-automation/qualification74/texgen80`, `texgen80-web`, and the
+`3dmark2001-fault77`, `shader78`, `fixed79`, `fixed80`, and `glsl81` diagnostic
+directories. The initial `hlsl-texgen78` prototype has an incorrect sphere-map
+formula and must not be released.
+
 ### Retry corrections and GPU references: automation66
 
 Automation66 preserves all original demo files and updates six existing tests.
@@ -3855,6 +3877,13 @@ tested graphics backend, not a finding that the original demo is defective.
 The probe output and runtime identity are retained in
 `tmp/catalog-automation/qualification74/native75-mac-evidence`.
 
+Fresh explicit OpenGL and Vulkan probes on that Mac runtime both confirm the
+same limit: D3D10 and exact level 10_0 creation fail, while the maximum successful
+level is 9_3. Both probes exit normally, and the Vulkan adapter functions in its
+trace confirm that it actually used the requested backend. The benchmark was
+not launched on either unsupported configuration. The results are retained in
+`tmp/catalog-automation/qualification74/vantage-backends76-mac-status.json`.
+
 These passes do not clear the earlier intermittent local failure: one fresh
 filesystem54 playback stalled in the SystemInfo scan, with guest threads
 waiting on Wine's `loader_section` owned by thread 01ec. The later untraced local
@@ -3962,6 +3991,12 @@ Cinebench (318 native cases) and 47 browser apps (188 cases).
 
 The archive is 3,279,749,316 bytes, SHA-256
 `99988340a2a28b81988acd648a2ab87b7c7d8f96ac4e1996ba6893ebe5243171`. The complete published HTTPS download was verified against this pin.
-Both native and browser Jenkins runners select it. Broad Jenkins validation
-follows publication; the previously documented unrelated intermittent issues
-are not declared fixed by this recording update.
+Both native and browser Jenkins runners select it. Build48 at `41bb4f529`
+finished successfully in 143.3 minutes: all 318 native cases, all 188 browser
+cases, and all 32 unit-test batches passed, without a failed native attempt or
+browser retry. The browser targets ran on Linux x64 (84 cases), Mac (76), and
+Linux ARM (28); Movies' four targets ran sequentially on ARM. The archived
+case inventory and stage times were checked against the exact manifest and
+archive, with no missing or unexpected cases. Evidence is in
+`tmp/jenkins-movies-failure/coverage48.json`. The previously documented unrelated
+intermittent issues are not declared fixed by this recording update.
