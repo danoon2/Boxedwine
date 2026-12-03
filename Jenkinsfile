@@ -565,6 +565,7 @@ pipeline {
                         script { 
                             gitCheckout() 
                         }
+                        powershell '& ./tools/jenkins/test-prepare-windows-desktop.ps1'
                         bat "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\Bin\\msbuild\" \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=win32"
                         bat "project\\msvc\\BoxedWine\\Test\\BoxedWine.exe"
                         bat "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\Bin\\msbuild\" \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=x64"
@@ -579,6 +580,7 @@ pipeline {
                         script { 
                             gitCheckout() 
                         }
+                        powershell '& ./tools/jenkins/test-prepare-windows-desktop.ps1'
                         bat "msbuild \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=ARM64"
                         bat "project\\msvc\\BoxedWine\\ARM64\\Test\\BoxedWine.exe"
                     }
@@ -906,6 +908,7 @@ pipeline {
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
                             unstash "windows"
+                            powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
                             retryCinebench('Cinebench-Win32') {
                                 bat '''
                                     java -jar bin\\BoxedWineRunner.jar -user-reg fs/user.reg -name \"Cinebench-Win32\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
@@ -948,6 +951,7 @@ pipeline {
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
                             unstash "windowsARM64"
+                            powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
                             retryCinebench('Cinebench-WinArm64') {
                                 bat '''
                                     java -jar bin\\BoxedWineRunner.jar -user-reg fs/user.reg -name \"Cinebench-WinArm64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo

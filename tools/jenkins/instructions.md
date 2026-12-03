@@ -2174,8 +2174,34 @@ Jenkins account and shares the Asahi reference. The Adreno recording uses Escape
 an intermittent intro timeout, retaining its existing facade reference; it
 passed twice with fresh roots after that change.
 Windows tests must run in an interactive desktop session; the SSH service's
-session 0 did not provide usable OpenGL. macOS must run under the logged-in
-desktop account: SSH as another user failed before rendering (`CGL` invalid
+session 0 did not provide usable OpenGL. A disconnected Remote Desktop session
+can also lose hardware graphics access. In build 46, disconnecting the Intel
+worker's RDP session before native automation left SDL using its software
+renderer and Wine reporting `Failed to get any configs from eglChooseConfig`.
+Broken Sword exited before its first checkpoint, while other GL demos exited
+or timed out. The same Alone in the Dark recording passed after returning the
+worker's existing Jenkins session to its console, with no runtime, filesystem
+or reference-image change.
+
+Both Windows automation stages run `prepare-windows-desktop.ps1` before the
+tests. It leaves active console and RDP sessions alone, and uses `tscon` to
+restore its own disconnected session only when no other logged-in session
+occupies the console. It verifies the resulting console session and fails
+before running tests if restoration is unavailable. Session 0 is rejected.
+The helper's decision tests run with
+`powershell -File tools/jenkins/test-prepare-windows-desktop.ps1` without
+transferring any sessions.
+
+Before leaving a Windows worker through RDP, run `query user` to identify the
+session containing the Jenkins agent, then run `tscon <session-id> /dest:console`
+from an elevated prompt. This transfers that session to the console and
+disconnects RDP without logging off the agent. An administrator SSH connection
+can perform the transfer too; keep Jenkins and its tests in the existing
+desktop session. Processes that already failed graphics initialization need
+to be relaunched after the transfer.
+
+macOS must run under the logged-in desktop account: SSH as another user failed
+before rendering (`CGL` invalid
 display; SDL reported no displays). Access to the Jenkins desktop account
 resolved that environment issue without an engine or reference-image change.
 
