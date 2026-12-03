@@ -1,0 +1,50 @@
+user.exe16: Yield when retrieving low-priority Win16 messages.
+
+A timer callback that takes longer than its interval keeps its task queue
+busy. GetMessage16 then retains the Win16 lock indefinitely, blocking other
+tasks that need to process sent messages. Restore cooperative scheduling for
+WM_TIMER and WM_PAINT, preserving nested lock ownership and PM_NOYIELD.
+
+Offer a scheduler handoff before reacquiring: an immediate release/restore
+can let the caller consume its own critical-section wakeup.
+
+--- a/dlls/user.exe16/message.c
++++ b/dlls/user.exe16/message.c
+@@ -1601,6 +1601,19 @@
+ }
+ 
+ 
++/* Win16 scheduling must let other tasks run before low-priority work,
++ * even when a busy message queue never reaches a blocking wait. */
++static void yield_for_low_priority_message( UINT message )
++{
++    DWORD count;
++
++    if (message != WM_PAINT && message != WM_TIMER) return;
++    ReleaseThunkLock( &count );
++    /* Reacquiring immediately can consume our own wakeup. */
++    if (count) SwitchToThread();
++    RestoreThunkLock( count );
++}
++
+ /***********************************************************************
+  *		PeekMessage32 (USER.819)
+  */
+@@ -1615,6 +1628,7 @@
+     if(USER16_AlertableWait)
+         MsgWaitForMultipleObjectsEx( 0, NULL, 0, 0, MWMO_ALERTABLE );
+     if (!PeekMessageA( &msg, hwnd, first, last, flags )) return FALSE;
++    if (!(flags & PM_NOYIELD)) yield_for_low_priority_message( msg.message );
+ 
+     msg16->msg.time    = msg.time;
+     msg16->msg.pt.x    = (INT16)msg.pt.x;
+@@ -1670,7 +1684,8 @@
+ 
+     if(USER16_AlertableWait)
+         MsgWaitForMultipleObjectsEx( 0, NULL, INFINITE, 0, MWMO_ALERTABLE );
+-    GetMessageA( &msg, hwnd, first, last );
++    if (GetMessageA( &msg, hwnd, first, last ) > 0)
++        yield_for_low_priority_message( msg.message );
+     msg16->msg.time    = msg.time;
+     msg16->msg.pt.x    = (INT16)msg.pt.x;
+     msg16->msg.pt.y    = (INT16)msg.pt.y;

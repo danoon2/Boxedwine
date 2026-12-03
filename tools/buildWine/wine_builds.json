@@ -578,6 +578,14 @@
       },
       "apply_patch": "wine11_desktop_close_before_owner.patch",
       "reason": "Recheck deferred desktop shutdown when explorer registers its window owner after the last application has already exited"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_win16_message_yield.patch",
+      "reason": "Yield the Win16 lock when retrieving timer and paint messages so busy low-priority queues cannot starve other tasks; preserve PM_NOYIELD and nested ownership"
     }
   ]
 }

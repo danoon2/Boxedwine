@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v50-framebuffer-readback-20261201",
+  "manifest_id": "wine11-webgl-filesystems-v52-win16-yield-20261203",
   "wine_version": "11.0",
-  "build_date": "2026-12-01",
+  "build_date": "2026-12-03",
   "source_date_epoch": 1768319767,
   "wine_source_commit": "db11d0fe6a169c457e23d007e20404643d067aa8",
   "patch_manifest": {
-    "path": "tools/testing/wine/webgl-test-divergences-v59.json",
-    "sha256": "c209d4fb8127331a821b87f5ddfb524c3ef95ef8859a35771d37850dc25e6f48"
+    "path": "tools/testing/wine/webgl-test-divergences-v60.json",
+    "sha256": "712222a6396314e4ffcfd86f188602d9c959a8476529467aa8acbe5780286bbb"
   },
   "webgl_directory": "home/username/.wine/drive_c/webgl",
   "dlls": {
@@ -63,7 +63,7 @@
     },
     "wined3d.dll": {
       "size": 3999667,
-      "sha256": "c7c8c3f3dfff72e34b3997a4a9f90db791772972f824882f850978d9c69f94b5",
+      "sha256": "b1aeba4775c3813b091441d9706a47e6ea56e6716ff87412d92e6349f497b377",
       "required_imports": [
         "opengl32.dll"
       ]
@@ -118,21 +118,21 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v50": {
+    "full-v52": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "50",
+      "filesystem_version": "52",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216616766,
-      "sha256": "2397060eab1504f2e76532883f31221d8f1cc3fc2b8af721abc3a977df546020"
+      "size": 216616893,
+      "sha256": "64e298bf35c734304d7b620de40318b7d419fd3167c4a4843502f441bf4f71f5"
     },
-    "web-v50": {
+    "web-v52": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "50",
+      "filesystem_version": "52",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96629280,
-      "sha256": "eb290f5210f46682eda1805085528bc6871939fcaf99480f200858192e88f837"
+      "size": 96634327,
+      "sha256": "468098b2c4c5e025f9faee2fd80b37b263a46431bd399dbcd2a98e4061968a33"
     }
   }
 }

@@ -15,9 +15,26 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 50 is published at `/v2/50/`; `/v2/latest` and the legacy catalog
-select this revision. WebGL framebuffer downloads now use the existing color
-conversion used for texture downloads, correcting red/blue reversal in
+Revision 52 is published at `/v2/52/`; `/v2/latest`, the native UI catalog,
+web build defaults and automation select this revision. It restores cooperative
+Win16 message scheduling for busy timer/paint queues, fixing Monkey Island's
+original InstallShield cleanup helper starving another installer task. It also
+includes the conditional WebGL clip-distance support from unpublished candidate
+51 (source series v60). Only regular Wine `user.exe16.so`, WebGL `wined3d.dll`,
+`version.txt` and `changes.txt` differ from published revision 50.
+
+Both variants pass all four browser modes of the 27-case Win16 probe and their
+filesystem smoke checks. The full filesystem also passes 62 native UI integration
+checks. The final module passed 900 native checks on each Windows engine. Packaged revision 52
+passed Monkey Island on all four browser targets on Windows, Linux x64, Mac
+and Linux ARM64, plus native Win32/x64. SimTower and WinTrek passed those two
+native engines and all four browser targets. Full Jenkins qualification follows
+the new pins. Build, source and validation records, including candidate 51's
+clip-distance qualification, are retained in `tmp/filesystem-v52-release`.
+See the [Win16 scheduling probe](probes/win16-message-yield.md).
+
+Revision 50 remains available at `/v2/50/`. WebGL framebuffer downloads use the
+existing color conversion used for texture downloads, correcting red/blue reversal in
 3DMark2001 SE image-quality output. Only `C:/webgl/wined3d.dll`, `version.txt`,
 and `changes.txt` differ from 49. Regular Wine, all other runtime files, prefix
 settings, and ZIP metadata are preserved. All eight WebGL DLLs were rebuilt
@@ -317,13 +334,13 @@ then run under Wine with `WINE_D3D_CONFIG=renderer=gdi`. It must print
 `DDRAW_FLIP_PASS`; the unpatched Wine 11 build faults during the first iteration.
 The separate PE32 WineD3D in `C:/webgl` includes the same lifetime fix, pinned by
 [`webgl_filesystems.json`](webgl_filesystems.json) and the
-[v59 patch manifest](../testing/wine/webgl-test-divergences-v59.json). To test that
+[v60 patch manifest](../testing/wine/webgl-test-divergences-v60.json). To test that
 copy, place the probe in `C:/webgl` and set `WINEDLLOVERRIDES=ddraw,wined3d=n`.
 Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v50` and `web-v50` profiles. The complete filesystem is
+archives in its `full-v52` and `web-v52` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

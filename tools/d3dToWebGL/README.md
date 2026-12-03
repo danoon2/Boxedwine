@@ -1,17 +1,17 @@
 # Wine 11 DirectX-to-WebGL patch series
 
 The current filesystem release source series is pinned by
-[`webgl-test-divergences-v59.json`](../testing/wine/webgl-test-divergences-v59.json).
-It contains 81 production patches and one separate Wine graphics-test adaptation.
-The [v59 inventory](../testing/wine/webgl-patch-inventory-v59.json) records the ordered
+[`webgl-test-divergences-v60.json`](../testing/wine/webgl-test-divergences-v60.json).
+It contains 82 production patches and one separate Wine graphics-test adaptation.
+The [v60 inventory](../testing/wine/webgl-patch-inventory-v60.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
 
 Source series [v60](../testing/wine/webgl-test-divergences-v60.json), with its
 [inventory](../testing/wine/webgl-patch-inventory-v60.json), adds conditional
 [user clip distances](webgl-clip-cull-distance-against-wine-11.0.patch). It is
-being qualified for the next filesystem release; published revision 50 still
-uses v59. Boxedwine enables `WEBGL_clip_cull_distance` only when the current
-browser context supports it and the extension filter permits it. Wine then
+published in filesystem revision 52; revision 50 retains v59. Boxedwine enables
+`WEBGL_clip_cull_distance` only when the current browser context supports it and
+the extension filter permits it. Wine then
 uses its existing clip-plane uniforms and shader output with the extension's
 `GL_ANGLE_clip_cull_distance` directive. Without support, Wine retains zero
 advertised planes and rejects unsupported Get/SetClipPlane calls.
