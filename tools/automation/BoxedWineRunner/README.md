@@ -14,10 +14,11 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
-The current bundle is `automation72.zip`: 49 native app recordings plus the
-separate native Cinebench benchmark. Browser automation covers 46 apps. Alice
-and Alone in the Dark use native OpenGL and are native-only; MechCommander2
-also remains native-only because of its browser cinematic transition problem.
+The current bundle is `automation73.zip`: 50 native app recordings plus the
+separate native Cinebench benchmark. Browser automation covers 46 apps. Alice,
+Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
+MechCommander2 also remains native-only because of its browser cinematic
+transition problem.
 Monkey Island's quit-dialog comparison excludes the animated background.
 MechCommander2 compares the selected unit's name outside the moving health bar.
 Force Commander's Windows ARM recording recovers the pause menu until the
@@ -25,7 +26,9 @@ paused-world checkpoint matches. The bundle includes Force Commander browser
 profiles and native recovery for Movies and Steel Soldiers. F16 uses a separate
 registry import to disable its
 Wine audio device during automation; its original mixer scheduling issue
-remains unresolved. All original demo files are retained.
+remains unresolved. MechWarrior3 waits for the pilot-entry dialog, and its
+Adreno recording realigns the relative cursor before leaving the mission.
+WinTrek recovers the briefing dismissal. All original demo files are retained.
 Jenkins downloads Wine filesystem revision 52 independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).

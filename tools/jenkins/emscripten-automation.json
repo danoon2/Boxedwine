@@ -1,13 +1,14 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation72.zip",
-    "size": 2716718360,
-    "sha256": "e4c0eecd5b940c55d38dcf5dd901d57266d54319df22309803600ba4eeacdea4"
+    "url": "https://boxedwine.org/v2/1/automation73.zip",
+    "size": 2958558199,
+    "sha256": "ef64e7a0bab134880734dcce11d618f083377af836188c5097d18efb74b4cd05"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
     "alice",
     "aloneinthedark",
+    "citiesinmotion",
     "mechcommander2"
   ],
   "agent_labels": {

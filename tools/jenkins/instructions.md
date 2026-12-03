@@ -3680,3 +3680,53 @@ observer; it passed separate real Chrome worker success/failure controls and
 Castle on all four Emscripten targets. The final filesystem 52 Monkey Island
 matrix also includes it. It shares the existing graphics-test observer and
 does not change the runtime WASM.
+
+### Cities in Motion and retry recovery: automation73
+
+`automation73.zip` adds Cities in Motion as a native OpenGL recording. It
+installs the original demo, enters the tutorial, checks the rendered world,
+opens the pause menu and exits. Fresh runs passed on all six Jenkins native
+configurations using the exact build 46 runtimes and filesystem 52. Its Intel,
+NVIDIA, Adreno, Asahi and Metal profiles retain the qualified renderer-specific
+world images. It is listed under `native_only_apps`; no browser support is
+claimed for this OpenGL-only demo.
+
+MechWarrior3 now waits for the pilot-entry dialog before typing, recovering a
+missed Instant Action click. Normal and deliberately omitted-click runs passed
+on local NVIDIA Win32/x64 and all six physical Jenkins native configurations.
+The new pilot-entry crop is identical across those profiles. Existing image
+references are unchanged. On Windows ARM, read-only input/frame samples also
+showed relative cursor motion of approximately 1.3 times the recorded movement,
+with an offset that changed after entering the cockpit. The Adreno recording
+clamps the cursor to screen edges before the mission-exit menus and uses the
+measured coordinates thereafter. Both a normal run and a control omitting all
+six relevant initial clicks passed every ordered checkpoint and exited with
+111. This fixes the recording; the origin of the relative-motion behavior has
+not been assigned to the game, Wine or Boxedwine.
+
+Alone in the Dark's Adreno recording holds Enter for 500 ms when starting the
+game and restores short key presses afterward. Force Commander's Adreno
+recording rechecks the pause menu after the world checkpoint, before clicking
+End Mission. Each passed both a normal run and a control exercising recovery.
+WinTrek repeats its briefing-dismissal click until the controls checkpoint
+matches; twelve local normal/control cases passed across Win32, Win64 and all
+four browser targets. These changes retain the original demo files and all
+existing reference images.
+
+The archive is 2,958,558,199 bytes, SHA-256
+`ef64e7a0bab134880734dcce11d618f083377af836188c5097d18efb74b4cd05`.
+Seven existing recording files change; four pilot-entry
+images and 106 Cities in Motion files are added. Every retained archive member,
+ZIP CRCs, all 46 prepared browser apps, cache reuse, native profile references
+and the complete published HTTPS download were verified. Both runners consume
+these packaged recordings directly, with no recording patches. Filesystem 52
+remains the shared pin. The suite now contains 306 native cases including
+Cinebench and 184 browser cases. Detailed input identities and qualification
+are retained in `automation/provenance/catalog73.json`.
+
+Build 46 passed all 300 then-current native cases and all 184 browser cases;
+all browser cases passed on their first attempt. Native retries still included
+Tropico's ARM memory panic and MechCommander2's missing Windows ARM HUD. Those
+intermittent issues are not claimed fixed by this archive. Jenkins now also
+restores its own disconnected Windows desktop session before graphics tests,
+while refusing to displace a different logged-in console user.
