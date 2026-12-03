@@ -6,6 +6,26 @@ It contains 82 production patches and one separate Wine graphics-test adaptation
 The [v60 inventory](../testing/wine/webgl-patch-inventory-v60.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
 
+Candidate source series [v61](../testing/wine/webgl-test-divergences-v61.json)
+and its [inventory](../testing/wine/webgl-patch-inventory-v61.json) add
+[active clip-plane variants](webgl-active-clip-planes-against-wine-11.0.patch).
+Wine previously emitted all eight clip distances whenever any plane was enabled.
+On ARM Linux's ANGLE/Mesa backend, those scalar array elements plus ten shader
+varyings failed to link, leaving 3DMark05's Canyon water black. WebGL vertex
+shaders now emit only enabled planes, with the mask included in both fixed-function
+and programmable shader cache keys. Uniform locations are queried individually
+because inactive array elements can be optimized out. Capabilities and native
+clip-output generation are unchanged.
+
+The expanded [rendering probe](../testing/wine/tests/d3d9_clip_distances_repro.c)
+checks 54 draws and 1,655 assertions, including shader model 3 varying pressure,
+hardware/software vertex processing, changing nonzero masks, and sparse plane 5.
+It passes all four browser modes on Windows and ARM Linux. The old DLL fails
+176 assertions on ARM in the same probe. A disabled-extension control passes
+on Windows. Evidence is in `tmp/catalog-automation/qualification73/clip73-arm`
+and `clip73-local`; candidate filesystem 53 is still being qualified and is
+not published. Released filesystem 52 remains pinned to v60.
+
 Source series [v60](../testing/wine/webgl-test-divergences-v60.json), with its
 [inventory](../testing/wine/webgl-patch-inventory-v60.json), adds conditional
 [user clip distances](webgl-clip-cull-distance-against-wine-11.0.patch). It is
@@ -16,8 +36,8 @@ uses its existing clip-plane uniforms and shader output with the extension's
 `GL_ANGLE_clip_cull_distance` directive. Without support, Wine retains zero
 advertised planes and rejects unsupported Get/SetClipPlane calls.
 
-The [rendering regression](../testing/wine/tests/d3d9_clip_distances_repro.c)
-passes 725 checks across 24 draws on native Win32/x64 and all four browser
+The original 24-draw [rendering regression](../testing/wine/tests/d3d9_clip_distances_repro.c)
+passed 725 checks on native Win32/x64 and all four browser
 targets. It covers fixed-function and VS 2.0 shaders with hardware/software
 vertex processing, two planes, reversed/updated equations, and disable/re-enable
 transitions. The old browser runtime/filesystem fails the required capability

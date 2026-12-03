@@ -1,0 +1,123 @@
+diff --git a/dlls/wined3d/glsl_shader.c b/dlls/wined3d/glsl_shader.c
+--- a/dlls/wined3d/glsl_shader.c
++++ b/dlls/wined3d/glsl_shader.c
+@@ -194,7 +194,7 @@
+     GLint pointsize_c_att_location;
+     GLint pointsize_l_att_location;
+     GLint pointsize_q_att_location;
+-    GLint clip_planes_location;
++    GLint clip_planes_location[WINED3D_MAX_CLIP_DISTANCES];
+ };
+ 
+ struct glsl_hs_program
+@@ -2006,7 +2006,8 @@
+         if (gl_info->supported[WINED3D_GLSL_130])
+         {
+             for (i = 0; i < gl_info->limits.user_clip_distances; ++i)
+-                GL_EXTCALL(glUniform4fv(prog->vs.clip_planes_location + i, 1, &constants->clip_planes[i].x));
++                if (prog->vs.clip_planes_location[i] != -1)
++                    GL_EXTCALL(glUniform4fv(prog->vs.clip_planes_location[i], 1, &constants->clip_planes[i].x));
+         }
+         else
+         {
+@@ -8658,7 +8659,8 @@
+             shader_addline(buffer, "gl_ClipVertex = gl_Position;\n");
+         else
+             for (i = 0; i < gl_info->limits.user_clip_distances; ++i)
+-                shader_addline(buffer, "gl_ClipDistance[%u] = dot(gl_Position, clip_planes[%u]);\n", i, i);
++                if (!wined3d_settings.webgl || (args->clip_plane_mask & (1u << i)))
++                    shader_addline(buffer, "gl_ClipDistance[%u] = dot(gl_Position, clip_planes[%u]);\n", i, i);
+     }
+ 
+     if (args->point_size && !shader->reg_maps.point_size)
+@@ -9296,7 +9298,7 @@
+ {
+     if ((stored->swizzle_map & use_map) != new->swizzle_map)
+         return FALSE;
+-    if ((stored->clip_enabled) != new->clip_enabled)
++    if (stored->clip_enabled != new->clip_enabled || stored->clip_plane_mask != new->clip_plane_mask)
+         return FALSE;
+     if (stored->point_size != new->point_size)
+         return FALSE;
+@@ -9925,7 +9927,8 @@
+                 shader_addline(buffer, "gl_ClipVertex = ec_pos;\n");
+             else
+                 for (i = 0; i < gl_info->limits.user_clip_distances; ++i)
+-                    shader_addline(buffer, "gl_ClipDistance[%u] = dot(ec_pos, clip_planes[%u]);\n", i, i);
++                    if (!wined3d_settings.webgl || (settings->clip_plane_mask & (1u << i)))
++                        shader_addline(buffer, "gl_ClipDistance[%u] = dot(ec_pos, clip_planes[%u]);\n", i, i);
+         }
+         shader_addline(buffer, "ec_pos /= ec_pos.w;\n");
+     }
+@@ -10846,7 +10849,13 @@
+     vs->pointsize_c_att_location = GL_EXTCALL(glGetUniformLocation(program_id, "ffp_point.c_att"));
+     vs->pointsize_l_att_location = GL_EXTCALL(glGetUniformLocation(program_id, "ffp_point.l_att"));
+     vs->pointsize_q_att_location = GL_EXTCALL(glGetUniformLocation(program_id, "ffp_point.q_att"));
+-    vs->clip_planes_location = GL_EXTCALL(glGetUniformLocation(program_id, "clip_planes"));
++    /* WebGL variants omit inactive clip outputs, so individual uniforms may
++     * be optimized out. Never derive their locations from another element. */
++    for (i = 0; i < WINED3D_MAX_CLIP_DISTANCES; ++i)
++    {
++        string_buffer_sprintf(name, "clip_planes[%u]", i);
++        vs->clip_planes_location[i] = GL_EXTCALL(glGetUniformLocation(program_id, name->buffer));
++    }
+ 
+     string_buffer_release(&priv->string_buffers, name);
+ }
+@@ -11445,8 +11454,9 @@
+                 || entry->vs.material_shininess_location != -1)
+             entry->constant_update_mask |= WINED3D_SHADER_CONST_FFP_MATERIAL;
+     }
+-    if (entry->vs.clip_planes_location != -1)
+-        entry->constant_update_mask |= WINED3D_SHADER_CONST_VS_CLIP_PLANES;
++    for (i = 0; i < WINED3D_MAX_CLIP_DISTANCES; ++i)
++        if (entry->vs.clip_planes_location[i] != -1)
++            entry->constant_update_mask |= WINED3D_SHADER_CONST_VS_CLIP_PLANES;
+     if (entry->vs.pointsize_min_location != -1)
+         entry->constant_update_mask |= WINED3D_SHADER_CONST_VS_POINTSIZE;
+ 
+diff --git a/dlls/wined3d/shader.c b/dlls/wined3d/shader.c
+--- a/dlls/wined3d/shader.c
++++ b/dlls/wined3d/shader.c
+@@ -2789,6 +2789,9 @@
+     }
+ 
+     args->clip_enabled = !!state->extra_vs_args.clip_planes;
++    /* In WebGL clip distances consume varying slots. Key shader variants by
++     * the active mask so disabled planes do not exhaust the linker budget. */
++    args->clip_plane_mask = wined3d_settings.webgl ? state->extra_vs_args.clip_planes : 0;
+     args->point_size = state->primitive_type == WINED3D_PT_POINTLIST;
+     args->next_shader_type = hull_shader ? WINED3D_SHADER_TYPE_HULL
+             : geometry_shader ? WINED3D_SHADER_TYPE_GEOMETRY : WINED3D_SHADER_TYPE_PIXEL;
+diff --git a/dlls/wined3d/utils.c b/dlls/wined3d/utils.c
+--- a/dlls/wined3d/utils.c
++++ b/dlls/wined3d/utils.c
+@@ -7088,6 +7088,7 @@
+     }
+ 
+     settings->clipping = !!state->extra_vs_args.clip_planes;
++    settings->clip_plane_mask = wined3d_settings.webgl ? state->extra_vs_args.clip_planes : 0;
+     settings->diffuse = vdecl->diffuse;
+     settings->normal = vdecl->normal;
+     settings->normalize = settings->normal && state->render_states[WINED3D_RS_NORMALIZENORMALS];
+diff --git a/dlls/wined3d/wined3d_private.h b/dlls/wined3d/wined3d_private.h
+--- a/dlls/wined3d/wined3d_private.h
++++ b/dlls/wined3d/wined3d_private.h
+@@ -1529,6 +1529,7 @@
+     unsigned int next_shader_input_count;
+     uint32_t interpolation_mode[WINED3D_PACKED_INTERPOLATION_SIZE];
+     BYTE fog_src;
++    BYTE clip_plane_mask;
+     BYTE clip_enabled : 1;
+     BYTE point_size : 1;
+     BYTE flatshading : 1;
+@@ -2766,7 +2767,8 @@
+     DWORD diffuse         : 1;
+     DWORD fog             : 3;
+     DWORD fog_is_vertex   : 1;
+-    DWORD padding         : 12;
++    DWORD clip_plane_mask : 8;
++    DWORD padding         : 4;
+ 
+     DWORD swizzle_map; /* MAX_ATTRIBS, 32 */
+ 
