@@ -246,6 +246,8 @@ public class RunnerTests {
                 diagnostic.load(reader);
             }
             check("skipped".equals(diagnostic.getProperty("status")), "missing skipped status");
+            check(fixture.resolve("nonexistent").toString().equals(diagnostic.getProperty("executable")),
+                    "skip diagnostic lost the configured executable");
             check("native-metal".equals(diagnostic.getProperty("graphicsProfile")), "wrong skipped profile");
             check(reason.equals(diagnostic.getProperty("reason")), "skip diagnostic lost reason");
             check(!diagnostic.containsKey("exitCode") && !Files.exists(attempt.resolve("play")), "skip fabricated a phase result");

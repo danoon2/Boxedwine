@@ -343,6 +343,7 @@ public class Main {
             if (results.diagnosticsDirectory != null) {
                 Properties diagnostic = new Properties();
                 diagnostic.setProperty("status", "skipped");
+                diagnostic.setProperty("executable", boxedWineExe);
                 diagnostic.setProperty("graphicsProfile", profile);
                 diagnostic.setProperty("reason", reason);
                 try (java.io.Writer writer = Files.newBufferedWriter(

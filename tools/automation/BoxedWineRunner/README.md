@@ -73,7 +73,9 @@ For a verified platform limitation, an app's `automation.properties` can declare
 The runner checks this alongside profile directories, in the requested profile
 order. An explicit limitation stops fallback and prints `SKIP` with its reason;
 it neither launches the app nor removes its existing writable root. Diagnostics
-record `status=skipped`, `graphicsProfile` and `reason` in the app's first attempt.
+record `status=skipped`, `executable`, `graphicsProfile` and `reason` in the app's
+first attempt. The executable identifies separate Win32 and Win64 invocations
+that share an archive directory.
 This is not a passed recording. Missing profiles and phases still fail. Empty
 reasons, invalid profile names, GDI exclusions, and profiles that have both
 recordings and an unsupported declaration are errors.
