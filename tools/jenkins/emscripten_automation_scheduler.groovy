@@ -1,0 +1,75 @@
+import com.cloudbees.groovy.cps.NonCPS
+
+// Only serializable maps, lists and primitives cross Pipeline suspension points.
+// These short controller-side operations perform no Pipeline steps: choosing
+// work and recording its ownership must not yield between parallel branches.
+@NonCPS
+Map createQueue(Map manifest, Map eligibleNodes) {
+    def targets = ['st', 'mt', 'jit', 'mtjit']
+    def pending = []
+    def seen = []
+    manifest.apps.each { app ->
+        if (!(app instanceof String) || seen.contains(app)) {
+            throw new IllegalArgumentException('apps must contain unique names')
+        }
+        seen.add(app)
+        def settings = manifest.app_settings?.get(app) ?: [:]
+        def requested = settings.containsKey('targets') ? settings.targets : targets
+        if (!(requested instanceof List) || requested.isEmpty() ||
+                requested.any { !(it instanceof String) || !targets.contains(it) } ||
+                requested.toSet().size() != requested.size()) {
+            throw new IllegalArgumentException("${app}: targets must be a nonempty list of unique st, mt, jit or mtjit names")
+        }
+        if (!eligibleNodes[app]) {
+            throw new IllegalArgumentException("${app}: no online worker matches its agent label")
+        }
+        targets.findAll { requested.contains(it) }.each { target ->
+            pending.add([id: "${target}/${app}".toString(), app: app, target: target,
+                         nodes: new ArrayList(eligibleNodes[app]),
+                         fallbackSeconds: (settings.timeout ?: 900) as double])
+        }
+    }
+    return [pending: pending, running: [:], completed: [], workers: [:], estimates: [:]]
+}
+
+@NonCPS
+void registerWorker(Map state, String worker, Map resources) {
+    int slots = resources.slots as int
+    if (slots < 1) throw new IllegalArgumentException('Worker requires at least one slot')
+    state.workers[worker] = [slots: slots, active: 0,
+                             estimates: new LinkedHashMap(resources.case_seconds ?: [:])]
+    (resources.case_seconds ?: [:]).each { key, seconds ->
+        if (seconds instanceof Number && seconds > 0) {
+            state.estimates[key] = Math.max((state.estimates[key] ?: 0) as double, seconds as double)
+        }
+    }
+}
+
+@NonCPS
+Map claimCase(Map state, String worker) {
+    def capacity = state.workers[worker]
+    if (!capacity) throw new IllegalArgumentException('Worker has not been prepared: ' + worker)
+    def eligible = state.pending.findAll { it.nodes.contains(worker) }
+    if (eligible.isEmpty()) return [status: 'done']
+    if (capacity.active >= capacity.slots) throw new IllegalStateException('Browser capacity exceeded: ' + worker)
+    // Prefer this host's latest measured time, then another host's measurement,
+    // then the app's phase budget. Stable IDs break equal-duration ties.
+    def estimate = { task -> capacity.estimates[task.id] ?: state.estimates[task.id] ?: task.fallbackSeconds }
+    eligible.sort { a, b -> (estimate(b) <=> estimate(a)) ?: (a.id <=> b.id) }
+    def task = eligible[0]
+    state.pending.remove(task)
+    state.running[task.id] = [worker: worker]
+    capacity.active++
+    return [status: 'run', task: task, estimatedSeconds: estimate(task)]
+}
+
+@NonCPS
+void finishCase(Map state, String worker, String id) {
+    def running = state.running[id]
+    if (!running || running.worker != worker) throw new IllegalStateException('Invalid case ownership: ' + id)
+    state.running.remove(id)
+    state.workers[worker].active--
+    state.completed.add(id)
+}
+
+return this

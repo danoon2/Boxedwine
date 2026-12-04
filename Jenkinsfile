@@ -186,11 +186,10 @@ void retryCinebench(String name, Closure run) {
 void runDistributedEmscriptenAutomation() {
     def targets = [st: 'Automation', mt: 'AutomationMultiThreaded',
                    jit: 'AutomationJit', mtjit: 'AutomationMultiThreadedJit']
-    def apps = []
-    def agentLabels = [:]
-    def appSettings = [:]
-    def appTargets = [:]
-    // Compile once, then release this executor so it can also take queued tests.
+    def scheduler
+    def queue
+    def workerNames = []
+    // Compile once, then release the executor before reserving the worker pools.
     node('emscripten && linux64') {
         ws("${env.WORKSPACE}@EmscriptenAppBuild") {
             stage('Prepare Emscripten app tests') {
@@ -199,6 +198,7 @@ void runDistributedEmscriptenAutomation() {
                     set -euo pipefail
                     source ~/emsdk/emsdk_env.sh
                     python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v
+                    python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
                     node --test tools/jenkins/test_emscripten_automation_client.mjs
                     cd project/emscripten
                     make automation
@@ -207,21 +207,21 @@ void runDistributedEmscriptenAutomation() {
                     make automationMultiThreadedJit
                 '''
                 def manifest = readJSON(file: 'tools/jenkins/emscripten-automation.json', returnPojo: true)
-                apps = manifest.apps
-                agentLabels = manifest.agent_labels ?: [:]
-                appSettings = manifest.app_settings ?: [:]
-                apps.each { app ->
-                    def settings = appSettings[app] ?: [:]
-                    def requested = settings.containsKey('targets') ? settings.targets : targets.keySet().toList()
-                    if (!(requested instanceof List) || requested.isEmpty() ||
-                        requested.any { !(it instanceof String) || !targets.containsKey(it) } ||
-                        requested.toSet().size() != requested.size()) {
-                        error("${app}: targets must be a nonempty list of unique st, mt, jit or mtjit names")
+                scheduler = load 'tools/jenkins/emscripten_automation_scheduler.groovy'
+                workerNames = nodesByLabel(label: 'emscripten', offline: false).toList().sort()
+                def byLabel = ['emscripten': workerNames]
+                def eligible = [:]
+                manifest.apps.each { app ->
+                    def label = manifest.agent_labels?.get(app) ?: 'emscripten'
+                    if (!byLabel.containsKey(label)) {
+                        byLabel[label] = nodesByLabel(label: label, offline: false).toList()
                     }
-                    appTargets[app.toString()] = targets.findAll { target, buildDir -> requested.contains(target) }
+                    eligible[app] = workerNames.findAll { byLabel[label].contains(it) }
                 }
+                queue = scheduler.createQueue(manifest, eligible)
                 stash name: 'emscripten-app-harness', includes: [
                     'tools/jenkins/run_emscripten_automation.py',
+                    'tools/jenkins/emscripten_worker_resources.py',
                     'tools/jenkins/emscripten-automation-client.js',
                     'tools/jenkins/emscripten-automation.json',
                     'tools/jenkins/opengl-automation-env.sh',
@@ -237,84 +237,93 @@ void runDistributedEmscriptenAutomation() {
             }
         }
     }
-    def demos = [:]
-    apps.each { app ->
-        def caseApp = app.toString()
-        def caseTargets = appTargets[caseApp]
-        def demoName = "Emscripten / ${caseApp}".toString()
-        demos[demoName] = {
-            stage(demoName) {
-                // Preparation failures must not cancel other queued demos.
-                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-                    // One executor reserves this machine for the entire demo.
-                    // Its enabled target branches share this node, with no further
-                    // executor requests that could deadlock a one-executor agent.
-                    // Memory-heavy demos may serialize their targets on selected
-                    // workers while retaining one executor for the whole group.
-                    node(agentLabels[caseApp] ?: 'emscripten') {
-                        ws("${env.WORKSPACE}@EmscriptenApps") {
+    def workers = [:]
+    workerNames.eachWithIndex { nodeName, index ->
+        def worker = nodeName.toString()
+        def workerIndex = index
+        workers[worker] = {
+            // One reservation owns every browser on this machine. Cinebench
+            // and other Jenkins tasks still require its single executor.
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+                node(worker) {
+                    ws("${env.WORKSPACE}@EmscriptenApps") {
+                        def resources
+                        stage("Prepare browser worker ${worker}") {
                             unstash 'emscripten-app-harness'
-                            caseTargets.each { target, buildDir ->
-                                unstash "emscripten-app-${target}"
-                            }
-                            // Complete all shared writes before starting browsers.
-                            // Each target then verifies and reads the same cache.
+                            targets.each { target, buildDir -> unstash "emscripten-app-${target}" }
+                            resources = readJSON(returnPojo: true, text: sh(returnStdout: true, script: '''#!/bin/bash
+                                set -euo pipefail
+                                python3 tools/jenkins/emscripten_worker_resources.py \
+                                    --results project/emscripten/automation-results --build "$BUILD_NUMBER"
+                            '''))
+                            def resourceFile = "project/emscripten/automation-results/${env.BUILD_NUMBER}/workers/${workerIndex}/resources.json"
+                            writeJSON file: resourceFile, json: [node: worker, resources: resources], pretty: 2
+                            archiveArtifacts artifacts: resourceFile
+                            // Complete shared cache writes before any slot starts.
                             sh '''#!/bin/bash
                                 set -euo pipefail
                                 python3 tools/jenkins/run_emscripten_automation.py --reuse-prepared --prepare-only
                             '''
-                            def cases = [:]
-                            caseTargets.each { target, buildDir ->
-                                def caseTarget = target.toString()
-                                def caseName = "Emscripten ${caseTarget} / ${caseApp}".toString()
-                                def results = "project/emscripten/automation-results/${env.BUILD_NUMBER}/${caseTarget}/${caseApp}".toString()
-                                cases[caseName] = {
-                                    stage(caseName) {
-                                        // Keep the other targets running after an
-                                        // app failure, but propagate user aborts.
-                                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-                                            dir(results) { deleteDir() }
-                                            try {
-                                                withEnv([
-                                                    "BOXEDWINE_AUTOMATION_TARGET=${caseTarget}",
-                                                    "BOXEDWINE_AUTOMATION_APP=${caseApp}",
-                                                    "BOXEDWINE_AUTOMATION_OUTPUT=${results}"
-                                                ]) {
-                                                    timeout(time: 150, unit: 'MINUTES') {
-                                                        sh '''#!/bin/bash
-                                                            set -euo pipefail
-                                                            source tools/jenkins/opengl-automation-env.sh
-                                                            python3 tools/jenkins/run_emscripten_automation.py \
-                                                                --prepared \
-                                                                --target "$BOXEDWINE_AUTOMATION_TARGET" \
-                                                                --app "$BOXEDWINE_AUTOMATION_APP" \
-                                                                --output "$BOXEDWINE_AUTOMATION_OUTPUT"
-                                                        '''
+                            scheduler.registerWorker(queue, worker, resources)
+                            echo "Running ${resources.slots} browser slots on ${worker} (CPU limit ${resources.cpu_limit}, RAM limit ${resources.ram_limit})"
+                        }
+                        def slots = [:]
+                        for (int slot = 0; slot < (resources.slots as int); ++slot) {
+                            def slotIndex = slot
+                            slots["${worker} browser ${slotIndex + 1}".toString()] = {
+                                while (true) {
+                                    def lease = scheduler.claimCase(queue, worker)
+                                    if (lease.status == 'done') break
+                                    def task = lease.task
+                                    def results = "project/emscripten/automation-results/${env.BUILD_NUMBER}/${task.target}/${task.app}".toString()
+                                    try {
+                                        stage("Emscripten ${task.target} / ${task.app}") {
+                                            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+                                                echo "Running ${task.id} on ${worker}, estimated ${lease.estimatedSeconds} seconds"
+                                                dir(results) { deleteDir() }
+                                                try {
+                                                    withEnv([
+                                                        "BOXEDWINE_AUTOMATION_TARGET=${task.target}",
+                                                        "BOXEDWINE_AUTOMATION_APP=${task.app}",
+                                                        "BOXEDWINE_AUTOMATION_OUTPUT=${results}"
+                                                    ]) {
+                                                        timeout(time: 150, unit: 'MINUTES') {
+                                                            sh '''#!/bin/bash
+                                                                set -euo pipefail
+                                                                source tools/jenkins/opengl-automation-env.sh
+                                                                python3 tools/jenkins/run_emscripten_automation.py \
+                                                                    --prepared \
+                                                                    --target "$BOXEDWINE_AUTOMATION_TARGET" \
+                                                                    --app "$BOXEDWINE_AUTOMATION_APP" \
+                                                                    --output "$BOXEDWINE_AUTOMATION_OUTPUT"
+                                                            '''
+                                                        }
                                                     }
+                                                } finally {
+                                                    archiveArtifacts artifacts: "${results}/**/*", allowEmptyArchive: true
+                                                    junit testResults: "${results}/junit.xml", allowEmptyResults: true
                                                 }
-                                            } finally {
-                                                archiveArtifacts artifacts: "${results}/**/*", allowEmptyArchive: true
-                                                junit testResults: "${results}/junit.xml", allowEmptyResults: true
                                             }
                                         }
+                                    } finally {
+                                        scheduler.finishCase(queue, worker, task.id)
                                     }
                                 }
                             }
-                            def serialLabels = appSettings[caseApp]?.sequential_labels ?: []
-                            if (serialLabels.any { env.NODE_LABELS.split(' ').contains(it) }) {
-                                echo "Running ${caseApp} targets sequentially on ${env.NODE_NAME}"
-                                cases.each { caseName, runCase -> runCase() }
-                            } else {
-                                parallel cases
-                            }
                         }
+                        parallel slots
                     }
                 }
             }
         }
     }
-    parallel demos
+    parallel workers
+    // A worker setup failure must not silently drop tests restricted to it.
+    if (queue.pending || queue.running) {
+        error("Browser cases were not completed: ${queue.pending.collect { it.id } + queue.running.keySet()}")
+    }
 }
+
 
 void publishGithubBuildStatus(String state, String description) {
     def commit = env.GIT_COMMIT ?: env.BOXEDWINE_GIT_COMMIT
@@ -578,6 +587,7 @@ pipeline {
                             gitCheckout() 
                         }
                         powershell '& ./tools/jenkins/test-prepare-windows-desktop.ps1'
+                        powershell '& ./tools/jenkins/test-stop-windows-automation.ps1'
                         bat "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\Bin\\msbuild\" \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=win32"
                         bat "project\\msvc\\BoxedWine\\Test\\BoxedWine.exe"
                         bat "\"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\Bin\\msbuild\" \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=x64"
@@ -593,6 +603,7 @@ pipeline {
                             gitCheckout() 
                         }
                         powershell '& ./tools/jenkins/test-prepare-windows-desktop.ps1'
+                        powershell '& ./tools/jenkins/test-stop-windows-automation.ps1'
                         bat "msbuild \"project/msvc/BoxedWine/BoxedWine.sln\" /p:Configuration=Test;Platform=ARM64"
                         bat "project\\msvc\\BoxedWine\\ARM64\\Test\\BoxedWine.exe"
                     }

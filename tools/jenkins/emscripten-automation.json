@@ -16,21 +16,21 @@
   "agent_labels": {
     "deadlock": "emscripten && (linux64 || macArmv8)",
     "firefight": "emscripten && (linux64 || macArmv8)",
-    "movies": "emscripten && linuxArm64"
+    "movies": "emscripten && (linux64 || macArmv8)",
+    "daytona": "emscripten && (linux64 || macArmv8)",
+    "diablo2": "emscripten && (linux64 || macArmv8)",
+    "links2003": "emscripten && (linux64 || macArmv8)",
+    "monkeyisland": "emscripten && (linux64 || macArmv8)",
+    "mechwarrior3": "emscripten && (linux64 || macArmv8)",
+    "forcecommander": "emscripten && (linux64 || macArmv8)",
+    "descent3": "emscripten && (linux64 || macArmv8)",
+    "3dmark05": "emscripten && (linux64 || macArmv8)"
   },
   "app_settings": {
-    "daytona": {
-      "sequential_labels": [
-        "linuxArm64"
-      ]
-    },
     "movies": {
       "graphics": "opengl",
       "overlay": "files/game.zip",
       "timeout": 1800,
-      "sequential_labels": [
-        "linuxArm64"
-      ],
       "profiles": {
         "linux-x86_64": "webgl-intel",
         "linux-aarch64": "webgl-metal-agx",
@@ -42,27 +42,18 @@
       "graphics": "opengl"
     },
     "diablo2": {
-      "graphics": "opengl",
-      "sequential_labels": [
-        "linuxArm64"
-      ]
+      "graphics": "opengl"
     },
     "settlers4": {
       "graphics": "opengl",
       "webgl_thread_canvas": false
     },
     "links2003": {
-      "graphics": "opengl",
-      "sequential_labels": [
-        "linuxArm64"
-      ]
+      "graphics": "opengl"
     },
     "monkeyisland": {
       "graphics": "opengl",
-      "timeout": 1800,
-      "sequential_labels": [
-        "linuxArm64"
-      ]
+      "timeout": 1800
     },
     "brokensword": {
       "graphics": "opengl"
@@ -87,10 +78,7 @@
     },
     "mechwarrior3": {
       "graphics": "opengl",
-      "webgl_thread_canvas": false,
-      "sequential_labels": [
-        "linuxArm64"
-      ]
+      "webgl_thread_canvas": false
     },
     "steelsoldiers": {
       "graphics": "opengl",
@@ -110,9 +98,6 @@
     "forcecommander": {
       "graphics": "opengl",
       "webgl_thread_canvas": false,
-      "sequential_labels": [
-        "linuxArm64"
-      ],
       "timeout": 1800,
       "profiles": {
         "linux-x86_64": "webgl",
@@ -123,9 +108,6 @@
     },
     "descent3": {
       "graphics": "opengl",
-      "sequential_labels": [
-        "linuxArm64"
-      ],
       "profiles": {
         "linux-x86_64": "webgl",
         "linux-aarch64": "webgl",
@@ -137,9 +119,6 @@
       "graphics": "opengl",
       "timeout": 1800,
       "higher_renderer_memory_limit": true,
-      "sequential_labels": [
-        "linuxArm64"
-      ],
       "profiles": {
         "win32": "webgl",
         "linux-x86_64": "webgl-mesa",

@@ -100,10 +100,28 @@ function Stop-BoxedwineAutomation([string]$WorkspacePath, [switch]$RemoveDirecto
         }
     }
     if ($RemoveDirectory -and (Test-Path -LiteralPath $directory)) {
-        $link = Get-ChildItem -LiteralPath $directory -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1
-        if ($link) { throw "Refusing to remove an automation tree containing a link: $($link.FullName)" }
-        Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction Stop
-        if (Test-Path -LiteralPath $directory) { throw 'Previous automation directory was not removed.' }
+        # Wine installers can create paths beyond MAX_PATH. Windows PowerShell
+        # 5.1 cannot reliably enumerate or remove them through its file provider.
+        # Use extended paths for both the link check and the actual removal.
+        $extended = if ($directory.StartsWith('\\')) { '\\?\UNC\' + $directory.Substring(2) } else { '\\?\' + $directory }
+        $root = New-Object IO.DirectoryInfo($extended)
+        $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+        $readOnly = New-Object 'Collections.Generic.List[IO.FileSystemInfo]'
+        $pending.Push($root)
+        if ($root.Attributes -band [IO.FileAttributes]::ReadOnly) { $readOnly.Add($root) }
+        while ($pending.Count) {
+            foreach ($item in $pending.Pop().EnumerateFileSystemInfos()) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "Refusing to remove an automation tree containing a link: $($item.FullName)"
+                }
+                if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) { $readOnly.Add($item) }
+                if ($item -is [IO.DirectoryInfo]) { $pending.Push($item) }
+            }
+        }
+        # Preserve the existing Force behavior, after checking the entire tree.
+        foreach ($item in $readOnly) { $item.Attributes = $item.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
+        [IO.Directory]::Delete($extended, $true)
+        if ([IO.Directory]::Exists($extended)) { throw 'Previous automation directory was not removed.' }
     }
 }
 

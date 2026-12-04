@@ -65,11 +65,31 @@ public static class CleanupFixture {
     }
     # Finish only our deliberately preserved fixture before testing deletion.
     foreach ($child in $children | Where-Object { $_.preserve }) { $child.process.Kill(); $child.process.WaitForExit() }
+    # Windows PowerShell's Remove-Item cannot reliably remove installer trees
+    # beyond MAX_PATH, even when the files were created successfully by Wine.
+    $deep = '\\?\' + (Join-Path $work 'automation\scripts\long-installer\root')
+    1..8 | ForEach-Object { $deep += '\' + ('installer-directory-' + $_ + '-' + ('x' * 25)) }
+    [void][IO.Directory]::CreateDirectory($deep)
+    $longFile = $deep + '\readonly.cab'
+    [IO.File]::WriteAllText($longFile, 'fixture')
+    [IO.File]::SetAttributes($longFile, [IO.FileAttributes]::ReadOnly)
+    if ($longFile.Length -le 260) { throw 'Long-path fixture is too short' }
     Stop-BoxedwineAutomation $work -RemoveDirectory
     if (Test-Path -LiteralPath (Join-Path $work 'automation')) { throw 'Automation tree survived cleanup' }
     if (-not (Test-Path -LiteralPath (Join-Path $neighbor 'automation'))) { throw 'Neighbor workspace was removed' }
     Stop-BoxedwineAutomation $work -RemoveDirectory
     Write-Host 'PASS isolated directory removal and repeated cleanup'
+    Write-Host 'PASS long installer paths and read-only files removed'
+    $nested = Join-Path $work 'automation\scripts\nested-link'
+    New-Item -ItemType Directory -Path (Split-Path $nested) -Force | Out-Null
+    New-Item -ItemType Junction -Path $nested -Target (Join-Path $neighbor 'automation') | Out-Null
+    $caught = $null
+    try { Stop-BoxedwineAutomation $work -RemoveDirectory } catch { $caught = $_.Exception.Message }
+    if ($caught -notlike 'Refusing to remove an automation tree containing a link:*') { throw "Expected nested link rejection, got: $caught" }
+    [IO.Directory]::Delete($nested)
+    if (-not (Test-Path -LiteralPath (Join-Path $neighbor 'automation'))) { throw 'Nested link target was removed' }
+    Stop-BoxedwineAutomation $work -RemoveDirectory
+    Write-Host 'PASS nested directory link rejected'
     $link = Join-Path $work 'automation'
     New-Item -ItemType Junction -Path $link -Target (Join-Path $neighbor 'automation') | Out-Null
     $caught = $null
@@ -85,5 +105,10 @@ public static class CleanupFixture {
     }
     $resolved = (Resolve-Path -LiteralPath $testDirectory).ProviderPath
     if (-not $resolved.StartsWith($testBase + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Test cleanup escaped tmp' }
-    Remove-Item -LiteralPath $resolved -Recurse -Force
+    # Test fixtures can include long paths even when a cleanup regression fails.
+    $extended = '\\?\' + $resolved
+    foreach ($file in [IO.Directory]::EnumerateFiles($extended, '*', 'AllDirectories')) {
+        [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal)
+    }
+    [IO.Directory]::Delete($extended, $true)
 }

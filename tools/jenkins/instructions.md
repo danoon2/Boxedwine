@@ -53,9 +53,10 @@ the 4 GiB offset with both bsdtar and Info-ZIP.
 
 Browser apps default to all four targets. An app can specify a nonempty, unique
 `targets` list under `app_settings`, such as `["st", "jit"]`, when a documented
-compatibility limitation excludes other modes. Jenkins restores and runs only
-those targets, keeping the demo on one worker and respecting its existing
-parallel/sequential policy. Invalid, duplicate or empty target lists fail.
+compatibility limitation excludes other modes. Jenkins queues only those
+combinations. Each case keeps its install, play and retry phases on one worker;
+different modes of a demo may use different compatible workers. Invalid,
+duplicate or empty target lists fail.
 The command-line runner follows the same selection for batch runs and records
 excluded combinations in `inputs.json`; they are not successful JUnit cases.
 An explicitly requested disabled `--app`/`--target` combination fails before
@@ -620,19 +621,41 @@ an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
 Jenkins builds the four recorder runtimes once on `emscripten && linux64`, then
-releases that executor and queues the 46 demos on the `emscripten` label. The
-next free eligible agent takes one demo and normally runs its four targets concurrently on that
-same machine. The Linux x64, Linux ARM64 and Mac agents each have **one executor**;
-keep this setting so each machine runs at most one demo group (four browsers).
-The target branches reuse the demo's executor rather than requesting more.
-Once all four targets finish, the machine takes the next queued demo.
-Installation, playback and any clean retries stay together within each target.
-Ordinary target or preparation failures mark the build failed while the other
-targets and demos continue; a user abort stops the run. Movies is pinned to
-`emscripten && linuxArm64`; its `sequential_labels: ["linuxArm64"]` setting runs
-ST, MT, ST JIT and MT JIT in order within the reserved executor. The next target
-starts only after the previous browser and profile have been cleaned up. The
-suite now contains 184 browser cases.
+releases that executor and creates a shared queue of the 202 enabled app/mode
+cases. Each online `emscripten` worker gets one node reservation for its browser
+pool. Keep **one Jenkins executor per machine**: the browser slots reuse that
+reservation, so Cinebench and other Jenkins tasks cannot overlap the pool.
+
+`emscripten_worker_resources.py` calculates the browser slot count as
+`max(1, min(floor(logicalCPUs / 2) + 1, floor(physicalRAM / 4 GiB)))`.
+There is no subtraction from the RAM limit. The current machines report 15 slots
+on Linux x64, 3 on Linux ARM64 and 6 on Mac. These are initial concurrency limits,
+not measurements of each browser's actual peak memory consumption.
+
+Each worker restores all runtimes and prepares its shared asset cache once,
+before starting its slots. A free slot atomically claims the slowest eligible
+pending case from `emscripten_automation_scheduler.groovy`. It immediately
+takes another case when finished, without waiting for other modes of that demo.
+Priority uses that worker's latest completed case time from up to three prior
+builds, including retries; another worker's known estimate is the next fallback,
+then the app's phase timeout budget. Capacity and historical inputs are archived
+under `automation-results/BUILD/workers/`. The queue belongs to this Pipeline
+run; only serializable data and non-yielding ownership updates are used.
+
+Each case retains its install/play phases and clean retries in one Python runner
+on one worker. Browser profiles, server ports and result directories are isolated;
+runtime and prepared assets are read-only during the pool. Target/preparation
+failures mark the build failed while other workers continue; user aborts propagate.
+Pending cases without a surviving compatible worker fail explicitly at the end.
+
+To keep ARM's three slots useful for lighter work, Daytona, Movies, Diablo II,
+Links2003, Monkey Island, MechWarrior3, Force Commander, Descent3 and 3DMark05
+are routed to `emscripten && (linux64 || macArmv8)`. Movies' previous ARM-only
+pin is removed; its existing Intel and Metal browser profiles remain selected
+automatically. Deadlock and Firefight retain their existing non-ARM restriction.
+The objective is throughput: each enabled case runs once, not once per platform.
+The following historical notes explain why the former ARM serialization rules
+were introduced; the current routing policy supersedes those rules.
 
 Daytona also runs its four targets sequentially on Linux ARM64, while retaining
 parallel targets on Linux x64 and Mac. In automation build 19, four concurrent
@@ -756,6 +779,7 @@ these interleavings; no recording or filesystem update is needed.
 
 ```sh
 python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v
+python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
 node --test tools/jenkins/test_emscripten_automation_client.mjs
 groovy tools/jenkins/test_emscripten_automation_pipeline.groovy
 ```
