@@ -25,11 +25,26 @@ matches the shared archive exactly, then creates overlays only for `apps`.
 Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
-The requested 3DMark browser scope is 2001 SE, 03 and 05. 3DMark05 is already
-included; 2001 SE and 03 remain under qualification. Later versions, including
-06 and Vantage, are being qualified for native automation only. Previous
-browser diagnostics for those later versions are retained as evidence, but
-their browser compatibility issues do not block the remaining native work.
+The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
+included in automation79: 2001 SE and 05 use all four targets; 03 uses ST and
+ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
+3DMark06 and Vantage are native-only. Vantage explicitly skips the Mac profile:
+the tested WineD3D backend exposes feature level 9_3, below its required 10_0.
+These exclusions are recorded, not counted as successful test cases.
+
+Automation79 also adds Motorhead and NFS Hot Pursuit 2, completing the configured
+catalog inventory: 58 functional native apps plus the separate Cinebench suite,
+and 51 browser apps with 202 enabled target cases. New browser demos use the
+normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
+remain in force. Full Jenkins qualification of the combined new assets and
+filesystem54 follows these pins; configuration coverage alone is not a runtime
+pass. Historical native receipts verify 26 of the five new demos' 30 worker
+configurations, with one capability exclusion and three pending worker checks.
+
+The shared archive is larger than 4 GiB and requires ZIP64 support. Jenkins uses
+Info-ZIP with ZIP64 support on Linux/Mac and Windows' bsdtar; the Windows wget
+builds support large files. Local extraction checks read an archive member beyond
+the 4 GiB offset with both bsdtar and Info-ZIP.
 
 Browser apps default to all four targets. An app can specify a nonempty, unique
 `targets` list under `app_settings`, such as `["st", "jit"]`, when a documented
@@ -422,6 +437,16 @@ it does not implement the priority scheduling still missing for F16.
 
 ### Other native observations
 
+Jenkins 55 retried Caesar III on Win32 after its city screen and open File menu
+had matched. The next checkpoint expected the highlighted Exit game item, but
+the retained frame shows the menu with no highlighted item. Playback has only
+mouse moves between those checkpoints and no recovery input for that hover.
+The recorder exited with code 2; a fresh second attempt passed. The failed
+command, recording and three diagnostic bitmaps are retained under
+`tmp/catalog-automation/qualification74/ci55-caesar3-win32-attempt1`.
+This identifies the failed interaction, not why the menu did not highlight;
+the later pass does not establish a fix.
+
 One old Win64 F16 installer process exited with host status `0xc0000409`, before
 the game started. Twelve further installer runs under a host debugger did not
 reproduce that crash: eleven passed and one reached an ordinary recorder
@@ -773,7 +798,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v53 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/53/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
+   - The web v54 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/54/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -970,14 +995,16 @@ This command requires each referenced root filename to have an exact profile in
 `tools/buildWine/webgl_filesystems.json`. If the public downloads are older than the pinned
 profiles, upload the current roots first; do not bypass the validation.
 
-Revision 53 is published and verified at `/v2/53/`; the default URL is ready for use.
-The public `/v2/latest` symlink and hosted legacy catalog also select revision 53.
-It emits only active WebGL clip distances, fixing ARM Linux's shader varying
-exhaustion in 3DMark05. Regular Wine and all other revision 52 payloads are preserved.
-To test locally, serve `tmp/filesystem-v53-release` with a local HTTP server and set
+Revision 54 is published and verified at `/v2/54/`; the default URL is ready for use.
+The public `/v2/latest` symlink and hosted legacy catalog remain on revision 53
+until broad Jenkins qualification completes. Revision 54 serializes setupapi's
+device-instance table access and names the GLSL material type to preserve Intel
+emissive/shininess uniforms. All other revision 53 runtime files, including the
+v61 WebGL DLLs and their active-clip-distance fix, are unchanged.
+To test locally, serve `tmp/filesystem-v54-material95` with a local HTTP server and set
 `BOXEDWINE_ZIP_URL=http://127.0.0.1:<port>/TinyCore15Wine11.0-web.zip` when running
 `local-build-site.sh`. The default manifest still verifies the exact release
-hash. Newly generated build pages derive `/v2/53/` from that same manifest.
+hash. Newly generated build pages derive `/v2/54/` from that same manifest.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
 changing the filesystem alone does not update an older browser engine.
@@ -1012,13 +1039,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the version and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/53/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/54/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/53/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/54/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1068,7 +1095,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/53/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/54/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -2079,6 +2106,12 @@ target at the same achievements-to-campaign transition; its fresh retry passed.
 The retained failure screenshot shows Wine's crash dialog over the achievements
 screen. This is a recurring guest crash, not a screenshot mismatch; the missing
 fault registers and allocation bounds still prevent attributing it to the demo.
+
+Build 53 reproduced the same read at `08470000`, instruction `005E7203`, on the
+Mac ST JIT target after the achievements checkpoint. The screenshot again shows
+Wine's crash dialog, and the second fresh attempt passed. The recurrence in both
+ST interpreter and ST JIT modes means this is not confined to JIT execution;
+fault registers and allocation bounds are still needed to identify the cause.
 
 `automation49.zip` corrects the mission-entry checkpoint in this recording.
 Jenkins build 13 on native Linux x64 entered gameplay successfully, but its
@@ -4161,6 +4194,17 @@ runner, and filesystem metadata are byte-identical to automation77. Full-archive
 preparation and verified cache reuse passed for all 47 browser apps and 188
 target combinations. Native coverage remains 53 apps plus Cinebench, or 324
 cases. Full Jenkins verification of automation78 is pending.
+
+Jenkins 55's first Windows ARM64 attempt reached the world but timed out at
+`world-3d.png` after repeated recovery clicks. Its retained full frame shows a
+different camera view: the reference crop contains the building facade, while
+the failed crop contains its roof. This is more than a color or edge-pixel
+difference. The same department-store view occurred in build 54's first
+attempt, before the recorder cursor coordinates became atomic; build 54's
+second attempt instead stayed at the briefing. The atomic publication fix
+therefore does not resolve this interaction. Its cause remains unresolved.
+Evidence is retained under
+`tmp/catalog-automation/qualification74/ci55-citiesinmotion-winarm64-attempt1`.
 
 Build 52 also retried F22 on Win32 after reaching a black screen while returning
 from flight to the post-mission briefing. Its second attempt passed. The failed

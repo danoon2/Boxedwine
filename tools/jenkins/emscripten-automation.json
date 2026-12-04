@@ -1,11 +1,12 @@
 {
   "assets": {
-    "url": "https://boxedwine.org/v2/1/automation78.zip",
-    "size": 3893114083,
-    "sha256": "24f6c8cc447b4a4941fd18a5a1fc4f1da6e60895f3f4323b4ea5d6928146b2e3"
+    "url": "https://boxedwine.org/v2/1/automation79.zip",
+    "size": 4605325123,
+    "sha256": "16154e4477760c36cc4d5938622b67432b475e71ee97e521abe84f8d371a43c5"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
+    "3dmark-vantage",
     "3dmark06",
     "alice",
     "aloneinthedark",
@@ -146,10 +147,56 @@
         "linux-aarch64": "webgl-asahi",
         "darwin-arm64": "webgl-metal"
       }
+    },
+    "3dmark2001": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false,
+      "timeout": 2400,
+      "profiles": {
+        "win32": "webgl",
+        "linux": "webgl",
+        "darwin": "webgl"
+      }
+    },
+    "3dmark03": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false,
+      "timeout": 1800,
+      "targets": [
+        "st",
+        "jit"
+      ],
+      "profiles": {
+        "win32": "webgl",
+        "linux": "webgl",
+        "darwin": "webgl"
+      }
+    },
+    "motorhead": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false,
+      "timeout": 2100,
+      "profiles": {
+        "win32": "webgl",
+        "linux": "webgl",
+        "darwin": "webgl"
+      }
+    },
+    "nfshp2": {
+      "graphics": "opengl",
+      "webgl_thread_canvas": false,
+      "timeout": 2100,
+      "profiles": {
+        "win32": "webgl",
+        "linux": "webgl",
+        "darwin": "webgl"
+      }
     }
   },
   "apps": [
+    "3dmark03",
     "3dmark05",
+    "3dmark2001",
     "abiword",
     "aoe",
     "bang",
@@ -174,8 +221,10 @@
     "mdkperformance",
     "mechwarrior3",
     "monkeyisland",
+    "motorhead",
     "movies",
     "netsurf",
+    "nfshp2",
     "nitemare",
     "norse",
     "opentdd",
