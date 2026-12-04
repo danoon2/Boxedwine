@@ -1,0 +1,19 @@
+diff --git a/dlls/wined3d/glsl_shader.c b/dlls/wined3d/glsl_shader.c
+--- a/dlls/wined3d/glsl_shader.c
++++ b/dlls/wined3d/glsl_shader.c
+@@ -9336,13 +9336,13 @@
+     shader_addline(buffer, "uniform mat4 ffp_normal_matrix;\n");
+     shader_addline(buffer, "uniform mat4 ffp_texture_matrix[%u];\n", WINED3D_MAX_FFP_TEXTURES);
+ 
+-    shader_addline(buffer, "uniform struct\n{\n");
++    shader_addline(buffer, "struct wined3d_ffp_material\n{\n");
+     shader_addline(buffer, "    vec4 emissive;\n");
+     shader_addline(buffer, "    vec4 ambient;\n");
+     shader_addline(buffer, "    vec4 diffuse;\n");
+     shader_addline(buffer, "    vec4 specular;\n");
+     shader_addline(buffer, "    float shininess;\n");
+-    shader_addline(buffer, "} ffp_material;\n");
++    shader_addline(buffer, "};\nuniform wined3d_ffp_material ffp_material;\n");
+ 
+     shader_addline(buffer, "uniform vec3 ffp_light_ambient;\n");
+     shader_addline(buffer, "uniform struct\n{\n");

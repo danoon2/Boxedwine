@@ -594,6 +594,14 @@
       },
       "apply_patch": "wine11_setupapi_devinst_lock.patch",
       "reason": "Serialize device-instance table allocation, growth and lookups so concurrent hardware enumeration cannot read an unallocated or relocated table"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_wined3d_named_ffp_material.patch",
+      "reason": "Name the fixed-function GLSL material type so Intel OpenGL retains emissive and shininess uniforms, preserving material colors and specular power"
     }
   ]
 }

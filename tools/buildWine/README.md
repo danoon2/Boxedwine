@@ -15,8 +15,23 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 53 is published at `/v2/53/`; `/v2/latest`, the native UI catalog,
-web build defaults and automation select this revision. Its WebGL shaders emit
+Revision 54 is published at `/v2/54/`. The native UI catalog, web build defaults
+and automation select it. It serializes setupapi's device-instance table access
+and gives the fixed-function GLSL material structure a name, preserving emissive
+and shininess uniforms on the affected Intel OpenGL driver. Both regular Wine
+variants rebuild `setupapi.dll.so` and `wined3d.dll.so`; all other revision 53
+runtime files and ZIP metadata are preserved, including the v61 WebGL PE DLLs.
+
+Focused validation includes fresh 3DMark2001 native and four-target browser runs,
+both filesystem variants of 3DMark06 and Vantage on native Windows, material
+probes, filesystem smoke tests, 62 native UI checks and 136 builder tests.
+Source, build and validation records are retained in
+`tmp/filesystem-v54-material95`. Broad Jenkins qualification follows these pins;
+the public `/v2/latest` alias and hosted legacy catalog remain on revision 53
+until it completes. Prior intermittent installer and Vantage failures remain
+recorded; later passing controls do not establish that those issues are fixed.
+
+Revision 53 remains available at `/v2/53/`. Its WebGL shaders emit
 only active clip distances, avoiding varying-slot exhaustion and black Canyon
 water in 3DMark05 on ARM Linux. Only WebGL `wined3d.dll`, `version.txt` and
 `changes.txt` differ from revision 52; regular Wine and all other files and ZIP
@@ -355,7 +370,7 @@ Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v53` and `web-v53` profiles. The complete filesystem is
+archives in its `full-v54` and `web-v54` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records
