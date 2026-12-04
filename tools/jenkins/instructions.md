@@ -4081,3 +4081,48 @@ released the locks, while the neighboring workspace and manual executable
 survived. Directory isolation, repeated cleanup, and junction rejection also
 passed. This addresses cancellation cleanup; it does not establish a cause for
 the separately recorded Cinebench exception or Win64 3DMark06 abort.
+
+### automation77: native transition recovery
+
+Build 51 exhausted all three Movies attempts on the Mac at the Lionhead intro.
+It also retried MechWarrior3 at the mission-results menu and vkQuake at its
+captured portal image. Build 50's Descent3 retry had reached the final main menu
+but missed its quit key. The recordings now handle those specific transitions:
+
+* Movies' shared Asahi profile skips the intro with a 500 ms Escape press,
+  repeated while awaiting the existing main-menu checkpoint. This uses the
+  same input already recorded for Intel and NVIDIA, restoring 100 ms presses
+  once the menu matches.
+* MechWarrior3's Asahi profile uses the published Adreno cursor-reset and exit
+  sequence after mission results. The game retains relative cursor movement
+  after gameplay, so a click at the visible button's coordinates alone did
+  not reach it. All existing image checkpoints remain.
+* Descent3's Metal profile holds Q for 500 ms and retries it while awaiting the
+  existing demo-end image. The retry stops as soon as that image matches.
+* vkQuake's Metal portal reference is an exact 180x220 crop of the previous
+  230x220 image. The failed capture differed at the right column beside the
+  torch. The central portal and unchanged upper-arch checkpoint both matched.
+  The original comparison reported 907 differing pixels; the crop reports
+  zero using the unchanged recorder matcher. Black and shifted-camera controls
+  still fail, with 33,956 and 4,688 differing pixels respectively.
+
+The affected profiles passed 12 fresh native runs with 174 image checkpoints:
+Movies and MechWarrior3 each ran twice on both the Mac and ARM Linux workers;
+Descent3 and vkQuake each ran twice on the Mac. MechWarrior3's second run on
+each worker omitted the first results-menu exit click, and Descent3's second
+run omitted the initial Q. Their conditional recovery inputs were observed
+before the required next image matched. Descent3 includes all three phases,
+including its registry-import phase with no image checks.
+
+The archive preserves all original demo files, all browser recordings, and all
+reference images except the exact vkQuake crop. It includes the current tested
+Java runner; skipped-test diagnostics identify the executable so Win32 and
+Win64 results can be distinguished. The filesystem remains at revision 53.
+Full-archive browser preparation passed for 47 apps and 188 target combinations,
+including reuse of the verified cache. Native coverage remains 53 apps plus
+Cinebench, or 324 cases. Full Jenkins verification is pending.
+
+This recording release does not resolve the earlier F16 host access violation,
+Intel Win64 3DMark06 abort, or Linux Cinebench guest debug trap. Their diagnostics
+are retained, and the next full run will capture full host dumps for F16 and
+Win64 3DMark06 if either exception recurs.
