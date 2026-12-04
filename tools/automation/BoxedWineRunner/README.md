@@ -165,8 +165,12 @@ bundles available for jobs pinned to earlier revisions.
 
 Each child process has a 30-minute timeout, configurable with
 `-Dboxedwine.runner.timeout.seconds=SECONDS` before `-jar`. Failed scripts get
-three attempts. Worker exceptions and failed output readers make the runner
-exit with a nonzero status so Jenkins can retry the job.
+three attempts. The suite waits for every queued app, with no additional
+one-hour limit on the worker pool. Worker exceptions and failed output readers
+make the runner exit with a nonzero status after the other apps finish. Jenkins
+does not retry the entire app suite; a failed app keeps its three attempts and
+does not cause successful apps to run again. Cinebench's separate retry policy
+is unchanged.
 
 Captured output keeps the most recent 4,096 lines, up to 512 Ki characters,
 with individual lines limited to 8,192 characters. A notice reports discarded

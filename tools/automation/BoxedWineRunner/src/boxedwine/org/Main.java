@@ -608,8 +608,8 @@ public class Main {
         try {
             Path parent = Paths.get("automation-results").toAbsolutePath();
             Files.createDirectories(parent);
-            // Separate runner invocations, including Jenkins suite retries and
-            // Win32/Win64 runs that reuse the same scripts directory.
+            // Separate runner invocations, including Win32/Win64 runs that
+            // reuse the same scripts directory.
             resultsDirectory = Files.createTempDirectory(parent, "run-");
             System.out.println("Automation diagnostics: " + resultsDirectory);
         } catch (IOException e) {
@@ -654,17 +654,10 @@ public class Main {
 
         exec.shutdown();
         try {
-            if (!exec.awaitTermination(60, TimeUnit.MINUTES)) {
-                atleastOneFailed = true;
-                System.err.println("Automation worker pool timed out");
-                exec.shutdownNow();
-                exec.awaitTermination(PROCESS_FORCED_SHUTDOWN_SECONDS + 5, TimeUnit.SECONDS);
-            }
+            // Each child process already has a timeout and each app has a
+            // bounded number of attempts. Let queued apps finish regardless
+            // of the total suite duration or another app's failure.
             for (Future<?> test : tests) {
-                if (!test.isDone()) {
-                    atleastOneFailed = true;
-                    continue;
-                }
                 try {
                     test.get();
                 } catch (ExecutionException e) {

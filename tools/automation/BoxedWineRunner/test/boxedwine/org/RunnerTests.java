@@ -286,6 +286,29 @@ public class RunnerTests {
         check(!output.contains("SKIP   app"), "missing profile reported as unsupported");
     }
 
+    private static void checkQueuedTestsAfterFailure(Path root, Path jar) throws Exception {
+        if (File.separatorChar != '/') return;
+        Path suite = Files.createDirectory(root.resolve("queued-after-failure"));
+        Path events = suite.resolve("events");
+        for (String name : Arrays.asList("a-fails", "b-passes", "c-passes")) {
+            Path app = Files.createDirectories(suite.resolve("scripts/" + name + "/files")).getParent();
+            Files.write(app.resolve("Play.txt"), Arrays.asList("/files", "fake.exe"), StandardCharsets.UTF_8);
+        }
+        Path executable = suite.resolve("fake-boxedwine");
+        Files.write(executable, Arrays.asList("#!/bin/sh", "set -eu",
+                "app=$(basename \"$PWD\")", "echo $app >> '" + events + "'",
+                "if [ \"$app\" = a-fails ]; then exit 2; fi",
+                "echo 'script: success'", "exit 111"), StandardCharsets.UTF_8);
+        check(executable.toFile().setExecutable(true), "cannot make queued child executable");
+        String output = runWithJvm(suite, jar, executable, 1,
+                Arrays.asList("-XX:ActiveProcessorCount=1"), java.util.Collections.emptyList());
+        check(Files.readAllLines(events).equals(Arrays.asList(
+                "a-fails", "a-fails", "a-fails", "b-passes", "c-passes")),
+                "failed app cancelled queued work or retried successful apps: " + output);
+        check(output.contains("FAILED a-fails") && output.contains("OK     b-passes")
+                && output.contains("OK     c-passes"), "missing queued app results: " + output);
+    }
+
     private static void checkExclusiveTests(Path root, Path jar) throws Exception {
         if (File.separatorChar != '/') return;
         Path suite = Files.createDirectory(root.resolve("exclusive-scheduling"));
@@ -378,6 +401,7 @@ public class RunnerTests {
             FilesystemTests.run(Files.createDirectory(root.resolve("filesystem")));
             checkUnsupportedProfiles(root, Paths.get(args[0]).toAbsolutePath());
             checkProcesses(root, Paths.get(args[0]).toAbsolutePath());
+            checkQueuedTestsAfterFailure(root, Paths.get(args[0]).toAbsolutePath());
             checkExclusiveTests(root, Paths.get(args[0]).toAbsolutePath());
         } finally {
             try (Stream<Path> paths = Files.walk(root)) {
