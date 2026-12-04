@@ -587,8 +587,7 @@ bool KNativeInputSDL::mouseMove(int x, int y, bool relative) {
 
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) {
-        lastX = x;
-        lastY = y;
+        lastMousePosition.store(((U64)(U32)x << 32) | (U32)y);
     }
 #endif
 
@@ -677,6 +676,12 @@ void KNativeInputSDL::getEmscriptenMousePosition(int* x, int* y) {
 }
 #endif
 
+void KNativeInputSDL::getLastMousePos(int& x, int& y) const {
+    U64 position = lastMousePosition.load();
+    x = (S32)(position >> 32);
+    y = (S32)(U32)position;
+}
+
 bool KNativeInputSDL::getMousePos(int* x, int* y, bool allowWarp) {
     if (mouseCaptureReleased) {
         U64 position = releasedMousePosition;
@@ -686,8 +691,7 @@ bool KNativeInputSDL::getMousePos(int* x, int* y, bool allowWarp) {
     }
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) {
-        *x = lastX;
-        *y = lastY;
+        getLastMousePos(*x, *y);
         if (XServer* server = XServer::getServer(true)) {
             server->mapCapturedMouse(*x, *y);
             server->clampPointerToGrab(*x, *y);
@@ -726,8 +730,7 @@ void KNativeInputSDL::setMousePos(int x, int y) {
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) {
         if (XServer* server = XServer::getServer(true)) server->warpCapturedMouse(x, y);
-        lastX = x;
-        lastY = y;
+        lastMousePosition.store(((U64)(U32)x << 32) | (U32)y);
         return;
     }
 #endif

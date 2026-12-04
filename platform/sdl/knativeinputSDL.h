@@ -44,6 +44,7 @@ public:
     bool key(U32 sdlScanCode, U32 key, U32 down) override;  // the key code is specific to the back end
 
     bool getMousePos(int* x, int* y, bool allowWarp = true) override;
+    void getLastMousePos(int& x, int& y) const;
     void setMousePos(int x, int y) override;
     void setMouseConfinement(bool confined) override;
     bool isMouseCaptureReleased() const { return mouseCaptureReleased.load(); }
@@ -61,8 +62,6 @@ public:
     U32 scaleXOffset = 0;
     U32 scaleY = 100;
     U32 scaleYOffset = 0;    
-    int lastX = 0;
-    int lastY = 0;
     U32 width = 0;
     U32 height = 0;           
 
@@ -74,6 +73,8 @@ public:
 #endif
 
 private:
+    // Recorder movement and guest warps share one cursor with polling threads.
+    std::atomic<U64> lastMousePosition{0};
 
 #if defined(__APPLE__) || defined(BOXEDWINE_MSVC) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     OpenGLViewport openGLViewport;

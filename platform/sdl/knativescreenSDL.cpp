@@ -285,8 +285,7 @@ void KNativeScreenSDL::setTitle(const BString& title) {
 
 void KNativeScreenSDL::getPos(S32& x, S32& y) {
     if (!window) {
-        x = input->lastX;
-        y = input->lastY;
+        input->getLastMousePos(x, y);
     } else {
         SDL_GetWindowPosition(window, &x, &y);
     }
