@@ -12,12 +12,91 @@
 #ifdef __TEST
 
 #include "../cpu/testCPU.h"
+#include "kevent.h"
 #include "../../emulation/softmmu/kmemory_soft.h"
 #include <cstdlib>
 #ifdef BOXEDWINE_MULTI_THREADED
 #include <atomic>
 #include <thread>
 #endif
+
+void testEventWriteAcceptsReadOnlySource() {
+    auto& context = testContext();
+    constexpr U32 address = 0x22400000;
+    if (context.memory->mmap(context.thread, address, K_PAGE_SIZE,
+        K_PROT_READ | K_PROT_WRITE, K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED,
+        -1, 0) != address) {
+        testFail("eventfd source mapping failed");
+        return;
+    }
+    context.memory->writeq(address, 3);
+    if (context.memory->mprotect(context.thread, address, K_PAGE_SIZE, K_PROT_READ)) {
+        testFail("eventfd source protection failed");
+    } else {
+        KEvent event;
+        if (event.write(context.thread, address, 8) != 8 || event.counter != 3) {
+            testFail("eventfd write rejected or changed a read-only source");
+        }
+    }
+    context.memory->unmap(address, K_PAGE_SIZE);
+}
+
+void testEventReadPreservesPrivateClone() {
+    auto& context = testContext();
+    constexpr U32 address = 0x22400000;
+    constexpr U64 initial = 0x1122334455667788ULL;
+    if (context.memory->mmap(context.thread, address, K_PAGE_SIZE,
+        K_PROT_READ | K_PROT_WRITE, K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED,
+        -1, 0) != address) {
+        testFail("eventfd destination mapping failed");
+        return;
+    }
+    context.memory->writeq(address, initial);
+    KProcessPtr child = KProcess::create();
+    child->memory = KMemory::create(child.get());
+    child->memory->clone(context.memory, false);
+    KThread* childThread = child->createThread();
+    KEvent event;
+    event.counter = 7;
+    if (event.read(context.thread, address, 8) != 8 ||
+        context.memory->readq(address) != 7 || event.counter != 0) {
+        testFail("eventfd read did not write the expected counter");
+    }
+    {
+        ChangeThread current(childThread);
+        if (child->memory->readq(address) != initial) {
+            testFail("eventfd read changed another process's private mapping");
+        }
+    }
+    if (KSystem::getProcess(child->id)) KSystem::eraseProcess(child->id);
+    child.reset();
+    KThread::setCurrentThread(context.thread);
+    context.memory->unmap(address, K_PAGE_SIZE);
+}
+
+void testMemoryCompareAcceptsReadOnlyPages() {
+    auto& context = testContext();
+    constexpr U32 address = 0x22400000;
+    const U64 expected[] = {0x1122334455667788ULL, 0x8877665544332211ULL};
+    const U32 start = address + K_PAGE_SIZE - 8;
+    if (context.memory->mmap(context.thread, address, 2 * K_PAGE_SIZE,
+        K_PROT_READ | K_PROT_WRITE, K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED,
+        -1, 0) != address) {
+        testFail("memory comparison mapping failed");
+        return;
+    }
+    context.memory->memcpy(start, expected, sizeof(expected));
+    if (context.memory->mprotect(context.thread, address, 2 * K_PAGE_SIZE, K_PROT_READ)) {
+        testFail("memory comparison protection failed");
+    } else {
+        const U64 different[] = {expected[0], 0};
+        if (context.memory->memcmp(start, expected, sizeof(expected)) != 0 ||
+            context.memory->memcmp(start, different, sizeof(different)) == 0) {
+            testFail("memory comparison returned the wrong result across read-only pages");
+        }
+    }
+    context.memory->unmap(address, 2 * K_PAGE_SIZE);
+}
 
 void testRamPageMetadataConcurrentGrowth() {
 #ifdef BOXEDWINE_MULTI_THREADED

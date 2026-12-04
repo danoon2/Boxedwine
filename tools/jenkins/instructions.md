@@ -10,6 +10,12 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
+The current app archive is `automation81.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation81.zip` from `/automation` on that
+server. Apache restricts the route to the LAN and disables directory listings.
+The browser manifest pins its size and SHA-256. The Wine filesystem remains on
+its existing filesystem54 URL; no automation81 archive was uploaded to boxedwine.org.
+
 Browser app automation pins the native app bundle in `emscripten-automation.json`
 and uses the same full Wine filesystem pin as native automation. The full root
 includes Gecko and file associations needed by recorded installer flows (for
@@ -26,15 +32,14 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation79: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation81: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
-3DMark06 and Vantage are native-only. Vantage explicitly skips the Mac profile:
-the tested WineD3D backend exposes feature level 9_3, below its required 10_0.
-These exclusions are recorded, not counted as successful test cases.
+3DMark06 is native-only. Vantage was removed from automation81 and from the
+manifest's archive inventory at the user's request on December 4. The retained
+Vantage diagnostics below are historical and are not release blockers.
 
-Automation79 also adds Motorhead and NFS Hot Pursuit 2, completing the configured
-catalog inventory: 58 functional native apps plus the separate Cinebench suite,
-and 51 browser apps with 202 enabled target cases. New browser demos use the
+Automation81 covers 57 functional native apps plus the separate Cinebench suite.
+Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Full Jenkins qualification of the combined new assets and
 filesystem54 follows these pins; configuration coverage alone is not a runtime
@@ -4220,3 +4225,214 @@ wrapper initially grouped its Hashtable rows under an empty key and reported
 failure despite all 18 concurrent phases passing; explicit key grouping and
 the raw-result audit identified that reporting error. These controls did not
 reproduce or establish a fix for the original stall.
+
+### automation80: stop Cities Start recovery at the game toolbar
+
+All three Windows ARM64 Cities in Motion attempts in build 55 timed out at the
+world checkpoint. Read-only frame sampling of the third attempt showed the game
+toolbar appearing while the tutorial briefing faded, before the first repeated
+Start click. The original recording continued clicking until the fully colored
+world image matched. A local control that deliberately kept clicking after Start
+did not reproduce the changed camera view, so the cause of that view is still
+unproven.
+
+The Adreno recording now waits for an additional 60x18 toolbar image at 305,11,
+then disables Start recovery before waiting for the existing world checkpoint.
+The toolbar crop matches the earliest sampled game frame and the local NVIDIA
+control; the briefing and black-screen controls fail. The original colored
+world reference and every subsequent checkpoint remain required and unchanged.
+
+Seven fresh Windows ARM64 runs passed on their first attempt with build 55's
+runtime and filesystem 54. Two serial runs took 267.50 and 270.49 seconds. Five
+concurrent runs, matching the worker's five-process native pool, took 358.82
+seconds together. One serial and one concurrent control omitted the initial
+Start click: each recovered with one click before the toolbar checkpoint and
+none afterward. These runs verified 119 installer and playback checkpoints.
+Two local NVIDIA diagnostic controls also passed all 18 playback checkpoints.
+
+The concurrent diagnostic wrapper initially reported failure because PowerShell
+`Group-Object app` grouped its Hashtable rows under an empty property. The raw
+phase results, ordered image matches, actual scripts and reference hashes were
+independently verified, and explicit key grouping confirmed five completed apps.
+The original false report is retained alongside the separate qualification proof.
+Evidence is under `tmp/catalog-automation/qualification74/cities-toolbar109` and
+`tmp/catalog-automation/qualification74/cities-load110`.
+
+Only the Adreno playback script and the new toolbar image change in the archive.
+Every original demo, existing reference image, other profile, browser recording,
+Java runner and filesystem pin is preserved. Full-archive preparation and cache
+reuse passed for 51 browser apps and 202 enabled target combinations; native
+coverage remains 58 apps plus Cinebench. All 2,726 native screenshot references
+resolve. Windows bsdtar and WSL Info-ZIP both extracted a member beyond the
+4 GiB boundary. Full Jenkins verification of automation80 remains pending.
+
+### Build 55 Windows ARM64 RCT shutdown panic
+
+The first `rtc2` playback attempt passed all five image checkpoints, then aborted
+with `KMemory::performOnMemory failed to get ram` during shutdown. Its second
+attempt passed. This message does not establish an out-of-memory condition:
+invalid mappings and access permissions can also make `getRamPtr` return null.
+
+A private build adds address, page flags, guest registers and a host backtrace
+only on that fatal path. Nine concurrent fresh x64 runs and five concurrent
+fresh ARM64 runs with the original recordings and filesystem 53 passed all
+140 installer/playback checkpoints without reproducing the panic. This is
+diagnostic coverage, not a fix. The private binaries and raw evidence are under
+`tmp/catalog-automation/qualification74/memory-panic109`, `rct-memory109-local`
+and `rct-memory111-arm`; the diagnostic code is not included in this release.
+
+### Guest-memory access flag regression qualification
+
+The pending kernel correction fixes the access direction passed to
+`KMemory::performOnMemory`: generic object reads write guest memory, while
+generic object writes and memory comparisons read guest memory. The independent
+regressions cover an eventfd write from a protected read-only page, an eventfd
+read that must preserve a cloned process's private mapping, and a comparison
+spanning two read-only pages. These tests establish the access bugs independently;
+they do not establish the cause of the earlier RCT shutdown panic.
+
+The existing Win32 and x64 focused/full-fast receipts match the current source
+hashes. On December 4, the three regressions also passed on physical Windows
+ARM64 with normal linear memory, `-disableLinearMemory`, and `-safe-memory`.
+The full ARM64 fast suite passed with two workers in 121 seconds. The first
+PowerShell wrapper stopped when an expected malformed-UDF test diagnostic was
+written to stderr; the corrected wrapper captures stdout/stderr separately and
+requires both exit zero and the zero-failure summary.
+
+Fresh Emscripten ST, MT, ST JIT, and MT JIT builds passed all three regressions
+in isolated headless Firefox profiles. Evidence, runtime/source hashes, and
+the prior native receipts are collected in
+`tmp/catalog-automation/qualification74/memory-access112/qualification113.json`.
+Application trials with the corrected runtime are separate from these tests.
+
+Two fresh Windows ARM64 Cities trials with that corrected runtime subsequently
+passed in 325.83 and 329.78 seconds, covering 34 ordered checkpoints. Normal
+playback required no recovery clicks; the deliberately missed Start click
+recovered once before `game-toolbar.png`, with no recovery clicks afterward.
+Executed scripts and reference bytes were checked against the qualified assets.
+These combined runtime/recording receipts are under
+`tmp/catalog-automation/qualification74/memory-access112/cities113/qualification115.json`.
+
+Two fresh Windows ARM64 Force Commander trials with the corrected runtime also
+passed all three phases in 913.60 and 910.11 seconds. Each passed 12 installer
+and 12 playback checkpoints. Normal playback required no Continue recovery;
+the omitted-Continue control recovered once before `world-ready.png`, with
+none afterward. The original full paused-world reference and all later gates
+remain required. The candidate changes only the Adreno playback script and
+adds the readiness crop; the NVIDIA recording is unchanged in these assets.
+Executed scripts and images match the staged hashes. Evidence is under
+`tmp/catalog-automation/qualification74/memory-access112/force114/qualification115.json`.
+These passes do not establish a cause or fix for the earlier guest page fault.
+
+### Build 56 Vantage Win32 crash evidence
+
+On the Intel Windows worker, Vantage's first Win32 playback attempt reported
+`System Info scan failed` and Wine loader-lock waits. The second attempt reached
+the graphics-only run, then exited with `0xc0000005`. Windows Error Reporting
+and the retained minidump identify `igxelpicd32.dll` version 31.0.101.4502 at
+offset `0x96d47` as the fault location.
+
+The executable, dump, and PDB CodeView identities match. The frame-pointer chain
+passes through the Intel driver, `opengl32.dll`, `glcommon_glGetTexImage`, and
+`jitRunOpenGL`. The call requests level zero of a 1280x1024 2D depth texture as
+`GL_DEPTH_COMPONENT` / `GL_FLOAT`; the marshaled span is 0x500000 bytes. The
+destination passed to OpenGL is `0x8f68c020`, whereas the failed driver write is
+to `0x050e0110`. This establishes the crash path, not its root cause, and does
+not justify changing the pixel span or ignoring this failure. No driver or
+rendering workaround was applied. Evidence, symbols, and the raw dump are under
+`tmp/catalog-automation/qualification74/ci56-113/windows133`.
+
+Linux ARM Vantage's first two attempts timed out at 1800 seconds. Their last
+matched gate was `graphics-only.png`; the retained first frame shows the
+Jane Nash loading screen at `Creating shaders`. During the third attempt, two
+threads had accumulated about 15 and 13 minutes of CPU time. A 1.44-second
+debugger capture found the first repeatedly executing guest `sched_yield` and
+the second inside `nir_opt_copy_prop_impl` / `agx_optimize_loop_nir` /
+`agx_compile_shader_nir` in `libgallium-26.2.4.so`. The debugger detached normally.
+This identifies a prolonged shader-compilation path; it does not establish an
+infinite loop or justify increasing the timeout. The screenshot and host
+backtrace are retained under `tmp/catalog-automation/qualification74/ci56-113/arm-vantage`.
+
+### Build 56 Linux browser 3DMark03 reference qualification
+
+The Linux x64 browser failed the existing Wings image with one flagged pixel.
+A private Linux profile passed Wings, then rejected Nature with 69 scattered
+edge pixels out of 91,000. Inspection of the full Nature frame and paired crops
+found the same scene, geometry, water, rocks, and foliage. The candidate keeps
+the original profile and adds `webgl-linux-x64`, using exact full-size renderer
+crops for these two images. All actions, thresholds, other references, and
+original application files remain unchanged.
+
+Fresh single-attempt ST and ST JIT trials each passed ten installer and ten
+playback checkpoints with build 56's runtime and filesystem 54. ST took 345.73
+seconds to install and 447.91 seconds to play; JIT took 260.22 and 253.24 seconds.
+Both phases returned 111 in each target, with no browser or filesystem-sync
+errors, and the complete ordered checkpoint lists match the scripts.
+
+An earlier private ST attempt faulted in the guest before its first checkpoint
+and remained at the splash screen. The later reference qualification does not
+establish a fix for that separate startup failure. Raw results and the proposed
+profile patch are under `tmp/catalog-automation/qualification74/ci56-113/3dmark03-webgl115`;
+the rejected frames are under `3dmark03-env114`. The proposed manifest override
+is `app_settings.3dmark03.profiles.linux-x86_64 = webgl-linux-x64`. It has not
+been applied to the repository because the pinned published archive does not
+contain that profile. Nothing was published during this investigation.
+
+A scoped preparation check rebuilt the proposed 3DMark03 overlay from the
+native archive layout. All 178 member contents and both launch commands match
+the live qualified overlay; verified cache reuse passed. Profile selection was
+checked for Linux x64, Linux ARM64, Windows, and macOS: only Linux x64 selects
+the new profile. This was a one-app preparation check, not another full-suite
+runtime pass. Its receipt is in `3dmark03-webgl115/preflight/result.json`.
+
+### Build 56 Asahi 3DMark2001 reference qualification
+
+All three Linux ARM attempts rejected `quality2.png` with byte-identical failed
+crops. The existing four Asahi quality references were copied from NVIDIA.
+Full-frame and crop inspection found matching scene geometry and materials;
+the candidate uses the exact Asahi-generated crops with the original dimensions,
+actions, thresholds, and original demo files. Only four Asahi PNGs change.
+
+After the native CI suite released the worker, a fresh single-attempt install
+and playback passed all seven installer and eleven playback checkpoints.
+Installation took 158.20 seconds and playback 225.14 seconds; both returned 111
+with script completion and no timeout. Executed scripts and images match the
+candidate archive, using build 56's runtime and filesystem 54. Raw evidence and
+the independent audit are under
+`tmp/catalog-automation/qualification74/ci56-113/3dmark2001-arm/qualification115.json`.
+
+The small unpublished patch under `ci56-113/qualified-fixes115` combines the
+qualified Cities/Force Adreno changes, Asahi 3DMark2001 references, and Linux x64
+browser 3DMark03 profile. It contains 30 changed/new asset members and embedded
+qualification receipts. It must be applied to the pinned automation79 archive
+and packaged as a new complete archive before changing the repository pin or
+Linux browser profile override. Original application files are preserved. The
+full combined Jenkins run is still pending; no archive was published here.
+
+### automation81: qualified fixes and LAN distribution
+
+Automation81 combines the qualified Cities and Force Commander Adreno recovery
+changes, four Asahi 3DMark2001 reference images, and the Linux x64 browser
+3DMark03 profile described above. The Linux x64 browser override now selects
+`webgl-linux-x64`. Vantage's 76 archive members are removed. All 14,738 retained
+members match automation79 byte-for-byte; the 30 qualified changed/new asset
+members and new provenance records are applied separately. Original
+application files for all retained demos, the runner, and filesystem pin are
+unchanged.
+
+The archive contains 4,233,863,888 bytes with SHA-256
+`11c2ce015528e3825c9c2d8cb98f5681654df678a4ea6a59cab47496d3b6efad`.
+Full preparation and cache reuse pass for 51 browser apps and 202 target cases;
+all 2,687 native screenshot references resolve. The prepared Linux 3DMark03
+overlay matches all 178 member hashes and both launches from its live qualified
+run. Windows bsdtar and WSL Info-ZIP extract the final provenance member.
+The pipeline harness and all 27 browser automation harness tests pass.
+
+The archive is served from `/automation/automation81.zip` on 192.168.48.93.
+HTTP range and checksum-sidecar checks pass from Linux x64, Linux ARM64, macOS,
+Windows Intel, and Windows ARM64. The retained release evidence is under
+`tmp/catalog-automation/release81-draft`. A full HTTP download also matches the
+pinned size and SHA-256. Full combined runtime validation is
+the next Jenkins run. Build 56's additional browser 3DMark2001 and F-22 MT JIT
+failures are retained for follow-up; these targeted fixes do not establish
+their resolution.

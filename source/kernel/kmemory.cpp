@@ -1311,7 +1311,7 @@ int KMemory::memcmp(U32 address, const void* p, U32 len) {
     U8* ptr = (U8*)p;
     int result = 0;
 
-    performOnMemory(address, len, false, [&result, &ptr](U8* ram, U32 len) {
+    performOnMemory(address, len, true, [&result, &ptr](U8* ram, U32 len) {
         result = ::memcmp(ptr, ram, len);
         ptr += len;
         return result == 0;
