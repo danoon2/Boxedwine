@@ -912,9 +912,9 @@ pipeline {
                         label "windows"
                     }
                     steps {
+                        powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
                             wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation76.zip
-                            IF EXIST "automation" rmdir /q /s "automation"
                             tar -xf automation76.zip
                         '''
                         dir("automation") {
@@ -946,7 +946,10 @@ pipeline {
                     }
                     post {
                         always {
-                            archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+                            script {
+                                try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
+                                finally { archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true }
+                            }
                         }
                     }
                 } 
@@ -955,9 +958,9 @@ pipeline {
                         label "windowsARM64"
                     }
                     steps {
+                        powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
                             wget -N --no-if-modified-since -np https://boxedwine.org/v2/1/automation76.zip
-                            IF EXIST "automation" rmdir /q /s "automation"
                             tar -xf automation76.zip
                         '''
                         dir("automation") {
@@ -979,7 +982,10 @@ pipeline {
                     }                   
                     post {
                         always {
-                            archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+                            script {
+                                try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
+                                finally { archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true }
+                            }
                         }
                     }
                 }

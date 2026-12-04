@@ -4056,3 +4056,28 @@ including retries, while retaining normal concurrency elsewhere. This does not
 change the browser schedule or the archive. The runner regression suite passed,
 including simultaneous ordinary children, exclusive execution through a retry,
 and invalid-option rejection before child launch. A full CI verification is pending.
+
+### Windows cleanup after a cancelled build
+
+Build50's Windows ARM64 setup failed before running tests because build49's
+Java automation runner survived cancellation. It was still launching emulators
+while the next build removed and extracted `automation/`; the console recorded
+locked installer resources and scripts. The surviving runner's creation time
+was 2026-12-03 23:29:38 UTC, before build50, and its later MechWarrior3 child was
+observed at 00:12 UTC. Both confirmed old processes were stopped.
+
+Both Windows automation stages now stop workspace-owned runners and emulators
+before setup and in their `always` cleanup. Selection checks the parsed command
+arguments, exact filesystem and runtime paths, and the process creation time;
+it does not terminate other copies of Boxedwine or Java. Setup removes the old
+automation directory with checked PowerShell paths and stops on a deletion
+failure. Linked directories are rejected. Diagnostics are still archived if
+the final cleanup reports an error.
+
+`powershell -NoProfile -File tools/jenkins/test-stop-windows-automation.ps1`
+passed on local Windows x64 and the Windows ARM64 worker. Real child processes
+held files open during the test: the matching runner and emulator stopped and
+released the locks, while the neighboring workspace and manual executable
+survived. Directory isolation, repeated cleanup, and junction rejection also
+passed. This addresses cancellation cleanup; it does not establish a cause for
+the separately recorded Cinebench exception or Win64 3DMark06 abort.
