@@ -75,7 +75,7 @@ public:
     virtual U64 lastStatusChanged() { return lastModified(); }
     virtual U32 lastStatusChangedNano() { return lastModifiedNano(); }
     virtual U64 length()=0;
-    virtual FsOpenNode* open(U32 flags)=0;    
+    FsOpenNode* open(U32 flags);
     virtual U32 getType(bool checkForLink)=0;
     virtual U32 getMode()=0;
     virtual U32 setMode(U32 mode) { return 0; }
@@ -134,8 +134,9 @@ public:
     bool hasLock(U32 pid);
     void unlockAll(U32 pid);
 
-    void addOpenNode(KListNode<FsOpenNode*>* node);
+    FsOpenNode* addOpenNode(FsOpenNode* node);
 protected:
+    virtual FsOpenNode* openImpl(U32 flags)=0;
     std::shared_ptr<FsFileIdentity> fileIdentity;
     std::weak_ptr<FsNode> parent; // the parent holds a strong reference to the children
 
@@ -143,6 +144,7 @@ protected:
     BOXEDWINE_MUTEX openNodesMutex;
 
 private:
+    friend class FsOpenNode;
     const bool isDir;
     bool hasLoadedChildrenFromFileSystem;    
     std::map<BString, std::pair<U64, U64>> hostFileState;

@@ -40,7 +40,7 @@ U32 FsVirtualNode::getMode() {
     return this->mode;
 }
 
-FsOpenNode* FsVirtualNode::open(U32 flags) {
+FsOpenNode* FsVirtualNode::openImpl(U32 flags) {
     if (this->isDirectory()) {
         return new FsDirOpenNode(shared_from_this(), flags);
     }

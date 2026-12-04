@@ -38,7 +38,12 @@ public:
     U32 getDirectoryEntryCount();
     std::shared_ptr<FsNode> getDirectoryEntry(U32 index, BString& name);
 
-    virtual ~FsOpenNode();
+    // Detach while the most-derived object is still alive. Unlink/rename may
+    // call its virtual methods while holding the node's open-handle lock.
+    static void destroy(FsOpenNode* openNode);
+    struct Deleter {
+        void operator()(FsOpenNode* openNode) const { FsOpenNode::destroy(openNode); }
+    };
 
     virtual S64  length()=0;
     virtual bool setLength(S64 length)=0;
@@ -69,6 +74,9 @@ public:
     bool testForceWriteNativeAtUnavailable = false;
 #endif
 
+protected:
+    virtual ~FsOpenNode();
+
 private:
     std::vector<std::shared_ptr<FsNode> > dirEntries;
     void loadDirEntries();
@@ -77,5 +85,7 @@ private:
     friend FsNode;
     KListNode<FsOpenNode*> listNode;
 };
+
+using FsOpenNodePtr = std::unique_ptr<FsOpenNode, FsOpenNode::Deleter>;
 
 #endif

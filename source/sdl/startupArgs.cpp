@@ -437,7 +437,7 @@ static std::vector<BString> cdromInstallerArgs(const BString& drive) {
     auto root = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom"), true);
     auto ini = root ? root->getChildByNameIgnoreCase(B("autorun.inf")) : nullptr;
     if (!ini || ini->isDirectory() || ini->length() > 65536) return fallback;
-    std::unique_ptr<FsOpenNode> file(ini->open(K_O_RDONLY));
+    FsOpenNodePtr file(ini->open(K_O_RDONLY));
     if (!file) return fallback;
     std::string contents((size_t)ini->length(), '\0');
     if (file->readNative((U8*)contents.data(), (U32)contents.size()) != contents.size()) return fallback;
@@ -475,7 +475,7 @@ static void setWineDriveType(const char* drive, const char* type) {
         reg.append((const char*)buffer, len);
     }
     openNode->close();
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     auto lower = [](std::string s) {
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)tolower(c); });
@@ -543,7 +543,7 @@ static void setWineDriveType(const char* drive, const char* type) {
         klog_fmt("set Wine drive %s to %s in system.reg", drive, type);
     }
     openNode->close();
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 }
 
 bool StartUpArgs::apply() {

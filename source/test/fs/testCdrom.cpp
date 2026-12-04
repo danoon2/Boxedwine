@@ -144,15 +144,15 @@ void testUdfFilesAndDiscChanges() {
         auto node = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom/DIR/caf\xc3\xa9.txt"), true);
         auto empty = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom/EMPTY"), true);
         if (!node || !empty) { testFail("UDF Unicode/empty file missing"); return; }
-        std::unique_ptr<FsOpenNode> file(node->open(K_O_RDONLY));
+        FsOpenNodePtr file(node->open(K_O_RDONLY));
         expectDiscContents(file.get(), node, "HELLO");
-        std::unique_ptr<FsOpenNode> emptyFile(empty->open(K_O_RDONLY));
+        FsOpenNodePtr emptyFile(empty->open(K_O_RDONLY));
         U8 bytes[16];
         if (!emptyFile || emptyFile->length() || emptyFile->readNative(bytes, sizeof(bytes)))
             testFail("empty UDF file read failed");
         for (U32 flags : {K_O_WRONLY, K_O_RDWR}) {
             errno = 0;
-            std::unique_ptr<FsOpenNode> denied(node->open(flags));
+            FsOpenNodePtr denied(node->open(flags));
             if (denied || errno != EACCES) testFail("UDF must reject write access");
         }
         if (!file) return;
@@ -164,7 +164,7 @@ void testUdfFilesAndDiscChanges() {
         BString replacement = fixture.write("replacement.iso", isoImage());
         if (!cdromInsertPath(replacement)) testFail("ISO could not replace UDF disc");
         expectDiscContents(file.get(), node, "HELLO");
-        std::unique_ptr<FsOpenNode> reopened(node->open(K_O_RDONLY));
+        FsOpenNodePtr reopened(node->open(K_O_RDONLY));
         expectDiscContents(reopened.get(), node, "HELLO");
         cdromEject();
         expectDiscContents(file.get(), node, "HELLO");
@@ -199,7 +199,7 @@ void testUdfSessionOffsets() {
         if (!disc || disc->filesystemType() != 0x15013346)
             testFail("session image fell back to ISO instead of mounting UDF");
         auto node = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom/FILE.TXT"), true);
-        std::unique_ptr<FsOpenNode> file(node ? node->open(K_O_RDONLY) : nullptr);
+        FsOpenNodePtr file(node ? node->open(K_O_RDONLY) : nullptr);
         U8 bytes[8];
         if (!file || file->seek(2046) != 2046 || file->readNative(bytes, 4) != 4 || memcmp(bytes, "AABB", 4))
             testFail("UDF session data addresses were not absolute disc LBAs");
@@ -246,7 +246,7 @@ void testUdfAllocationAndLargeFiles() {
         cdromInit({path}, B("/mnt/cdrom"), B(""));
         if (!cdromInsert(0)) { testFail("UDF allocation variant %u did not mount", variant); return; }
         auto node = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom/FILE.TXT"), true);
-        std::unique_ptr<FsOpenNode> file(node ? node->open(K_O_RDONLY) : nullptr);
+        FsOpenNodePtr file(node ? node->open(K_O_RDONLY) : nullptr);
         if (!file) { testFail("UDF allocation file missing"); return; }
         U8 bytes[16];
         if (variant == 0) {
@@ -357,11 +357,11 @@ void testIsoFilesAndDiscChanges() {
     // callers can retry read-only instead of requesting another disc.
     for (U32 flags : {K_O_WRONLY, K_O_RDWR}) {
         errno = ENOENT;
-        std::unique_ptr<FsOpenNode> denied(node->open(flags));
+        FsOpenNodePtr denied(node->open(flags));
         if (denied || errno != EACCES)
             testFail("write access to an ISO file must report access denied, not stale errno");
     }
-    std::unique_ptr<FsOpenNode> file(node->open(K_O_RDONLY));
+    FsOpenNodePtr file(node->open(K_O_RDONLY));
     expectDiscContents(file.get(), node, "FIRST");
     if (!file) return;
     U8 bytes[5];
@@ -374,9 +374,9 @@ void testIsoFilesAndDiscChanges() {
     // Deterministically reproduce an eject between pathname resolution and open.
     cdromEject();
     expectDiscContents(file.get(), node, "FIRST");
-    std::unique_ptr<FsOpenNode> ejected(node->open(K_O_RDONLY));
+    FsOpenNodePtr ejected(node->open(K_O_RDONLY));
     expectDiscContents(ejected.get(), node, "FIRST");
-    std::unique_ptr<FsOpenNode> ejectedDir(directory->open(K_O_RDONLY));
+    FsOpenNodePtr ejectedDir(directory->open(K_O_RDONLY));
     if (!ejectedDir || ejectedDir->node != directory)
         testFail("opening a resolved directory after eject lost its identity");
 
@@ -384,14 +384,14 @@ void testIsoFilesAndDiscChanges() {
         testFail("replacement ISO did not mount");
         return;
     }
-    std::unique_ptr<FsOpenNode> replaced(node->open(K_O_RDONLY));
+    FsOpenNodePtr replaced(node->open(K_O_RDONLY));
     expectDiscContents(replaced.get(), node, "FIRST");
     auto current = Fs::getNodeFromLocalPath(B(""), B("/mnt/cdrom/FILE.TXT"), true);
     if (!current || current == node) {
         testFail("disc swap did not replace the directory entry");
         return;
     }
-    std::unique_ptr<FsOpenNode> currentFile(current->open(K_O_RDONLY));
+    FsOpenNodePtr currentFile(current->open(K_O_RDONLY));
     expectDiscContents(currentFile.get(), current, "OTHER");
 
     // Runtime selection validates the entire tree before ejecting. Exercise a
@@ -405,7 +405,7 @@ void testIsoFilesAndDiscChanges() {
     if (preserved != current || cdromGetState().index != 1 || cdromGetState().discs.size() != 2)
         testFail("failed runtime insert changed the current disc or list");
     if (preserved) {
-        std::unique_ptr<FsOpenNode> preservedFile(preserved->open(K_O_RDONLY));
+        FsOpenNodePtr preservedFile(preserved->open(K_O_RDONLY));
         expectDiscContents(preservedFile.get(), preserved, "OTHER");
     }
     if (cdromRemoveDisc(1) || !cdromRemoveDisc(0) || cdromGetState().index != 0)

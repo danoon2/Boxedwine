@@ -110,6 +110,8 @@ void testTerminationPinsThreadDuringLookup();
 void testSigsuspendWakeRetainsConditionsUnderThreadLock();
 void testThreadStartPublishesHandleBeforeEntry();
 void testNativeThreadAffinity();
+void testOpenHandlePublicationLifetime();
+void testResolvedFileOpenAfterUnlink();
 void testHardLinksShareIdentityDataAndXattrs();
 void testStatxEmptyPathUsesOpenFile();
 void testReadOnlyCreatePreservesZipFile();
@@ -1190,6 +1192,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testSigsuspendWakeRetainsConditionsUnderThreadLock, "Test sigsuspend wake retains conditions under thread lock", TEST_ENTRY_SERIAL},
     {testNativeThreadAffinity, "Test native thread CPU affinity", TEST_ENTRY_SERIAL},
     {testThreadStartPublishesHandleBeforeEntry, "Test thread start publishes handle before entry", TEST_ENTRY_SERIAL},
+    {testOpenHandlePublicationLifetime, "Test open handle publication and destruction lifetime", TEST_ENTRY_SERIAL},
+    {testResolvedFileOpenAfterUnlink, "Test resolved file open after unlink rejects replacement", TEST_ENTRY_SERIAL},
     {testHardLinksShareIdentityDataAndXattrs, "Test hard links share identity, data, and xattrs", TEST_ENTRY_SERIAL},
     {testFileCacheIdentitySurvivesRenameAndHardLink, "Test mapped-file cache identity survives rename and hard link", TEST_ENTRY_SERIAL},
     {testHostFolderSyncUpdatesLoadedChildren, "Test host folder sync updates loaded children", TEST_ENTRY_SERIAL},

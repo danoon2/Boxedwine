@@ -31,7 +31,6 @@ public:
     bool remove() override;
     U64 lastModified() override;
     U64 length() override;
-    FsOpenNode* open(U32 flags) override;
     U32 getType(bool checkForLink) override;
     U32 getMode() override;
     U32 removeDir() override;
@@ -39,6 +38,7 @@ public:
 
     BString data;
 private:
+    FsOpenNode* openImpl(U32 flags) override;
     const U32 mode;
     const U32 openData;
     const U64 virtualLength;

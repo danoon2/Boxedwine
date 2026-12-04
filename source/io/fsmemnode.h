@@ -32,13 +32,14 @@ public:
     bool remove() override;
     U64 lastModified() override;
     U64 length() override;
-    FsOpenNode* open(U32 flags) override;
     U32 getType(bool checkForLink) override;
     U32 getMode() override;
     U32 removeDir() override;
     U32 setTimes(U64 lastAccessTime, U32 lastAccessTimeNano, U64 lastModifiedTime, U32 lastModifiedTimeNano) override;
 
     FsMemOpenNode* openNode;
+private:
+    FsOpenNode* openImpl(U32 flags) override;
 };
 
 #endif

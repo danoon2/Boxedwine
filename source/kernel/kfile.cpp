@@ -38,7 +38,7 @@ KFile::KFile(FsOpenNode* openFile) : KObject(KTYPE_FILE) {
 }
 
 KFile::~KFile() {
-    delete this->openFile;
+    FsOpenNode::destroy(this->openFile);
 }
 
 void KFile::setBlocking(bool blocking) {

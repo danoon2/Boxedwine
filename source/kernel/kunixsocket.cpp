@@ -444,7 +444,7 @@ public:
     bool remove() override {if (!this->parent.lock()) return false; this->removeNodeFromParent(); return true;}
     U64 lastModified() override {return 0;}
     U64 length() override {return 0;}
-    FsOpenNode* open(U32 flags) override {kwarn("unixsocket_open was called, this shouldn't happen.  syscall_open should detect we have a kobject already"); return nullptr;}
+    FsOpenNode* openImpl(U32 flags) override {kwarn("unixsocket_open was called, this shouldn't happen.  syscall_open should detect we have a kobject already"); return nullptr;}
     U32 getType(bool checkForLink) override {return 12;} // DT_SOCK
     U32 getMode() override {return K__S_IREAD | K__S_IWRITE | K_S_IFSOCK;}
     U32 removeDir() override {kpanic("UnixSocket::removeDir not implemented"); return 0;}

@@ -42,7 +42,7 @@ U64 FsMemNode::length() {
     return this->openNode->length();
 }
 
-FsOpenNode* FsMemNode::open(U32 flags) {
+FsOpenNode* FsMemNode::openImpl(U32 flags) {
     kpanic("FsMemNode::open not supported");
     return nullptr;
 }

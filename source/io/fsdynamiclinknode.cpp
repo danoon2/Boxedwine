@@ -44,7 +44,7 @@ U64 FsDynamicLinkNode::length() {
     return getLink().length();
 }
 
-FsOpenNode* FsDynamicLinkNode::open(U32 flags) {
+FsOpenNode* FsDynamicLinkNode::openImpl(U32 flags) {
     return nullptr;
 }
 

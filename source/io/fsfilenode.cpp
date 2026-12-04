@@ -116,6 +116,7 @@ bool FsFileNode::remove() {
         Platform::unlink((this->nativePath + EXT_HARDLINK).c_str());
         if (this->hardLinkState->linkCount > 1) {
             this->hardLinkState->linkCount--;
+            this->hardLinkCount = 0;
             this->removeNodeFromParent();
             return true;
         }
@@ -327,16 +328,18 @@ void FsFileNode::ensurePathIsLocal(bool prepareForWrite) {
 #endif
 }
 
-FsOpenNode* FsFileNode::open(U32 flags) {
+FsOpenNode* FsFileNode::openImpl(U32 flags) {
+    // Path lookup can precede unlink while the actual open waits for the
+    // handle lock. Do not open a replacement file through the retired node.
+    if (!this->hardLinkCount) {
+        errno = ENOENT;
+        return nullptr;
+    }
     U32 openFlags = O_BINARY;
     BString dataNativePath = this->getNativePathForData();
 
     if (this->isDirectory()) {
-        std::shared_ptr<FsNode> n = Fs::getNodeFromLocalPath(B(""), this->path, true);
-        if (!n) {
-            return nullptr;
-        }
-        return new FsDirOpenNode(n, flags);
+        return new FsDirOpenNode(shared_from_this(), flags);
     }
     if ((flags & K_O_ACCMODE)==K_O_RDONLY) {
         U32 overrideMode = this->hardLinkState ? this->hardLinkState->modeOverride : this->modeOverride;

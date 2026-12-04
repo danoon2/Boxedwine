@@ -303,6 +303,54 @@ public:
     }
 };
 
+
+// The open-handle registry is also used by unlink/rename to invoke virtual
+// methods. Neither construction nor destruction may expose a partial object.
+class OpenLifetimeTestNode final : public FsMemNode {
+public:
+    OpenLifetimeTestNode() : FsMemNode(1, 1, B("/open-lifetime")) {}
+    U32 handleCount() {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(openNodesMutex);
+        return openNodes.size();
+    }
+    void reopenHandles() {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(openNodesMutex);
+        openNodes.for_each([](KListNode<FsOpenNode*>* entry) {
+            entry->data->reopen();
+        });
+    }
+private:
+    FsOpenNode* openImpl(U32 flags) override;
+};
+
+class OpenLifetimeTestHandle final : public FsVirtualOpenNode {
+public:
+    OpenLifetimeTestHandle(const std::shared_ptr<OpenLifetimeTestNode>& node, U32 flags)
+        : FsVirtualOpenNode(node, flags), owner(node) {
+        expectU32("handle hidden until construction finishes", owner->handleCount(), 0);
+        alive = true;
+    }
+    ~OpenLifetimeTestHandle() override {
+        expectU32("handle hidden before destruction begins", owner->handleCount(), 0);
+        alive = false;
+    }
+    U32 readNative(U8*, U32) override { return 0; }
+    U32 writeNative(U8*, U32 len) override { return len; }
+    void reopen() override {
+        if (!alive) {
+            testFail("open-handle callback reached a partially alive object");
+        }
+    }
+private:
+    std::shared_ptr<OpenLifetimeTestNode> owner;
+    bool alive = false;
+};
+
+FsOpenNode* OpenLifetimeTestNode::openImpl(U32 flags) {
+    return new OpenLifetimeTestHandle(
+        std::static_pointer_cast<OpenLifetimeTestNode>(shared_from_this()), flags);
+}
+
 class PositionedReadTestOpenNode final : public FsOpenNode {
 public:
     static constexpr S64 HIGH_OFFSET = 0x100000000000LL;
@@ -508,7 +556,7 @@ void testReadOnlyCreatePreservesZipFile() {
                 // Wine uses this for GENERIC_READ + OPEN_ALWAYS, as Halo does
                 // for its maps. O_CREAT must preserve existing ZIP contents.
                 for (U32 flags : {K_O_RDONLY | K_O_CREAT, K_O_RDONLY}) {
-                    std::unique_ptr<FsOpenNode> file(node->open(flags));
+                    FsOpenNodePtr file(node->open(flags));
                     if (!file) {
                         testFail("could not open ZIP fixture member: %s", name);
                         continue;
@@ -592,7 +640,7 @@ void testZipRandomAccess() {
         if (!zip->init(archivePath, B(""))) {
             testFail("could not mount random-access ZIP");
         } else {
-            std::vector<std::unique_ptr<FsOpenNode>> files;
+            std::vector<FsOpenNodePtr> files;
             for (int i = 0; i < 4; ++i) {
                 auto node = Fs::getNodeFromLocalPath(B("/"), BString::copy(names[i]), false);
                 files.emplace_back(node->open(K_O_RDONLY));
@@ -674,7 +722,7 @@ void testZipRandomAccess() {
             };
             auto before = descriptors();
             for (int i = 0; i < 200; ++i) {
-                std::unique_ptr<FsOpenNode> file(files[2]->node->open(K_O_RDONLY));
+                FsOpenNodePtr file(files[2]->node->open(K_O_RDONLY));
             }
             expectU64("stored ZIP destructor closes descriptor", descriptors(), before);
 #endif
@@ -683,7 +731,7 @@ void testZipRandomAccess() {
             expectU32("unexpected EOF while skipping", zip->readZip(firstEntry, payload.size() + 99, &byte, 1), -K_EIO);
             verify(files[0].get(), 0, 4096);
             auto damaged = std::dynamic_pointer_cast<FsFileNode>(Fs::getNodeFromLocalPath(B("/"), B("damaged"), false));
-            std::unique_ptr<FsOpenNode> bad(damaged->open(K_O_RDONLY));
+            FsOpenNodePtr bad(damaged->open(K_O_RDONLY));
             expectU32("invalid deflate read", bad->readNative(&byte, 1), -K_EIO);
             expectU64("failed read preserves cursor", bad->getFilePointer(), 0);
             bad->seek(1024 * 1024);
@@ -788,7 +836,7 @@ void testFileCacheIdentitySurvivesRenameAndHardLink() {
         cleanupRoot(root);
         return;
     }
-    delete openNode;
+    FsOpenNode::destroy(openNode);
     std::shared_ptr<FsFileIdentity> identity = source->getFileIdentity();
     expectZero("rename identity source", context.process->rename(B("/tmp/source"), B("/tmp/renamed")));
     source = Fs::getNodeFromLocalPath(B(""), B("/tmp/renamed"), false);
@@ -954,6 +1002,61 @@ void testHostFolderSyncUpdatesLoadedChildren() {
     if (Fs::hasSharedFolder()) testFail("shared-folder watch survived filesystem shutdown");
 }
 
+
+void testOpenHandlePublicationLifetime() {
+    auto node = std::make_shared<OpenLifetimeTestNode>();
+#ifdef BOXEDWINE_MULTI_THREADED
+    std::atomic<bool> done{false};
+    std::thread visitor([&]() {
+        while (!done.load()) {
+            node->reopenHandles();
+            std::this_thread::yield();
+        }
+    });
+#endif
+    for (U32 i = 0; i < 1000; ++i) {
+        FsOpenNodePtr handle(node->open(K_O_RDWR));
+        expectU32("fully constructed handle is registered", node->handleCount(), 1);
+        node->reopenHandles();
+        handle.reset();
+        expectU32("destroyed handle is absent", node->handleCount(), 0);
+    }
+#ifdef BOXEDWINE_MULTI_THREADED
+    done.store(true);
+    visitor.join();
+#endif
+}
+
+void testResolvedFileOpenAfterUnlink() {
+    const BString root = B("tmp/test-resolved-open-after-unlink-root");
+    cleanupRoot(root);
+    initTestFileSystem(root);
+    Fs::makeLocalDirs(B("/tmp"));
+    auto retired = addRegularFile(B("/tmp/reused"));
+    {
+        FsOpenNodePtr file(retired->open(K_O_CREAT | K_O_RDWR));
+        if (!file) {
+            testFail("could not create stale-open fixture");
+        }
+    }
+    if (!retired->remove()) {
+        testFail("could not unlink stale-open fixture");
+    }
+    auto replacement = addRegularFile(B("/tmp/reused"));
+    {
+        FsOpenNodePtr file(replacement->open(K_O_CREAT | K_O_RDWR));
+        if (!file) {
+            testFail("could not create replacement fixture");
+        }
+        errno = 0;
+        FsOpenNodePtr stale(retired->open(K_O_RDONLY));
+        if (stale || errno != ENOENT) {
+            testFail("resolved unlinked node opened a replacement pathname");
+        }
+    }
+    cleanupRoot(root);
+}
+
 void testHardLinksShareIdentityDataAndXattrs() {
     TestContext& context = testContext();
     KProcessPtr process = context.process;
@@ -978,7 +1081,7 @@ void testHardLinksShareIdentityDataAndXattrs() {
         return;
     }
     expectU32("write source", openNode->writeNative((U8*)original, sizeof(original) - 1), sizeof(original) - 1);
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     const U8 reparseData[] = { 0x11, 0x22, 0x00, 0x33, 0x44 };
     expectZero("set source xattr", Fs::setXAttr(nodeA, B("user.WINEREPARSE"), reparseData, sizeof(reparseData)));
@@ -1012,7 +1115,7 @@ void testHardLinksShareIdentityDataAndXattrs() {
     if (memcmp(heldData, original, sizeof(heldData))) {
         testFail("held source handle did not survive hard link conversion");
     }
-    delete heldSourceOpen;
+    FsOpenNode::destroy(heldSourceOpen);
 
     nodeA = nullptr;
     nodeB = nullptr;
@@ -1049,7 +1152,7 @@ void testHardLinksShareIdentityDataAndXattrs() {
         return;
     }
     expectU32("write link", openNode->writeNative((U8*)replacement, sizeof(replacement) - 1), sizeof(replacement) - 1);
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     openNode = nodeA->open(K_O_RDONLY);
     if (!openNode) {
@@ -1063,7 +1166,7 @@ void testHardLinksShareIdentityDataAndXattrs() {
     if (memcmp(actual, replacement, sizeof(actual))) {
         testFail("source did not read data written through link");
     }
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     expectZero("unlink reloaded link", process->unlinkFile(B("/tmp/hardlink-b")));
     if (Fs::getNodeFromLocalPath(B(""), B("/tmp/hardlink-b"), false)) {
@@ -2227,7 +2330,7 @@ void testMappedCacheTeardownPersistsSharedBytes() {
             expectU32("mapped cache teardown backing read count",
                 reader->readNative((U8*)&hostValue, sizeof(hostValue)), sizeof(hostValue));
             expectU32("mapped cache teardown persisted mapped bytes", hostValue, EXPECTED);
-            delete reader;
+            FsOpenNode::destroy(reader);
         }
     }
 
@@ -5839,7 +5942,7 @@ void testFtruncateBackendLengthBoundaries() {
         if (!regularOpen->setLength(0)) {
             testFail("regular backend boundary cleanup truncate failed");
         }
-        delete regularOpen;
+        FsOpenNode::destroy(regularOpen);
     }
 
     {
@@ -6098,7 +6201,7 @@ void testProcessVmReadvUsesRemoteFileMappingContext() {
         return;
     }
     expectU32("write process-vm source", openNode->writeNative((U8*)fileBytes, sizeof(fileBytes)), sizeof(fileBytes));
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     KThread* targetThread = nullptr;
     KThread* callerThread = nullptr;
@@ -6176,7 +6279,7 @@ void testReadDirectoryReturnsIsDir() {
         return;
     }
     expectU32("read directory", openNode->read(context.thread, BUFFER, 8), (U32)-K_EISDIR);
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     cleanupRoot(root);
 }
@@ -6203,7 +6306,7 @@ void testUtimensatPreservesAccessTimeInStat() {
         cleanupRoot(root);
         return;
     }
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     memory->writed(TIMES, 2791529009U);
     memory->writed(TIMES + 4, 225700700U);
@@ -6609,7 +6712,7 @@ void testLongNativeFilePaths() {
     }
     BString path = directory + "/file";
     std::shared_ptr<FsNode> node = addRegularFile(path);
-    std::unique_ptr<FsOpenNode> file(node->open(K_O_CREAT | K_O_RDWR));
+    FsOpenNodePtr file(node->open(K_O_CREAT | K_O_RDWR));
     if (!file) {
         testFail("long-path file could not be created");
         cleanupRoot(base);
@@ -6677,7 +6780,7 @@ void testUtf8NamesSurviveNativeFilesystemReload() {
         cleanupRoot(root);
         return;
     }
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     Fs::shutDown();
     initTestFileSystem(root);
@@ -6706,7 +6809,7 @@ void testTrailingDotNamesCanBeUnlinked() {
         cleanupRoot(root);
         return;
     }
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     if (!node->remove()) {
         testFail("trailing-dot file could not be removed");
@@ -6742,7 +6845,7 @@ void testDirectorySeekCanStoreOpaquePosition() {
 
     expectU32("seek directory opaque position", (U32)openNode->seek(0xbeef), 0xbeef);
     expectU32("get directory opaque position", (U32)openNode->getFilePointer(), 0xbeef);
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     cleanupRoot(root);
 }

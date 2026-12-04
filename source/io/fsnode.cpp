@@ -485,7 +485,24 @@ KFileLock* FsNode::internalGetLock(KFileLock* lock, bool otherProcess) {
     return nullptr;
  }
 
-void FsNode::addOpenNode(KListNode<FsOpenNode*>* node) {
+FsOpenNode* FsNode::open(U32 flags) {
+    // Publish only fully constructed handles, and keep their backing path
+    // stable until host open and registration both finish.
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->openNodesMutex);
-    this->openNodes.addToBack(node);
+    FsOpenNode* result = openImpl(flags);
+    if (result) {
+        addOpenNode(result);
+    }
+    return result;
+}
+
+FsOpenNode* FsNode::addOpenNode(FsOpenNode* node) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->openNodesMutex);
+    if (node->node.get() != this) {
+        kpanic("Registering a file handle with the wrong node");
+    }
+    if (!node->listNode.isInList()) {
+        this->openNodes.addToBack(&node->listNode);
+    }
+    return node;
 }

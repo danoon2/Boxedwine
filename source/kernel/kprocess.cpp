@@ -1178,13 +1178,13 @@ KThread* KProcess::startProcess(BString currentDirectory, const std::vector<BStr
 
         if (openNode) {
             openNode->close();
-            delete openNode;
+            FsOpenNode::destroy(openNode);
         }
         scheduleThread(thread);
     } else {
         if (openNode) {
             openNode->close();
-            delete openNode;
+            FsOpenNode::destroy(openNode);
         }
     }
     return thread;
@@ -1536,7 +1536,7 @@ U32 KProcess::execve(KThread* thread, BString path, std::vector<BString>& args, 
     // must come after loadProgram because of process->phdr
     setupThreadStack(thread, thread->cpu, this->name, args, envs);
     openNode->close();
-    delete openNode;
+    FsOpenNode::destroy(openNode);
 
     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->exitOrExecCond);
     BOXEDWINE_CONDITION_SIGNAL_ALL(this->exitOrExecCond);
@@ -1872,7 +1872,7 @@ U32 KProcess::link(BString from, BString to) {
         if (!fromOpenNode) {
             return -K_EIO;
         }
-        delete fromOpenNode;
+        FsOpenNode::destroy(fromOpenNode);
 
         BString backingNativePath = fromFile->nativePath + EXT_HARDLINK_BACKING;
         if (Fs::doesNativePathExist(backingNativePath)) {
@@ -2853,6 +2853,7 @@ U32 KProcess::memfd_create(BString name, U32 flags) {
     FsMemOpenNode* openNode = new FsMemOpenNode(flags, node);
 
     node->openNode = openNode;
+    node->addOpenNode(openNode);
 
     std::shared_ptr<KObject> kobject = std::make_shared<KFile>(openNode);
 

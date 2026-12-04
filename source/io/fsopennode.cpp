@@ -19,11 +19,19 @@
 #include "boxedwine.h"
 
 FsOpenNode::FsOpenNode(std::shared_ptr<FsNode> node, U32 flags) : node(node), flags(flags), listNode(this) {
-    node->addOpenNode(&this->listNode);
 }
 
 FsOpenNode::~FsOpenNode() {
-    this->node->removeOpenNode(this);
+}
+
+void FsOpenNode::destroy(FsOpenNode* openNode) {
+    if (openNode) {
+        // Keep the node and its lock alive until the host handle is closed.
+        std::shared_ptr<FsNode> node = openNode->node;
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(node->openNodesMutex);
+        node->removeOpenNode(openNode);
+        delete openNode;
+    }
 }
 
 U32 FsOpenNode::internalRead(KThread* thread, U32 address, U32 len) {

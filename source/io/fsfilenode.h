@@ -64,7 +64,6 @@ public:
     U64 lastAccessed() override;
     U32 lastAccessedNano() override;
     U64 length() override;
-    FsOpenNode* open(U32 flags) override;
     U32 getType(bool checkForLink) override;
     U32 getMode() override;
     U32 setMode(U32 mode) override;
@@ -88,6 +87,7 @@ public:
 
     static std::set<BString> nonExecFileFullPaths;
 private:
+    FsOpenNode* openImpl(U32 flags) override;
     friend class FsFileOpenNode;
     friend class FsDirOpenNode;
     friend class Platform;

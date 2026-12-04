@@ -17,7 +17,7 @@ public:
     explicit TestElfNode(const std::vector<U8>& bytes)
         : FsMemNode(0, 0, B("/test-static-elf")),
           contents(BString::copy((const char*)bytes.data(), (int)bytes.size())) {}
-    FsOpenNode* open(U32 flags) override {
+    FsOpenNode* openImpl(U32 flags) override {
         return new BufferAccess(shared_from_this(), flags, contents);
     }
 private:
@@ -53,7 +53,7 @@ void testElfInterpreterHonorsProgramHeaderCount() {
         if (!opened || loader.length() || interpreter.length() || !arguments.empty()) {
             testFail("ELF loader interpreted payload beyond the declared program headers");
         }
-        if (opened) { opened->close(); delete opened; }
+        if (opened) { opened->close(); FsOpenNode::destroy(opened); }
     }
 }
 #endif

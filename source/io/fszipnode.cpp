@@ -45,7 +45,7 @@ bool FsZipNode::moveToFileSystem(std::shared_ptr<FsNode> node) {
         return result;
     }
 
-    std::unique_ptr<FsOpenNode> from(this->open(node, K_O_RDONLY));
+    FsOpenNodePtr from(this->open(node, K_O_RDONLY));
     bool result = false;
     U32 to = Platform::open(node->nativePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666);
     if (to != 0xFFFFFFFF) {
@@ -91,7 +91,7 @@ FsOpenNode* FsZipNode::open(std::shared_ptr<FsNode> node, U32 flags) {
     if (fsZip) {
         zipPath = fsZip->zipPath;
     }
-    return new FsZipOpenNode(node, zipNode, flags, (U64)this->zipInfo.offset, this->zipInfo.dataOffset, this->zipInfo.compressionMethod, zipPath);
+    return node->addOpenNode(new FsZipOpenNode(node, zipNode, flags, (U64)this->zipInfo.offset, this->zipInfo.dataOffset, this->zipInfo.compressionMethod, zipPath));
 }
 
 #endif

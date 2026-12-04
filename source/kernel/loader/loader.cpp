@@ -124,7 +124,7 @@ FsOpenNode* ElfLoader::inspectNode(BString currentDirectory, const std::shared_p
             interpreterArgs.erase(interpreterArgs.begin());
         }
         openNode->close();
-        delete openNode;
+        FsOpenNode::destroy(openNode);
     }
     if (!interpreter.length() && !isElf) {
         return nullptr;
@@ -138,7 +138,7 @@ FsOpenNode* ElfLoader::inspectNode(BString currentDirectory, const std::shared_p
         openNode = interpreterNode->open(K_O_RDONLY);		
         loader = ElfLoader::getInterpreter(openNode, &isElf);
         openNode->close();
-        delete openNode;
+        FsOpenNode::destroy(openNode);
     }
     if (loader.length()) {
         loaderNode = Fs::getNodeFromLocalPath(currentDirectory, loader, true);	
