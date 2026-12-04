@@ -1053,7 +1053,78 @@ void testResolvedFileOpenAfterUnlink() {
         if (stale || errno != ENOENT) {
             testFail("resolved unlinked node opened a replacement pathname");
         }
+        errno = 0;
+        if (retired->remove() || errno != ENOENT ||
+                Fs::getNodeFromLocalPath(B(""), B("/tmp/reused"), false) != replacement ||
+                !Fs::doesNativePathExist(replacement->nativePath)) {
+            testFail("stale unlink removed a replacement pathname");
+        }
     }
+    cleanupRoot(root);
+}
+
+void testCreateFileResolutionAndIdentity() {
+    KProcessPtr process = testContext().process;
+    const BString root = B("tmp/test-create-file-identity-root");
+    cleanupRoot(root);
+    initTestFileSystem(root);
+    Fs::makeLocalDirs(B("/tmp"));
+    const BString path = B("/tmp/create");
+    U32 fds[3];
+    for (U32 i = 0; i < 3; ++i) {
+        fds[i] = process->open(path, K_O_CREAT | K_O_RDWR, 0600);
+        if ((S32)fds[i] < 0) {
+            testFail("create identity open failed: %d", (S32)fds[i]);
+        }
+    }
+    auto node = Fs::getNodeFromLocalPath(B(""), path, false);
+    if (!node) {
+        testFail("created file missing from namespace");
+    }
+    U8 expected[] = {0xa1, 0xa2, 0xa3};
+    for (U32 i = 0; i < 3; ++i) {
+        if ((S32)fds[i] >= 0) {
+            auto file = std::static_pointer_cast<KFile>(process->getFileDescriptor(fds[i])->kobject);
+            if (file->openFile->node != node) testFail("same filename opened with different identity");
+            expectU32("create identity write", file->pwriteNative(expected + i, i, 1), 1);
+        }
+    }
+    expectU32("exclusive create rejects existing file",
+        process->open(path, K_O_CREAT | K_O_EXCL | K_O_RDWR, 0600), (U32)-K_EEXIST);
+    U32 mixed = process->open(B("/tmp/Create"), K_O_CREAT | K_O_RDWR, 0600);
+    if ((S32)mixed < 0) {
+        testFail("case-distinct create failed: %d", (S32)mixed);
+    } else {
+        auto file = std::static_pointer_cast<KFile>(process->getFileDescriptor(mixed)->kobject);
+        if (file->openFile->node == node) testFail("case-distinct filenames share identity");
+        U8 other = 0x55;
+        expectU32("case-distinct write", file->pwriteNative(&other, 0, 1), 1);
+        process->close(mixed);
+    }
+    for (U32 i = 0; i < 3; ++i) {
+        if ((S32)fds[i] >= 0) {
+            auto file = std::static_pointer_cast<KFile>(process->getFileDescriptor(fds[i])->kobject);
+            U8 bytes[3] = {};
+            expectU32("shared created contents length", file->preadNative(bytes, 0, 3), 3);
+            if (memcmp(bytes, expected, 3)) testFail("same filename has inconsistent contents");
+            process->close(fds[i]);
+        }
+    }
+    expectZero("create dangling link", process->symlink(B("/tmp/target"), B("/tmp/link")));
+    U32 linked = process->open(B("/tmp/link"), K_O_CREAT | K_O_RDWR, 0600);
+    if ((S32)linked < 0) {
+        testFail("create through dangling link failed: %d", (S32)linked);
+    } else {
+        auto link = Fs::getNodeFromLocalPath(B(""), B("/tmp/link"), false);
+        auto target = Fs::getNodeFromLocalPath(B(""), B("/tmp/target"), false);
+        auto file = std::static_pointer_cast<KFile>(process->getFileDescriptor(linked)->kobject);
+        if (!link || !link->isLink() || !target || target != file->openFile->node) {
+            testFail("create replaced dangling symlink instead of creating its target");
+        }
+        process->close(linked);
+    }
+    expectU32("create with missing intermediate directory",
+        process->open(B("/tmp/missing/child"), K_O_CREAT | K_O_RDWR, 0600), (U32)-K_ENOENT);
     cleanupRoot(root);
 }
 

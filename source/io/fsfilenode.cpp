@@ -109,6 +109,10 @@ void FsFileNode::getTmpPath(BString& nativePath, BString& localPath) {
 
 bool FsFileNode::remove() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->openNodesMutex);
+    if (!this->hardLinkCount) {
+        errno = ENOENT;
+        return false;
+    }
     bool result = false;
     bool exists = Fs::doesNativePathExist(this->getNativePathForData());
 

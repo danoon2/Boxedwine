@@ -37,6 +37,33 @@ the replacement under the retired node. Existing open handles retain their
 usual lifetime. The native test suite covers both publication/destruction and
 opening a stale resolved node after pathname replacement.
 
-Win32, x64, and Linux each completed all 20,000 unlink cycles without errors. A separate
-stress case with multiple simultaneous creators still reports pathname errors;
-that case is not covered by this fix and must not be counted as passing.
+Win32, x64, and Linux each completed all 20,000 unlink cycles without errors.
+
+## Concurrent file creation
+
+`create_file_race_probe.c` starts four creators together for each of 1,000
+rounds. Every descriptor must report the same inode and observe all four bytes
+written through the separate descriptors. The main thread unlinks the file
+while those descriptors remain open, then waits for all four closes before
+starting the next round. Its `exclusive` mode instead requires exactly one
+successful `O_CREAT | O_EXCL` open and three `EEXIST` results per round.
+
+```sh
+gcc -m32 -O2 -Wall -Wextra -Werror -std=gnu11 -pthread \
+    create_file_race_probe.c -o create_file_race_probe
+./create_file_race_probe 1000
+./create_file_race_probe 1000 exclusive
+```
+
+Use the same fresh-root Boxedwine invocation above, substituting this ELF and
+its arguments. Require `CREATE PASS` and zero open, inode, data, and unlink
+errors; the recorder's exit code alone is insufficient.
+
+The original concurrent-creator case reported different inodes and contents
+for the same filename. Each creator could publish a separate node after a
+missing-path lookup, even treating an identical name as a case-only collision.
+The exact-name check and publication now share the directory lock. File opening
+happens after releasing that lock, and `O_CREAT` repeats pathname resolution
+if unlink retires its selected node before the open. A stale unlink also cannot
+remove a replacement entry. Native tests cover case-distinct files, shared
+contents, dangling symlink resolution, and stale unlink behavior.

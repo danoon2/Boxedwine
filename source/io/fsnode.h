@@ -113,6 +113,9 @@ public:
 
     U32 getChildCount();
     void addChild(std::shared_ptr<FsNode> node);
+    // Atomically reuse an exact child name or publish a new regular file.
+    // The directory lock is released before the caller opens the file.
+    std::shared_ptr<FsNode> getOrCreateFileChild(const BString& name, bool& created);
     void removeChildByName(BString name);
     void getAllChildren(std::vector<std::shared_ptr<FsNode> > & results);
     void reserveChildren(std::size_t capacity);

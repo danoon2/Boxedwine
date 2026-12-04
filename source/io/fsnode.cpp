@@ -56,7 +56,10 @@ void FsNode::removeNodeFromParent() {
     std::shared_ptr<FsNode> parent = this->getParent().lock();
     if (parent) {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenByNameMutex);
-        parent->childrenByName.remove(this->name);
+        // A stale lookup must not detach a replacement with the same name.
+        if (parent->childrenByName[this->name].get() == this) {
+            parent->childrenByName.remove(this->name);
+        }
     }
 }
 
@@ -206,6 +209,40 @@ void FsNode::addChild(std::shared_ptr<FsNode> node) {
     this->loadChildren();
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->childrenByNameMutex);
     this->childrenByName.set(node->name, node);
+}
+
+std::shared_ptr<FsNode> FsNode::getOrCreateFileChild(const BString& name, bool& created) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    std::unique_lock<std::recursive_mutex> visibilityLock;
+    BOXEDWINE_MUTEX* visibilityMutex =
+        childrenVisibilityMutex.load(std::memory_order_acquire);
+    if (visibilityMutex) {
+        visibilityLock = std::unique_lock<std::recursive_mutex>(*visibilityMutex);
+    }
+#endif
+    this->loadChildren();
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->childrenByNameMutex);
+    created = false;
+    std::shared_ptr<FsNode> child = this->childrenByName[name];
+    if (child) {
+        return child;
+    }
+    std::shared_ptr<FsNode> self = shared_from_this();
+    BString nativePath = Fs::getNativePathFromParentAndLocalFilename(self, name);
+    for (auto& sibling : this->childrenByName) {
+        if (sibling.key.compareTo(name, true) == 0) {
+            nativePath += EXT_MIXED;
+            break;
+        }
+    }
+    BString path = this->path;
+    if (!path.endsWith("/")) {
+        path += "/";
+    }
+    child = Fs::createFileNode(path + name, B(""), nativePath, false, self);
+    this->childrenByName.set(name, child);
+    created = true;
+    return child;
 }
 
 void FsNode::removeChildByName(BString name) {

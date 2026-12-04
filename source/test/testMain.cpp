@@ -112,6 +112,7 @@ void testThreadStartPublishesHandleBeforeEntry();
 void testNativeThreadAffinity();
 void testOpenHandlePublicationLifetime();
 void testResolvedFileOpenAfterUnlink();
+void testCreateFileResolutionAndIdentity();
 void testHardLinksShareIdentityDataAndXattrs();
 void testStatxEmptyPathUsesOpenFile();
 void testReadOnlyCreatePreservesZipFile();
@@ -1194,6 +1195,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testThreadStartPublishesHandleBeforeEntry, "Test thread start publishes handle before entry", TEST_ENTRY_SERIAL},
     {testOpenHandlePublicationLifetime, "Test open handle publication and destruction lifetime", TEST_ENTRY_SERIAL},
     {testResolvedFileOpenAfterUnlink, "Test resolved file open after unlink rejects replacement", TEST_ENTRY_SERIAL},
+    {testCreateFileResolutionAndIdentity, "Test file creation preserves pathname identity and resolution", TEST_ENTRY_SERIAL},
     {testHardLinksShareIdentityDataAndXattrs, "Test hard links share identity, data, and xattrs", TEST_ENTRY_SERIAL},
     {testFileCacheIdentitySurvivesRenameAndHardLink, "Test mapped-file cache identity survives rename and hard link", TEST_ENTRY_SERIAL},
     {testHostFolderSyncUpdatesLoadedChildren, "Test host folder sync updates loaded children", TEST_ENTRY_SERIAL},

@@ -1020,82 +1020,92 @@ U32 KProcess::openFileDescriptor(BString currentDirectory, BString localPath, U3
     std::shared_ptr<KObject> kobject;
     BString fullPath = Fs::getFullPath(currentDirectory, localPath);
     bool trailingSlashRequiresDirectory = fullPath.length() > 1 && fullPath.endsWith("/");
-    bool createdNode = false;
 
     FsPathLookupOptions lookupOptions;
     lookupOptions.followFinalSymlink = (accessFlags & K_O_NOFOLLOW) == 0;
     lookupOptions.requireDirectory = trailingSlashRequiresDirectory || (accessFlags & K_O_DIRECTORY);
-    FsPathResult resolution = Fs::resolvePath(currentDirectory, localPath, lookupOptions);
-    node = resolution.node;
-    if (node && node->isLink() && (accessFlags & K_O_NOFOLLOW)) {
-        return -K_ELOOP;
-    }
-    if (!node && resolution.error != -K_ENOENT) {
-        return resolution.error;
-    }
-    if (!node && (accessFlags & (K_O_CREAT|K_O_TMPFILE))==0) {
-        return resolution.error ? resolution.error : -K_ENOENT;
-    }
-    if (node && trailingSlashRequiresDirectory && !node->isDirectory()) {
-        return -K_ENOTDIR;
-    }
-    if (accessFlags & K_O_TMPFILE) {
-        if ((accessFlags & K_O_ACCMODE)!=K_O_WRONLY && (accessFlags & K_O_ACCMODE)!=K_O_RDWR) {
-            return -K_EINVAL;
+    for (;;) {
+        bool createdNode = false;
+        FsPathResult resolution = Fs::resolvePath(currentDirectory, localPath, lookupOptions);
+        node = resolution.node;
+        if (node && node->isLink() && (accessFlags & K_O_NOFOLLOW)) {
+            return -K_ELOOP;
         }
-        if (!node || !node->isDirectory()) {
-            return -K_ENOENT;
+        if (!node && resolution.error != -K_ENOENT) {
+            return resolution.error;
         }
-        accessFlags&= ~K_O_TMPFILE;
-        accessFlags|=K_O_CREAT;
-        localPath = FsFileNode::getLocalTmpPath();
-        node = Fs::getNodeFromLocalPath(currentDirectory, localPath, true);
-    } else if (node && node->isDirectory()) {
-        if ((accessFlags & K_O_ACCMODE)!=K_O_RDONLY) {
-            return -K_EISDIR;
+        if (!node && (accessFlags & (K_O_CREAT|K_O_TMPFILE))==0) {
+            return resolution.error ? resolution.error : -K_ENOENT;
         }
-    }
-    if (!node) {
-        BString parentPath = Fs::getParentPath(fullPath);
-        BString fileName = Fs::getFileNameFromPath(fullPath);
-        std::shared_ptr<FsNode> parent = Fs::getNodeFromLocalPath(B(""), parentPath, true);
-        if (!parent) {
-            return -K_ENOENT;
+        if (node && trailingSlashRequiresDirectory && !node->isDirectory()) {
+            return -K_ENOTDIR;
         }
-        if (this->effectiveUserId && !parent->canWrite()) {
-            return -K_EACCES;
-        }
-        BString nativePath = Fs::getNativePathFromParentAndLocalFilename(parent, fileName);
-        std::shared_ptr<FsNode> mixedSibling = parent->getChildByNameIgnoreCase(fileName);
-        if (mixedSibling) {
-            nativePath = nativePath + EXT_MIXED;
-            if (Fs::doesNativePathExist(nativePath)) {
-                kwarn("KProcess::openFileDescriptor mixed file already exists");
+        if (accessFlags & K_O_TMPFILE) {
+            if ((accessFlags & K_O_ACCMODE)!=K_O_WRONLY && (accessFlags & K_O_ACCMODE)!=K_O_RDWR) {
+                return -K_EINVAL;
+            }
+            if (!node || !node->isDirectory()) {
+                return -K_ENOENT;
+            }
+            accessFlags&= ~K_O_TMPFILE;
+            accessFlags|=K_O_CREAT;
+            localPath = FsFileNode::getLocalTmpPath();
+            fullPath = Fs::getFullPath(currentDirectory, localPath);
+            trailingSlashRequiresDirectory = false;
+            accessFlags &= ~K_O_DIRECTORY;
+            lookupOptions.requireDirectory = false;
+            continue;
+        } else if (node && node->isDirectory()) {
+            if ((accessFlags & K_O_ACCMODE)!=K_O_RDONLY) {
+                return -K_EISDIR;
             }
         }
-        node = Fs::addFileNode(parent->path+"/"+fileName, B(""), nativePath, false, parent);
-        createdNode = true;
-        Fs::makeLocalDirs(parent->path);
-    }
-    std::shared_ptr<KObject> nodeObject = node->kobject.lock();
-    if (nodeObject) {
-        kobject = nodeObject;
-    } else {
-        FsOpenNode* openNode = node->open(accessFlags);
-        if (!openNode) {
-            return translateOpenError();
+        if (!node) {
+            // Only the final component may be missing. The resolver's parent
+            // also preserves the target of a dangling final symlink.
+            if (!resolution.parent || resolution.missingComponents.size() != 1 ||
+                    lookupOptions.requireDirectory) {
+                return -K_ENOENT;
+            }
+            std::shared_ptr<FsNode> parent = resolution.parent;
+            if (this->effectiveUserId && !parent->canWrite()) {
+                return -K_EACCES;
+            }
+            node = parent->getOrCreateFileChild(resolution.finalName, createdNode);
+            if (!createdNode) {
+                // Another creator won after our lookup. Resolve again to apply
+                // the normal symlink and directory checks to that entry.
+                continue;
+            }
+            Fs::makeLocalDirs(parent->path);
         }
-        openNode->openedPath = Fs::getFullPath(currentDirectory, localPath);
-        kobject = std::make_shared<KFile>(openNode);
+        std::shared_ptr<KObject> nodeObject = node->kobject.lock();
+        if (nodeObject) {
+            kobject = nodeObject;
+        } else {
+            FsOpenNode* openNode = node->open(accessFlags);
+            if (!openNode) {
+                U32 error = translateOpenError();
+                if (error == (U32)-K_ENOENT && (accessFlags & K_O_CREAT) &&
+                        Fs::resolvePath(currentDirectory, localPath, lookupOptions).node != node) {
+                    // Unlink retired our resolved entry while open waited for
+                    // its handle lock. O_CREAT must look up/create the new entry.
+                    continue;
+                }
+                return error;
+            }
+            openNode->openedPath = Fs::getFullPath(currentDirectory, localPath);
+            kobject = std::make_shared<KFile>(openNode);
+        }
+        if (createdNode) {
+            node->setMode(mode);
+        }
+        result = this->allocFileDescriptor(kobject, accessFlags, descriptorFlags, handle, afterHandle);
+        if (createdNode) {
+            KInotifyObject::notifyPath(node->path, K_IN_CREATE);
+        }
+        return 0;
     }
-    if (createdNode) {
-        node->setMode(mode);
-    }
-    result = this->allocFileDescriptor(kobject, accessFlags, descriptorFlags, handle, afterHandle);
-    if (createdNode) {
-        KInotifyObject::notifyPath(node->path, K_IN_CREATE);
-    }
-    return 0;
 }
 
 U32 KProcess::openFile(BString currentDirectory, BString localPath, U32 accessFlags, KFileDescriptorPtr& result, U32 mode) {
