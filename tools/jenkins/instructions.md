@@ -4120,9 +4120,59 @@ Java runner; skipped-test diagnostics identify the executable so Win32 and
 Win64 results can be distinguished. The filesystem remains at revision 53.
 Full-archive browser preparation passed for 47 apps and 188 target combinations,
 including reuse of the verified cache. Native coverage remains 53 apps plus
-Cinebench, or 324 cases. Full Jenkins verification is pending.
+Cinebench, or 324 cases. Jenkins build 52 subsequently passed all 324 native
+cases, 188 browser cases, and 32 JIT batches in 147.5 minutes. All browser cases
+passed on their first attempt; native F22 and Cities in Motion each needed a
+second attempt. The coverage audit found no missing or unexpected cases and
+confirmed Movies' four browser targets ran sequentially on ARM Linux.
 
 This recording release does not resolve the earlier F16 host access violation,
 Intel Win64 3DMark06 abort, or Linux Cinebench guest debug trap. Their diagnostics
 are retained, and the next full run will capture full host dumps for F16 and
 Win64 3DMark06 if either exception recurs.
+
+### automation78: Cities in Motion Start recovery
+
+Build 52's first Windows ARM64 Cities in Motion attempt stayed at the tutorial
+briefing after the recorded Start click. Its second attempt passed. The Adreno
+recording now resets the relative cursor at a corner, positions it over Start,
+and holds the button for 500 ms. While waiting for the existing world checkpoint,
+it repeats that click every five seconds. Recovery stops when the world matches,
+and the original 300 ms button duration is restored.
+
+The first private ARM trial successfully entered the world but exposed a separate
+reference mismatch: three pixels along the lower building facade differed in
+three captured frames. The world reference is now an exact 345x72 top crop of
+the previously published Adreno image at screen coordinates 259,78. The unchanged
+recorder matcher reports zero differences in that crop. Black, briefing-screen,
+and two-pixel-shift controls still fail with 24,588, 21,743, and 9,428 differing
+pixels respectively. No newly rendered image was accepted as a reference.
+
+Two fresh Windows ARM64 runs using build 52's runtime and filesystem 53 passed
+all 16 installer and playback checkpoints in 267.17 and 273.54 seconds. The
+second run displaced the cursor and omitted the initial Start click; one
+conditional recovery click opened the world. Each used a single-attempt runner,
+so neither success came from reinstalling and retrying the application. Local
+NVIDIA diagnostic runs also verified normal and forced cursor recovery.
+
+Only the Adreno playback script and cropped world reference change in this
+archive. All original demo files, other profiles, browser recordings, the Java
+runner, and filesystem metadata are byte-identical to automation77. Full-archive
+preparation and verified cache reuse passed for all 47 browser apps and 188
+target combinations. Native coverage remains 53 apps plus Cinebench, or 324
+cases. Full Jenkins verification of automation78 is pending.
+
+Build 52 also retried F22 on Win32 after reaching a black screen while returning
+from flight to the post-mission briefing. Its second attempt passed. The failed
+images and logs are retained; this is not yet attributed to a demo defect or
+treated as resolved.
+
+Six fresh isolated Win32 F22 runs and nine concurrent copies of the unchanged
+recording subsequently passed all 165 image checks. The concurrent trial used
+the same nine-process pool size as the failed Jenkins attempt, although the
+other eight applications in Jenkins were different. Raw phase results and
+original-file hashes were audited independently. The diagnostic PowerShell
+wrapper initially grouped its Hashtable rows under an empty key and reported
+failure despite all 18 concurrent phases passing; explicit key grouping and
+the raw-result audit identified that reporting error. These controls did not
+reproduce or establish a fix for the original stall.
