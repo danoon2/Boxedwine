@@ -625,6 +625,9 @@ releases that executor and creates a shared queue of the 202 enabled app/mode
 cases. Each online `emscripten` worker gets one node reservation for its browser
 pool. Keep **one Jenkins executor per machine**: the browser slots reuse that
 reservation, so Cinebench and other Jenkins tasks cannot overlap the pool.
+Worker names are discovered at the start of this stage; adding a Linux or macOS
+worker with the browser dependencies and appropriate platform labels needs no
+Jenkinsfile edit. Workers added after discovery participate in the next build.
 
 `emscripten_worker_resources.py` calculates the browser slot count as
 `max(1, min(floor(logicalCPUs / 2) + 1, floor(physicalRAM / 4 GiB)))`.
@@ -641,6 +644,19 @@ builds, including retries; another worker's known estimate is the next fallback,
 then the app's phase timeout budget. Capacity and historical inputs are archived
 under `automation-results/BUILD/workers/`. The queue belongs to this Pipeline
 run; only serializable data and non-yielding ownership updates are used.
+
+Build 58 exposed a default-sandbox rejection of the `LinkedHashMap(Map)` copy
+constructor before any browser case started. Registration now copies history
+with a map literal and `putAll`; scheduler errors use the permitted
+`Exception(String)` constructor. No controller script approval is needed.
+The standalone Pipeline regression can also sandbox the actual dispatcher by
+setting `-Dboxedwine.test.jenkinsSandbox=true` on its Java invocation. Its
+classpath must then include Jenkins's extracted `WEB-INF/lib` jars, the WAR's
+`executable/winstone.jar`, and the installed `script-security` and `caffeine-api`
+plugin jars. This runs outside Jenkins and exercises normal claims, refill,
+ownership checks, input rejection and worker failures using `GenericWhitelist`;
+the ordinary Groovy-only test invocation remains supported. Real Pipeline
+execution is still required to qualify CPS persistence and browser concurrency.
 
 Each case retains its install/play phases and clean retries in one Python runner
 on one worker. Browser profiles, server ports and result directories are isolated;

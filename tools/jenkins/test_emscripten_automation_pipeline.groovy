@@ -9,7 +9,36 @@ def baseManifest = new JsonSlurper().parse(new File(repo, 'tools/jenkins/emscrip
 def loader = new GroovyClassLoader(this.class.classLoader)
 // The standalone Groovy installation does not include Jenkins's annotation.
 loader.parseClass('package com.cloudbees.groovy.cps; @interface NonCPS {}')
-def scheduler = new GroovyShell(loader).parse(new File(repo, 'tools/jenkins/emscripten_automation_scheduler.groovy'))
+def schedulerFile = new File(repo, 'tools/jenkins/emscripten_automation_scheduler.groovy')
+def scheduler
+def sandboxScope
+// With Jenkins core and script-security jars on the classpath, exercise the
+// dispatcher under the real default sandbox as well as the Pipeline mocks.
+// The normal standalone invocation needs only Groovy.
+if (Boolean.getBoolean('boxedwine.test.jenkinsSandbox')) {
+    def sandboxSetup = new GroovyShell(loader, new Binding([sourceFile: schedulerFile])).evaluate('''
+        import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.GroovySandbox
+        import org.jenkinsci.plugins.scriptsecurity.sandbox.groovy.ClassLoaderWhitelist
+        import org.jenkinsci.plugins.scriptsecurity.sandbox.whitelists.GenericWhitelist
+        import org.jenkinsci.plugins.scriptsecurity.sandbox.whitelists.ProxyWhitelist
+        def shell = new GroovyShell(GroovySandbox.createSecureClassLoader(this.class.classLoader),
+                                   new Binding(), GroovySandbox.createSecureCompilerConfiguration())
+        def scope = new GroovySandbox().withWhitelist(new ProxyWhitelist(
+            new ClassLoaderWhitelist(shell.classLoader), new GenericWhitelist())).enter()
+        try {
+            [scheduler: shell.parse(sourceFile), scope: scope]
+        } catch (Throwable failure) {
+            scope.close()
+            throw failure
+        }
+    ''')
+    scheduler = sandboxSetup.scheduler
+    sandboxScope = sandboxSetup.scope
+} else {
+    scheduler = new GroovyShell(loader).parse(schedulerFile)
+}
+
+try {
 def targets = ['st', 'mt', 'jit', 'mtjit']
 def workers = ['Linux x64', 'Linux Arm64 M1', 'Mac M4']
 def workerLabels = ['Linux x64': 'emscripten linux64', 'Linux Arm64 M1': 'emscripten linuxArm64', 'Mac M4': 'emscripten macArmv8']
@@ -22,13 +51,16 @@ def sample = [apps: ['slow', 'medium', 'fast', 'heavy'], app_settings: [:]]
 sample.apps.each { sample.app_settings[it] = [targets: ['st']] }
 def eligible = [slow: ['arm', 'mac'], medium: ['arm', 'mac'], fast: ['arm', 'mac'], heavy: ['mac']]
 def state = scheduler.createQueue(sample, eligible)
-scheduler.registerWorker(state, 'arm', [slots: 2, case_seconds: ['st/slow': 1000, 'st/medium': 500, 'st/fast': 100]])
+def armHistory = ['st/slow': 1000, 'st/medium': 500, 'st/fast': 100]
+scheduler.registerWorker(state, 'arm', [slots: 2, case_seconds: armHistory])
+armHistory['st/slow'] = 1
+assert state.workers.arm.estimates['st/slow'] == 1000
 scheduler.registerWorker(state, 'mac', [slots: 2, case_seconds: ['st/heavy': 2000]])
 def first = scheduler.claimCase(state, 'arm')
 assert first.task.id == 'st/slow'
 def second = scheduler.claimCase(state, 'arm')
 assert second.task.id == 'st/medium'
-try { scheduler.claimCase(state, 'arm'); assert false } catch (IllegalStateException expected) {}
+try { scheduler.claimCase(state, 'arm'); assert false } catch (Exception expected) { assert expected.class == Exception }
 def third = scheduler.claimCase(state, 'mac')
 assert third.task.id == 'st/heavy'
 scheduler.finishCase(state, 'arm', second.task.id)
@@ -40,7 +72,7 @@ def bytes = new ByteArrayOutputStream()
 new ObjectOutputStream(bytes).withCloseable { it.writeObject(state) }
 def restored = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
 assert restored == state
-try { scheduler.finishCase(restored, 'mac', first.task.id); assert false } catch (IllegalStateException expected) {}
+try { scheduler.finishCase(restored, 'mac', first.task.id); assert false } catch (Exception expected) { assert expected.class == Exception }
 scheduler.finishCase(restored, 'arm', first.task.id)
 assert restored.completed.contains(first.task.id) && !restored.running.containsKey(first.task.id)
 assert restored.pending.every { !restored.running.containsKey(it.id) }
@@ -163,7 +195,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
     boolean aborted = false, rejected = false
     try { pipeline.runDistributedEmscriptenAutomation() }
     catch (InterruptedException error) { assert scenario == 'user abort'; aborted = true }
-    catch (IllegalArgumentException error) {
+    catch (Exception error) {
         assert invalid || scenario in ['no eligible worker', 'unavailable required workers']
         if (invalid) assert error.message.contains('abiword: targets must be a nonempty list of unique')
         if (scenario == 'no eligible worker') assert error.message.contains('no online worker')
@@ -188,4 +220,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         caseWorkers.each { key, worker -> if (config.agent_labels.containsKey(key.split('/')[1])) assert worker != 'Linux Arm64 M1' }
     }
     println "PASS: ${scenario}"
+}
+} finally {
+    sandboxScope?.close()
 }
