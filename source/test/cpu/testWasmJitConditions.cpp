@@ -472,7 +472,7 @@ void testWasmJitLoopRegisterFaults() {
         ctx.memory->mprotect(ctx.thread, page, K_PAGE_SIZE, store ? K_PROT_READ : 0);
         testRunCPU();
         ctx.memory->mprotect(ctx.thread, page, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+        U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
         if (!uc || ctx.memory->readd(uc + 0x40) != completed * 3 ||
                 ctx.memory->readd(uc + 0x3c) != 2 || ctx.memory->readd(uc + 0x28) != 0x2000 ||
                 ctx.memory->readd(uc + 0x34) != 0x12345678 || ctx.memory->readd(uc + 0x4c) != 0 ||
@@ -708,7 +708,7 @@ static void testWasmReadGroups() {
         }
         ctx.memory->mprotect(ctx.thread,TEST_HEAP_ADDRESS+denied,K_PAGE_SIZE,0);
         testRunCPU();ctx.memory->mprotect(ctx.thread,TEST_HEAP_ADDRESS+denied,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        U32 uc=action.sigInfo[0]==K_SIGSEGV?cpu->reg[2].u32:0;
+        U32 uc=testSignalInfo(action, 0)==K_SIGSEGV?cpu->reg[2].u32:0;
         const U32 offsets[]={0x40,0x34,0x38,0x24};
         if(!uc||ctx.memory->readd(uc+0x4c)!=fault-TEST_CODE_ADDRESS||cpu->xmm[0].pi.u32[0]!=0x11220000)testFail("WASM read group fault location at=%u cross=%u descending=%u",faultAt,cross,descending);
         for(U32 n=0;n<4;++n)if(ctx.memory->readd(uc+offsets[n])!=(n<faultAt?n+101:0x11220000+n))testFail("WASM read group fault register at=%u reg=%u",faultAt,n);
@@ -921,7 +921,7 @@ static void testWasmForwardRegionState() {
         ctx.memory->mprotect(ctx.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,store?K_PROT_READ:0);
         testRunCPU();
         ctx.memory->mprotect(ctx.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        U32 uc=action.sigInfo[0]==K_SIGSEGV?cpu->reg[2].u32:0;
+        U32 uc=testSignalInfo(action, 0)==K_SIGSEGV?cpu->reg[2].u32:0;
         if (!uc || ctx.memory->readd(uc+0x40)!=expected ||
             ctx.memory->readd(uc+0x2c)!=0x12345678 || ctx.memory->readd(uc+0x4c)!=fault-TEST_CODE_ADDRESS ||
             cpu->xmm[0].pi.u32[0]!=expected ||

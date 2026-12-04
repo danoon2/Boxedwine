@@ -1770,7 +1770,7 @@ void testArmScalarZeroFaults() {
         if (signal) memory->mprotect(context.thread, protectedPage, K_PAGE_SIZE, 0);
         runTestCPU();
         if (signal) {
-            U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+            U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
             if (!uc || memory->readd(uc + 0x4c) != access - TEST_CODE_ADDRESS ||
                 memory->readq(uc + 0x180) != (laneExpansion ? 0x41800000ull : bits(20)) || memory->readq(uc + 0x188)) {
                 failed("scalar zero fault state offset=%x tier=%u", offset, tier);
@@ -1788,7 +1788,7 @@ void testArmScalarZeroFaults() {
                     failed("scalar zero signal resume discarded edited upper lanes");
             }
             memory->mprotect(context.thread, protectedPage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        } else if (action.sigInfo[0] || cpu->xmm[0].pi.u64[0] != bits(laneExpansion ? 64 : 4) || cpu->xmm[0].pi.u64[1]) {
+        } else if (testSignalInfo(action, 0) || cpu->xmm[0].pi.u64[0] != bits(laneExpansion ? 64 : 4) || cpu->xmm[0].pi.u64[1]) {
             failed("scalar zero first-touch result offset=%x tier=%u", offset, tier);
         }
         if (memory->readd(TEST_HEAP_ADDRESS + MEM_DST + 32) != 1) failed("scalar zero replayed completed prefix");

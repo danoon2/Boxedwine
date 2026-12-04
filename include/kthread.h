@@ -82,7 +82,7 @@ public:
     void seg_access(U32 address, bool readFault, bool writeFault, bool throwException=true, bool executeFault=false);
     void seg_instructionFetch(U32 address, bool throwException=true);
     bool runSignals();
-    void runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault = false);
+    void runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault = false, const U32* signalInfo = nullptr);
     U32 lastPageFaultAddress = 0;
     void signalIllegalInstruction(int code);
     void signalTrap();

@@ -1132,7 +1132,7 @@ void runSharedMovsFaultCases(U32 width, bool flat = false, bool helper = false) 
         const U32 completed = backward ? (src - 0x2000) / width + 1 : (0x2000 - src) / width;
         const U32 advance = backward ? -completed * width : completed * width;
         const U32 uc = cpu->reg[R_DX].u32;
-        if (action.sigInfo[0] != K_SIGSEGV || !uc || memory->readd(uc + 0x28) != src + flatBase + advance ||
+        if (testSignalInfo(action, 0) != K_SIGSEGV || !uc || memory->readd(uc + 0x28) != src + flatBase + advance ||
                 memory->readd(uc + 0x24) != dst + flatBase + advance || memory->readd(uc + 0x3c) != count - completed ||
                 memory->readd(uc + 0x4c) != repAddress - TEST_CODE_ADDRESS ||
                 memory->readd(uc + 0x34) != 0x12345678 ||
@@ -1251,7 +1251,7 @@ void runRepSpanSafety() {
         const U32 completed = firstPage ? 0 : backward ? 4 : unaligned ? 3 : 4;
         const U32 advance = backward ? -completed * 4 : completed * 4;
         const U32 uc = cpu->reg[R_DX].u32;
-        if (action.sigInfo[0] != K_SIGSEGV || !uc ||
+        if (testSignalInfo(action, 0) != K_SIGSEGV || !uc ||
                 memory->readd(uc + 0x28) != TEST_HEAP_ADDRESS + src + advance ||
                 memory->readd(uc + 0x24) != TEST_HEAP_ADDRESS + dst + advance ||
                 memory->readd(uc + 0x3c) != count - completed ||
@@ -1432,7 +1432,7 @@ void runRepSpanSafety() {
         ctx.thread->updateDebugTrapActive();
         testRunCPU();
         const U32 uc = cpu->reg[R_DX].u32;
-        if (action.sigInfo[0] != K_SIGTRAP || !uc || memory->readd(dst) != 0x87654321 ||
+        if (testSignalInfo(action, 0) != K_SIGTRAP || !uc || memory->readd(dst) != 0x87654321 ||
                 memory->readd(uc + 0x28) != src + count * 4 || memory->readd(uc + 0x24) != dst + count * 4 ||
                 memory->readd(uc + 0x3c) != 0 || memory->readd(uc + 0x4c) != 2) {
             testFail("REP MOVSD span bypassed data breakpoint progress");
@@ -1653,7 +1653,7 @@ void runSharedFillLoadFaultCases(U32 width, bool store, bool flat) {
         U32 expectedEax = 0x88776655;
         if (!store && completed) setAccumulator(expectedEax, width, readMemoryValue(TEST_HEAP_ADDRESS + src + (backward ? -(completed - 1) * width : (completed - 1) * width), width));
         const U32 uc = cpu->reg[R_DX].u32;
-        if (action.sigInfo[0] != K_SIGSEGV || !uc || memory->readd(uc + 0x28) != src + flatBase + (store ? 0 : advance) ||
+        if (testSignalInfo(action, 0) != K_SIGSEGV || !uc || memory->readd(uc + 0x28) != src + flatBase + (store ? 0 : advance) ||
                 memory->readd(uc + 0x24) != dst + flatBase + (store ? advance : 0) || memory->readd(uc + 0x3c) != count - completed ||
                 memory->readd(uc + 0x4c) != repAddress - TEST_CODE_ADDRESS ||
                 memory->readd(uc + 0x34) != 0x12345678 || memory->readd(uc + 0x40) != expectedEax ||
@@ -1777,7 +1777,7 @@ void runFillLoadSpecialPages(U32 width, bool store) {
     const U32 uc = cpu->reg[R_DX].u32;
     U32 expectedEax = 0x12345678;
     if (!store) setAccumulator(expectedEax, width, 0x88776600 + count - 1);
-    if (store && (action.sigInfo[0] != K_SIGTRAP || !uc ||
+    if (store && (testSignalInfo(action, 0) != K_SIGTRAP || !uc ||
             memory->readd(uc + 0x28) != buffer + (store ? 0 : count * width) ||
             memory->readd(uc + 0x24) != buffer + (store ? count * width : 0) ||
             memory->readd(uc + 0x3c) != 0 || memory->readd(uc + 0x40) != expectedEax ||
@@ -1913,14 +1913,14 @@ void runCompareFaultCases(U32 width, bool scan) {
         memory->mprotect(ctx.thread, page, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
         const U32 completed = backward ? (src - 0x2000) / width + 1 : (0x2000 - src) / width;
         const U32 advance = backward ? 0u - completed * width : completed * width;
-        const U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[R_DX].u32 : 0;
-        const bool valid = action.sigInfo[0] == K_SIGSEGV && uc &&
+        const U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[R_DX].u32 : 0;
+        const bool valid = testSignalInfo(action, 0) == K_SIGSEGV && uc &&
             memory->readd(uc + 0x28) == source + (scan ? 0 : advance) &&
             memory->readd(uc + 0x24) == dest + advance && memory->readd(uc + 0x3c) == count - completed &&
             memory->readd(uc + 0x4c) == repAddress - TEST_CODE_ADDRESS &&
             memory->readd(uc + 0x34) == 0x12345678 && memory->readd(uc + 0x40) == 0x55555555 &&
             (memory->readd(uc + 0x54) & FLAG_MASK) == (CF | PF | AF | SF | (backward ? DF : 0));
-        const bool stopped = action.sigInfo[0] != K_SIGSEGV && cpu->reg[R_BX].u32 == 0xbad &&
+        const bool stopped = testSignalInfo(action, 0) != K_SIGSEGV && cpu->reg[R_BX].u32 == 0xbad &&
             cpu->reg[R_SI].u32 == source + (scan ? 0 : advance) && cpu->reg[R_DI].u32 == dest + advance &&
             cpu->reg[R_CX].u32 == count - completed && cpu->reg[R_AX].u32 == 0x55555555 &&
             (actualFlags(cpu, true) & FLAG_MASK) == (subFlags(lhs, rhs, lhs - rhs, width * 8) | (backward ? DF : 0));

@@ -780,10 +780,10 @@ void KThread::signalTrap() {
         DecodedOp* op = cpu->getNextOp();
         kpanic_fmt("%s tid=%04X eip=%08X Illegal instruction but no signal handler set up for it: %s (%hX)", process->name.c_str(), cpu->thread->id, cpu->eip.u32, op->name(), op->inst);
     }
-    memset(this->process->sigActions[K_SIGTRAP].sigInfo, 0, sizeof(this->process->sigActions[K_SIGTRAP].sigInfo));
-    this->process->sigActions[K_SIGTRAP].sigInfo[0] = K_SIGTRAP;
-    this->process->sigActions[K_SIGTRAP].sigInfo[2] = K_SI_KERNEL;
-    this->runSignal(K_SIGTRAP, 3, 0);
+    U32 signalInfo[K_SIG_INFO_SIZE] = {};
+    signalInfo[0] = K_SIGTRAP;
+    signalInfo[2] = K_SI_KERNEL;
+    this->runSignal(K_SIGTRAP, 3, 0, false, signalInfo);
 }
 
 void KThread::signalDebugTrap(U32 code, U32 dr6, bool fault) {
@@ -802,13 +802,13 @@ void KThread::signalDebugTrap(U32 code, U32 dr6, bool fault) {
         DecodedOp* op = cpu->getNextOp();
         kpanic_fmt("%s tid=%04X eip=%08X Debug trap but no signal handler set up for it: %s (%hX)", process->name.c_str(), cpu->thread->id, cpu->eip.u32, op->name(), op->inst);
     }
-    memset(this->process->sigActions[K_SIGTRAP].sigInfo, 0, sizeof(this->process->sigActions[K_SIGTRAP].sigInfo));
-    this->process->sigActions[K_SIGTRAP].sigInfo[0] = K_SIGTRAP;
-    this->process->sigActions[K_SIGTRAP].sigInfo[2] = code;
-    this->process->sigActions[K_SIGTRAP].sigInfo[3] = cpu->getEipAddress();
+    U32 signalInfo[K_SIG_INFO_SIZE] = {};
+    signalInfo[0] = K_SIGTRAP;
+    signalInfo[2] = code;
+    signalInfo[3] = cpu->getEipAddress();
     this->debugRegs[6] = dr6;
     // Linux preserves TF in the saved context and clears it in the handler.
-    this->runSignal(K_SIGTRAP, 1, 0, fault);
+    this->runSignal(K_SIGTRAP, 1, 0, fault, signalInfo);
 }
 
 namespace {
@@ -1008,11 +1008,11 @@ void KThread::signalIllegalInstruction(int code) {
         DecodedOp* op = cpu->getNextOp();
         kpanic_fmt("%s tid=%04X eip=%08X Illegal instruction but no signal handler set up for it: %s (%hX)", process->name.c_str(), cpu->thread->id, cpu->eip.u32, op->name(), op->inst);
     }
-    memset(this->process->sigActions[K_SIGILL].sigInfo, 0, sizeof(this->process->sigActions[K_SIGILL].sigInfo));
-    this->process->sigActions[K_SIGILL].sigInfo[0] = K_SIGILL;
-    this->process->sigActions[K_SIGILL].sigInfo[2] = code;
-    this->process->sigActions[K_SIGILL].sigInfo[3] = cpu->getEipAddress();
-    this->runSignal(K_SIGILL, EXCEPTION_UD, 0, true);
+    U32 signalInfo[K_SIG_INFO_SIZE] = {};
+    signalInfo[0] = K_SIGILL;
+    signalInfo[2] = code;
+    signalInfo[3] = cpu->getEipAddress();
+    this->runSignal(K_SIGILL, EXCEPTION_UD, 0, true, signalInfo);
 }
 
 bool KThread::runSignals() {
@@ -1468,7 +1468,7 @@ void OPCALL onExitSignal(CPU* cpu, DecodedOp* op) {
 }
 
 // interrupted and condStartWaitTime are pushed because syscall's during the signal will clobber them
-void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault) {
+void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U32* signalInfo) {
     KSigAction* action = &this->process->sigActions[signal];
     if (action->handlerAndSigAction==K_SIG_DFL) {
         //klog("%x/%x default runSignal %d", this->id, this->process->id, signal);
@@ -1554,8 +1554,11 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault) {
         if (action->flags & K_SA_SIGINFO) {
             this->cpu->reg[4].u32 -= INFO_SIZE;
             address = this->cpu->reg[4].u32;
+            // Synchronous faults carry their own metadata. Another guest
+            // thread may fault while this thread constructs its signal frame.
+            const U32* info = signalInfo ? signalInfo : action->sigInfo;
             for (U32 i = 0; i < K_SIG_INFO_SIZE; i++) {
-                memory->writed(address + i * 4, this->process->sigActions[signal].sigInfo[i]);
+                memory->writed(address + i * 4, info[i]);
             }
         }
         this->cpu->push32((U32)(savedSigMask >> 32));
@@ -1641,12 +1644,11 @@ U32 pageFaultError(bool protectionFault, bool writeFault, bool executeFault) {
 void KThread::seg_mapper(U32 address, bool readFault, bool writeFault, bool throwException, bool executeFault) {
     this->lastPageFaultAddress = address;
     if (this->process->sigActions[K_SIGSEGV].handlerAndSigAction!=K_SIG_IGN && this->process->sigActions[K_SIGSEGV].handlerAndSigAction!=K_SIG_DFL) {
-        memset(this->process->sigActions[K_SIGSEGV].sigInfo, 0, sizeof(this->process->sigActions[K_SIGSEGV].sigInfo));
-        this->process->sigActions[K_SIGSEGV].sigInfo[0] = K_SIGSEGV;
-        this->process->sigActions[K_SIGSEGV].sigInfo[1] = 0;
-        this->process->sigActions[K_SIGSEGV].sigInfo[2] = 1; // SEGV_MAPERR
-        this->process->sigActions[K_SIGSEGV].sigInfo[3] = address;
-        this->runSignal(K_SIGSEGV, EXCEPTION_PAGE_FAULT, pageFaultError(false, writeFault, executeFault), true);
+        U32 signalInfo[K_SIG_INFO_SIZE] = {};
+        signalInfo[0] = K_SIGSEGV;
+        signalInfo[2] = 1; // SEGV_MAPERR
+        signalInfo[3] = address;
+        this->runSignal(K_SIGSEGV, EXCEPTION_PAGE_FAULT, pageFaultError(false, writeFault, executeFault), true, signalInfo);
         if (throwException) {
             throw 2;
         }
@@ -1660,15 +1662,14 @@ void KThread::seg_access(U32 address, bool readFault, bool writeFault, bool thro
     this->lastPageFaultAddress = address;
     if (this->process->sigActions[K_SIGSEGV].handlerAndSigAction!=K_SIG_IGN && this->process->sigActions[K_SIGSEGV].handlerAndSigAction!=K_SIG_DFL) {
 
-        memset(this->process->sigActions[K_SIGSEGV].sigInfo, 0, sizeof(this->process->sigActions[K_SIGSEGV].sigInfo));
-        this->process->sigActions[K_SIGSEGV].sigInfo[0] = K_SIGSEGV;
-        this->process->sigActions[K_SIGSEGV].sigInfo[1] = 0;
-        this->process->sigActions[K_SIGSEGV].sigInfo[2] = 2; // SEGV_ACCERR
-        this->process->sigActions[K_SIGSEGV].sigInfo[3] = address;
+        U32 signalInfo[K_SIG_INFO_SIZE] = {};
+        signalInfo[0] = K_SIGSEGV;
+        signalInfo[2] = 2; // SEGV_ACCERR
+        signalInfo[3] = address;
         // Linux uses a non-present PTE for PROT_NONE, even though the VMA
         // exists and the signal code is SEGV_ACCERR.
         bool present = (this->memory->getPageFlags(address >> K_PAGE_SHIFT) & PAGE_PERMISSION_MASK) != 0;
-        this->runSignal(K_SIGSEGV, EXCEPTION_PAGE_FAULT, pageFaultError(present, writeFault, executeFault), true);
+        this->runSignal(K_SIGSEGV, EXCEPTION_PAGE_FAULT, pageFaultError(present, writeFault, executeFault), true, signalInfo);
         if (throwException) {
             throw 1;
         }

@@ -76,3 +76,30 @@ inside a signal handler. `sigsuspend_race_probe` requires 10,000 successful
 handshakes with a sender thread. Its optional `process` argument uses process
 signals instead of thread signals. A 30-second watchdog reports TIMEOUT if a
 signal is lost between changing the mask and registering the wait.
+
+## Concurrent fault metadata
+
+`siginfo_race_probe.c` is a libc-free i386 ELF. Sixteen threads each generate
+256 protection faults on a distinct page. The handler compares the delivered
+`si_addr` and saved CR2 with its own saved EAX, then resumes after the faulting
+load. It requires all 4,096 deliveries and zero mismatches.
+
+```sh
+gcc -m32 -static -nostdlib -fno-pie -no-pie -fno-stack-protector \
+    -ffreestanding -fno-builtin -O2 -Wall -Wextra -Werror \
+    siginfo_race_probe.c -o siginfo_race_probe
+./siginfo_race_probe
+```
+
+Copy that same ELF into `/files/` in a fresh Boxedwine root and run it without
+a Wine filesystem. Require `SIGINFO PASS failures=0 deliveries=4096 expected=4096`
+in its output; the recorder's no-playback exit status alone is insufficient.
+The probe uses the supported Linux pthread clone ABI and obtains its TLS slot
+from `set_thread_area`, so it does not depend on the host kernel's slot number.
+
+The original x64 runtime reported 3,451 incorrect fault addresses out of 4,096
+deliveries while native Linux passed. Synchronous faults now carry local metadata
+into `runSignal` instead of sharing the process's pending-signal buffer. Five
+x64 runs of the fixed runtime passed all 20,480 deliveries. This proves the
+fault-metadata race independently; it does not establish the cause of any
+particular demo crash.

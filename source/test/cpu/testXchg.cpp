@@ -1938,8 +1938,8 @@ void testLockedMemoryFaults() {
             failed("locked fault protection setup");
         if (singleOp) targetCpu->runNextSingleOp();
         else runTestCPU();
-        const U32 uc = action.sigInfo[0] == K_SIGSEGV ? targetCpu->reg[R_DX].u32 : 0;
-        if (!uc || action.sigInfo[2] != (protection ? 2u : 1u) || action.sigInfo[3] != address ||
+        const U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? targetCpu->reg[R_DX].u32 : 0;
+        if (!uc || testSignalInfo(action, 2) != (protection ? 2u : 1u) || testSignalInfo(action, 3) != address ||
                 targetMemory->readd(uc + 0x4c) != 0 || !(targetMemory->readd(uc + 0x48) & 2) ||
                 targetMemory->readd(uc + 0x40) != 0x55667788 ||
                 targetMemory->readd(uc + 0x38) != 0x11223344 ||

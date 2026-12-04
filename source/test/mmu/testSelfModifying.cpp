@@ -198,7 +198,7 @@ void runLinearMemoryFaultCase(bool writeFault) {
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + 5;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     runTestCPU();
 
@@ -206,12 +206,12 @@ void runLinearMemoryFaultCase(bool writeFault) {
         testMemory->mprotect(testContext().thread, targetAddress & ~K_PAGE_MASK,
             K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
     }
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("linear memory %s did not raise SIGSEGV", writeFault ? "write fault" : "unmapped read");
     }
-    if (action.sigInfo[3] != targetAddress) {
+    if (testSignalInfo(action, 3) != targetAddress) {
         failed("linear memory %s reported address %x instead of %x",
-            writeFault ? "write fault" : "unmapped read", action.sigInfo[3], targetAddress);
+            writeFault ? "write fault" : "unmapped read", testSignalInfo(action, 3), targetAddress);
     }
     if (writeFault && testMemory->readd(targetAddress) != initialValue) {
         failed("linear memory write fault changed protected memory");
@@ -824,9 +824,9 @@ void testJitMemoryReadFaultState() {
             KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
             action.reset();
             action.handlerAndSigAction = TEST_CODE_ADDRESS + length;
-            action.flags = 0;
+            action.flags = K_SA_SIGINFO;
             runTestCPU();
-            if (action.sigInfo[0] != K_SIGSEGV || action.sigInfo[3] != faultAddress ||
+            if (testSignalInfo(action, 0) != K_SIGSEGV || testSignalInfo(action, 3) != faultAddress ||
                 cpu->reg[7].u32 != (dirty ? writtenEdi : initialEdi)) {
                 failed("WASM memory load %x dirty %u did not preserve fault state", opcode, (U32)dirty);
             }

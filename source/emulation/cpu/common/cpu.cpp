@@ -330,12 +330,12 @@ void CPU::prepareFpuException(int code, int trapNo, int error) {
 
     // blocking signals, signalfd can't handle these
     if (process->sigActions[K_SIGFPE].handlerAndSigAction != K_SIG_IGN && process->sigActions[K_SIGFPE].handlerAndSigAction != K_SIG_DFL) {
-        memset(process->sigActions[K_SIGFPE].sigInfo, 0, sizeof(process->sigActions[K_SIGFPE].sigInfo));
-        process->sigActions[K_SIGFPE].sigInfo[0] = K_SIGFPE;
-        process->sigActions[K_SIGFPE].sigInfo[2] = code;
-        process->sigActions[K_SIGFPE].sigInfo[3] = this->getEipAddress();
-        process->sigActions[K_SIGFPE].sigInfo[4] = trapNo;
-        this->thread->runSignal(K_SIGFPE, trapNo, error, true);
+        U32 signalInfo[K_SIG_INFO_SIZE] = {};
+        signalInfo[0] = K_SIGFPE;
+        signalInfo[2] = code;
+        signalInfo[3] = this->getEipAddress();
+        signalInfo[4] = trapNo;
+        this->thread->runSignal(K_SIGFPE, trapNo, error, true, signalInfo);
     } else {
         CPU* cpu = this;
         this->walkStack(this->eip.u32, EBP, 2);
@@ -373,12 +373,12 @@ void CPU::prepareException(int code, int error) {
     auto& action = this->thread->process->sigActions[signal];
     // Synchronous CPU exceptions cannot be delivered through signalfd.
     if (action.handlerAndSigAction != K_SIG_IGN && action.handlerAndSigAction != K_SIG_DFL) {
-        memset(action.sigInfo, 0, sizeof(action.sigInfo));
-        action.sigInfo[0] = signal;
-        action.sigInfo[2] = signalCode;
-        action.sigInfo[3] = address;
-        action.sigInfo[4] = code;
-        this->thread->runSignal(signal, code, error, code != EXCEPTION_OF);
+        U32 signalInfo[K_SIG_INFO_SIZE] = {};
+        signalInfo[0] = signal;
+        signalInfo[2] = signalCode;
+        signalInfo[3] = address;
+        signalInfo[4] = code;
+        this->thread->runSignal(signal, code, error, code != EXCEPTION_OF, signalInfo);
     } else {
         CPU* cpu = this;
         this->walkStack(this->eip.u32, EBP, 2);

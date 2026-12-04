@@ -174,6 +174,25 @@ TestContext& testContext() {
     return *currentContext;
 }
 
+U32 testSignalInfo(const KSigAction& action, U32 word) {
+    TestContext& context = testContext();
+    if (!context.thread->inSignal) return 0;
+    U32 stack = context.cpu->reg[4].u32;
+    if (context.memory->readd(stack) != SIG_RETURN_ADDRESS) {
+        testFail("signal metadata check is not at handler entry");
+        return 0;
+    }
+    U32 signal = context.memory->readd(stack + 4);
+    if (!signal || signal >= MAX_SIG_ACTIONS || &context.process->sigActions[signal] != &action) return 0;
+    U32 info = context.memory->readd(stack + 8);
+    if (!info && !word) return signal;
+    if (!info || word >= K_SIG_INFO_SIZE) {
+        testFail("signal metadata check requires SA_SIGINFO and a valid word");
+        return 0;
+    }
+    return context.memory->readd(info + word * 4);
+}
+
 void ensureParallelContexts(U32 workerCount) {
     std::lock_guard<std::mutex> lock(testContextCreateMutex);
     while (parallelContexts.size() < workerCount) {
@@ -2345,7 +2364,7 @@ void runDirectArithmeticWriteFaultCase() {
     testRunCPU();
     context.memory->mprotect(context.thread, targetPage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         testFail("direct memory arithmetic write did not raise SIGSEGV");
     }
     if (context.memory->readd(targetAddress) != initialValue) {
@@ -3019,10 +3038,10 @@ void testJitScalarSseRegions() {
         bytes({0xd8, 0xc0}); // neither may this x87 update execute
         auto oldAction = ctx.process->sigActions[K_SIGFPE];
         auto& action = ctx.process->sigActions[K_SIGFPE];
-        action.reset(); action.handlerAndSigAction = ctx.codeIp;
+        action.reset(); action.flags = K_SA_SIGINFO; action.handlerAndSigAction = ctx.codeIp;
         testRunCPU();
-        if (action.sigInfo[0] != K_SIGFPE || action.sigInfo[2] != (invalid ? K_FPE_FLTINV : K_FPE_FLTDIV) ||
-                action.sigInfo[4] != 19 || action.sigInfo[3] != TEST_CODE_ADDRESS + faultEip)
+        if (testSignalInfo(action, 0) != K_SIGFPE || testSignalInfo(action, 2) != (invalid ? K_FPE_FLTINV : K_FPE_FLTDIV) ||
+                testSignalInfo(action, 4) != 19 || testSignalInfo(action, 3) != TEST_CODE_ADDRESS + faultEip)
             testFail("JIT DIVSS region signal invalid=%u", invalid);
         U32 signalContext = ctx.memory->readd(cpu->reg[4].u32 + 12);
         if (ctx.memory->readd(signalContext + 0x4c) != faultEip ||
@@ -4674,7 +4693,7 @@ void testNativeKnownLazyFlagFaults() {
         const U32 mask = logical ? FMASK_TEST & ~AF : FMASK_TEST;
         testRunCPU();
         if (signal) {
-            const U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+            const U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
             if (!uc || ctx.memory->readd(uc + 0x4c) != access - TEST_CODE_ADDRESS ||
                 (ctx.memory->readd(uc + 0x54) & mask) != (flags & mask) ||
                 ctx.memory->readd(uc + 0x40) != 0x12345678) {
@@ -4687,7 +4706,7 @@ void testNativeKnownLazyFlagFaults() {
                 onExitSignal(cpu, nullptr); cpu->nextOp = nullptr;
                 testRunCPU(); flags = incoming;
             }
-        } else if (action.sigInfo[0]) testFail("known flags first-touch raised a signal");
+        } else if (testSignalInfo(action, 0)) testFail("known flags first-touch raised a signal");
         ctx.memory->mprotect(ctx.thread, protectedPage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
         cpu->fillFlags();
         if (cpu->reg[1].u32 != (0x12345600 | (directArithmeticCondition(cc, flags) ? 1 : 0)) ||
@@ -7084,7 +7103,7 @@ void testNativeJitConditionalSideExits() {
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, store ? K_PROT_READ : 0);
         testRunCPU();
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+        U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
         if (!uc || ctx.memory->readd(uc + 0x4c) != fault - TEST_CODE_ADDRESS ||
                 ctx.memory->readd(uc + 0x40) != 101 || ctx.memory->readd(uc + 0x24) != (taken ? 20u : 10u) ||
                 cpu->xmm[0].pi.u32[0] != 101 || ctx.memory->readd(TEST_HEAP_ADDRESS + (cross ? 0x1ffe : 0x2000)) != 0x12345678)
@@ -7209,7 +7228,7 @@ void testArmLinearReadAddress() {
         if (fault) ctx.memory->mprotect(ctx.thread, protectedPage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
         if (ctx.memory->readd(counter) != 1) testFail("linear read repeated completed prefix");
         if (fault) {
-            U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+            U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
             if (!uc || ctx.memory->readd(uc + 0x4c) != access - TEST_CODE_ADDRESS ||
                     (ctx.memory->readd(uc + 0x54) & FMASK_TEST) != CF) {
                 testFail("linear read fault eip/flags form=%u base=%u alias=%u offset=%x tier=%u", form, base, alias, offset, tier);
@@ -7224,7 +7243,7 @@ void testArmLinearReadAddress() {
             if (form >= 5) value = (initial[dst] & 0xffff0000) | (value & 0xffff);
             initial[dst] = value;
             cpu->fillFlags();
-            if (action.sigInfo[0] || (cpu->flags & FMASK_TEST) != CF)
+            if (testSignalInfo(action, 0) || (cpu->flags & FMASK_TEST) != CF)
                 testFail("linear read unexpected signal/flags");
             for (U32 r = 0; r < 8; ++r) if (cpu->reg[r].u32 != initial[r])
                 testFail("linear read result register %u form=%u base=%u alias=%u offset=%x tier=%u state=%u", r, form, base, alias, offset, tier, state);
@@ -7283,7 +7302,7 @@ void testNativeX64MemoryPolicies() {
             testRunCPU();
             if (fault) ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
             if (fault) {
-                U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+                U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
                 if (!uc || ctx.memory->readd(uc + 0x4c) != accessEip ||
                     ctx.memory->readd(uc + 0x40) != initial || ctx.memory->readd(uc + 0x3c) != 0x11223344 ||
                     ctx.memory->readd(uc + 0x28) != address || ctx.memory->readd(uc + 0x24) != 0x10203040 ||
@@ -7292,7 +7311,7 @@ void testNativeX64MemoryPolicies() {
             } else {
                 U32 expected[] = {initial + input, initial - input, initial & input, initial | input, initial ^ input, input};
                 cpu->fillFlags();
-                if (action.sigInfo[0] || cpu->reg[0].u32 != expected[operation] || cpu->reg[1].u32 ||
+                if (testSignalInfo(action, 0) || cpu->reg[0].u32 != expected[operation] || cpu->reg[1].u32 ||
                     cpu->reg[6].u32 != address || cpu->reg[7].u32 != 0x10203040 ||
                     (cpu->flags & FMASK_TEST) != (ZF | PF))
                     testFail("x64 memory policy result mode=%u op=%u alias=%u offset=%x", mode, operation, alias, offset);
@@ -7378,13 +7397,13 @@ void testNativeX64AddressPolicies() {
                 testRunCPU();
                 cpu->fillFlags();
                 if (fault) {
-                    U32 uc = action.sigInfo[0] == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+                    U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
                     if (!uc || ctx.memory->readd(uc + 0x4c) != loadAddress - TEST_CODE_ADDRESS ||
                         ctx.memory->readd(uc + 0x40) != initialEax || ctx.memory->readd(uc + 0x28) != base ||
                         ctx.memory->readd(uc + 0x24) != 0x10203040 ||
                         (ctx.memory->readd(uc + 0x54) & FMASK_TEST) != savedFlags)
                         testFail("x64 address policy fault mode=%u alias=%u address=%x", mode, alias, address);
-                } else if (action.sigInfo[0] || cpu->reg[0].u32 != input || cpu->reg[6].u32 != base ||
+                } else if (testSignalInfo(action, 0) || cpu->reg[0].u32 != input || cpu->reg[6].u32 != base ||
                         cpu->reg[7].u32 != 0x10203040 || (cpu->flags & FMASK_TEST) != savedFlags) {
                     testFail("x64 address policy result mode=%u alias=%u address=%x repeat=%u", mode, alias, address, repeat);
                 }

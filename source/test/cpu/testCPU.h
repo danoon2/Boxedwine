@@ -40,6 +40,8 @@ struct TestEntry {
 constexpr U32 TEST_ENTRY_SERIAL = 1u << 0;
 
 TestContext& testContext();
+// Read the delivered guest frame, rather than process-wide pending metadata.
+U32 testSignalInfo(const KSigAction& action, U32 word);
 void testNewInstruction(int flags);
 void testPushCode8(int value);
 void testPushCode16(int value);

@@ -121,7 +121,7 @@ void testWasmJitXmmFaultState() {
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV) testFail("XMM cache test did not fault");
+        if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("XMM cache test did not fault");
         checkXmm(0, 0x40000000, 0x12340000);
         context.process->sigActions[K_SIGSEGV] = oldAction;
     }

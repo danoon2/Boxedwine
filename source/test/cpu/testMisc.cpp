@@ -1992,7 +1992,7 @@ void runFxsaveReadOnlyPage() {
     runTestCPU();
     memory->mprotect(testContext().thread, targetPage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("fxsave read-only destination did not raise SIGSEGV");
     }
     action.reset();
@@ -2101,7 +2101,7 @@ void runFxrstorUnreadablePage() {
     runTestCPU();
     memory->mprotect(testContext().thread, sourcePage, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("fxrstor unreadable source did not raise SIGSEGV");
     }
     action.reset();

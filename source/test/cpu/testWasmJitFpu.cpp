@@ -155,7 +155,7 @@ static void testFpuEagerMemoryLoops() {
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        U32 uc = action.sigInfo[0] == K_SIGSEGV ? ctx.cpu->reg[2].u32 : 0;
+        U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? ctx.cpu->reg[2].u32 : 0;
         if (!uc || ctx.cpu->fpu.top != top || ctx.memory->readd(uc + 0x3c) != 130 - completed ||
             ctx.memory->readd(uc + 0x28) != faultOffset || ctx.memory->readd(uc + 0x4c) != header + 2 - TEST_CODE_ADDRESS)
             testFail("eager memory loop fault lost carried state");
@@ -249,10 +249,10 @@ static void testWasmFixedFpuMemoryLoops() {
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        U32 uc = action.sigInfo[0] == K_SIGSEGV ? ctx.cpu->reg[2].u32 : 0;
+        U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? ctx.cpu->reg[2].u32 : 0;
         if (!uc || fpu.top != top || ctx.memory->readd(uc + 0x3c) != 130 - completed ||
             ctx.memory->readd(uc + 0x28) != 0x2000 || ctx.memory->readd(uc + 0x4c) != header - TEST_CODE_ADDRESS)
-            testFail("fixed memory loop fault lost progress top=%u cached=%u completed=%u sig=%u ecx=%u esi=%x actualTop=%u", top, cached, completed, action.sigInfo[0], ctx.cpu->reg[1].u32, ctx.cpu->reg[6].u32, fpu.top);
+            testFail("fixed memory loop fault lost progress top=%u cached=%u completed=%u sig=%u ecx=%u esi=%x actualTop=%u", top, cached, completed, testSignalInfo(action, 0), ctx.cpu->reg[1].u32, ctx.cpu->reg[6].u32, fpu.top);
         if (!completed && !cached) {
             if (fpu.isRegCached[top] || fpu.regs[top].signif != raw.signif || fpu.regs[top].signExp != raw.signExp)
                 testFail("fixed memory loop converted raw value before fault");
@@ -362,7 +362,7 @@ static void testWasmFixedFpuSlots() {
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || context.cpu->fpu.top != 4 || context.cpu->reg[1].u32 ||
+        if (testSignalInfo(action, 0) != K_SIGSEGV || context.cpu->fpu.top != 4 || context.cpu->reg[1].u32 ||
             context.memory->readd(TEST_HEAP_ADDRESS + address) != 0x11223344)
             testFail("WASM fixed x87 exit fault changed progress");
         expectFp(0, 263); context.process->sigActions[K_SIGSEGV] = oldAction;
@@ -911,7 +911,7 @@ static void testNativeFpuRegisterLoops() {
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || context.cpu->fpu.top != 4 || context.cpu->reg[1].u32 ||
+        if (testSignalInfo(action, 0) != K_SIGSEGV || context.cpu->fpu.top != 4 || context.cpu->reg[1].u32 ||
             context.memory->readd(TEST_HEAP_ADDRESS + address) != 0x11223344)
             testFail("native x87 loop exit fault changed progress");
         expectFp(0, 263);
@@ -1341,7 +1341,7 @@ void testWasmJitFpuIntegerFaults() {
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
                 testRunCPU();
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-                if (action.sigInfo[0] != K_SIGSEGV || context.cpu->fpu.top != 1 ||
+                if (testSignalInfo(action, 0) != K_SIGSEGV || context.cpu->fpu.top != 1 ||
                     context.memory->readq(TEST_HEAP_ADDRESS + address) != 0x1122334455667788ull)
                     testFail("faulting cached integer operation committed store or stack change");
                 if (extended && (context.cpu->fpu.isRegCached[1] || context.cpu->fpu.toInt64(1, true) != 0x20000000000001ll))
@@ -1757,7 +1757,7 @@ void testWasmJitFpu80Faults() {
                 testRunCPU();
                 context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
                 bool fault = address != 0x1ff6;
-                if ((action.sigInfo[0] == K_SIGSEGV) != fault || context.cpu->fpu.top != (fault ? (store ? 1u : 2u) : (store ? 2u : 1u)))
+                if ((testSignalInfo(action, 0) == K_SIGSEGV) != fault || context.cpu->fpu.top != (fault ? (store ? 1u : 2u) : (store ? 2u : 1u)))
                     testFail("ten-byte access fault/TOP mismatch bcd=%u store=%u address=%x",bcd,store,address);
                 if (fault) expectTen(address,initial);
                 if (fault && store && (context.cpu->fpu.isRegCached[1] || context.cpu->fpu.toInt64(1,true)!=9007199254740993ll))
@@ -1980,7 +1980,7 @@ void testWasmJitFpuMathFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if(action.sigInfo[0]!=K_SIGSEGV || fpu.top!=expected.top) testFail("math fault lost TOP");
+        if(testSignalInfo(action, 0)!=K_SIGSEGV || fpu.top!=expected.top) testFail("math fault lost TOP");
         U32 values=mathPushes(op) ? 3 : mathPops(op) ? 1 : 2;
         for(U32 i=0;i<values;++i) expectMathValue(i,expected.getF64(expected.STV(i)));
         expectFp(values,2);
@@ -2163,7 +2163,7 @@ void testWasmJitFpuMathRepresentationFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || fpu.top != expected.top)
+        if (testSignalInfo(action, 0) != K_SIGSEGV || fpu.top != expected.top)
             testFail("math representation fault lost TOP op=%x rep=%u",op,representation);
         U32 values = mathPushes(op) ? 3 : mathPops(op) ? 1 : 2;
         for (U32 i = 0; i < values; ++i) { expected.getReg(expected.STV(i)); expectSpecialSlot(i,expected,expected.STV(i)); }
@@ -2309,7 +2309,7 @@ void testWasmJitFpuRemainderConversionFaults() {
             context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,0);
             testRunCPU();
             context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-            if (action.sigInfo[0] != K_SIGSEGV || fpu.top != top) testFail("remainder conversion fault lost TOP");
+            if (testSignalInfo(action, 0) != K_SIGSEGV || fpu.top != top) testFail("remainder conversion fault lost TOP");
             for (U32 i = 0; i < 2; ++i) { expected.getReg(expected.STV(i)); expectSpecialSlot(i,expected,expected.STV(i)); }
             expectFp(2,2);
             context.process->sigActions[K_SIGSEGV] = oldAction;
@@ -2564,7 +2564,7 @@ void testWasmJitFpuScaleNonfiniteFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || fpu.top != top) testFail("nonfinite scaling fault lost TOP");
+        if (testSignalInfo(action, 0) != K_SIGSEGV || fpu.top != top) testFail("nonfinite scaling fault lost TOP");
         expected.getF64(top); // conversion precedes the faulting store
         for (U32 i = 0; i < 2; ++i) { expected.getReg(expected.STV(i)); expectSpecialSlot(i,expected,expected.STV(i)); }
         expectFp(2,2);
@@ -2742,7 +2742,7 @@ void testWasmJitFpuRemainderSpecialFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || fpu.top != top) testFail("remainder special fault lost TOP");
+        if (testSignalInfo(action, 0) != K_SIGSEGV || fpu.top != top) testFail("remainder special fault lost TOP");
         // A faulting cold FST_F64 leaves raw operands untouched before signal serialization.
         for (U32 i = 0; i < 2; ++i) { expected.getReg(expected.STV(i)); expectSpecialSlot(i,expected,expected.STV(i)); }
         expectFp(2,2);
@@ -2806,7 +2806,7 @@ void runRemainderExact(const RemainderExactInput& input, U32 top, U8 op, U8 prec
     U32 savedEax = context.cpu->reg[0].u32, savedEcx = context.cpu->reg[1].u32;
     if (fault) {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if (context.process->sigActions[K_SIGSEGV].sigInfo[0] != K_SIGSEGV)
+        if (testSignalInfo(context.process->sigActions[K_SIGSEGV], 0) != K_SIGSEGV)
             testFail("exact remainder fault not delivered");
         // Signal entry replaces EAX/ECX with handler arguments. Check the
         // interrupted values saved in ucontext instead.
@@ -3242,7 +3242,7 @@ void testWasmJitFpuScaleExtendedFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS + 0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV || fpu.top != top) testFail("extended scaling fault lost TOP");
+        if (testSignalInfo(action, 0) != K_SIGSEGV || fpu.top != top) testFail("extended scaling fault lost TOP");
         // The memory guard takes the interpreter path. FST_F64 converts its
         // output without caching it, so a failed store preserves the original
         // raw slot (including noncanonical infinity) for signal serialization.
@@ -3351,7 +3351,7 @@ void testWasmJitFpuSpecialFaults() {
             context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,0);
             testRunCPU();
             context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-            if(action.sigInfo[0]!=K_SIGSEGV || fpu.top!=expected.top) testFail("special arithmetic fault lost TOP");
+            if(testSignalInfo(action, 0)!=K_SIGSEGV || fpu.top!=expected.top) testFail("special arithmetic fault lost TOP");
             // The double store may convert ST(0) before faulting. Signal-frame
             // serialization then converts every slot to extended precision.
             expected.getF64(expected.top);
@@ -3487,7 +3487,7 @@ void testWasmJitFpuConvertFaults() {
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,0);
         testRunCPU();
         context.memory->mprotect(context.thread,TEST_HEAP_ADDRESS+0x2000,K_PAGE_SIZE,K_PROT_READ|K_PROT_WRITE);
-        if(action.sigInfo[0]!=K_SIGSEGV || fpu.top!=expected.top) testFail("conversion fault lost TOP");
+        if(testSignalInfo(action, 0)!=K_SIGSEGV || fpu.top!=expected.top) testFail("conversion fault lost TOP");
         for(U32 i=0;i<3;++i) {
             expected.getReg(expected.STV(i)); // signal frame stores raw extended registers
             expectSpecialSlot(i,expected,expected.STV(i));
@@ -3689,7 +3689,7 @@ void testWasmJitFpuEnvironmentFaults() {
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
                 testRunCPU();
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-                if (action.sigInfo[0] != K_SIGSEGV) testFail("environment transfer did not fault");
+                if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("environment transfer did not fault");
                 for (U32 i = 0; i < 8; ++i) expected.getReg(i); // signal frame's raw representation
                 expectEnvironment(expected);
                 if (store) {
@@ -3910,7 +3910,7 @@ void testWasmJitFpuSaveRestoreFaults() {
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
                 testRunCPU();
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-                if (action.sigInfo[0] != K_SIGSEGV) testFail("full FPU transfer did not fault");
+                if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("full FPU transfer did not fault");
                 for (U32 i = 0; i < 8; ++i) expected.getReg(i); // signal-frame serialization
                 expectEnvironment(expected);
                 if (store) {
@@ -4084,7 +4084,7 @@ void testWasmJitFpuBoundaries() {
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
         testRunCPU();
         context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-        if (action.sigInfo[0] != K_SIGSEGV) testFail("carried x87 loop did not fault");
+        if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("carried x87 loop did not fault");
         expectFp(0,4);
         context.process->sigActions[K_SIGSEGV] = oldAction;
     }
@@ -4151,7 +4151,7 @@ void testWasmJitFpuBoundaries() {
     action.reset();
     action.handlerAndSigAction = context.codeIp;
     testRunCPU();
-    if (action.sigInfo[0] != K_SIGFPE) testFail("cached x87 integer divide did not fault");
+    if (testSignalInfo(action, 0) != K_SIGFPE) testFail("cached x87 integer divide did not fault");
     expectFp(0, 2);
     context.process->sigActions[K_SIGFPE] = oldAction;
 }
@@ -4672,7 +4672,7 @@ void testWasmJitFpuDivRoundFaults() {
             context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
             testRunCPU();
             context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-            if (action.sigInfo[0] != K_SIGSEGV) testFail("cached divide/control word did not fault");
+            if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("cached divide/control word did not fault");
             expectFp(0, 2);
             if (context.cpu->fpu.top != 2 || context.cpu->fpu.cw != 0x037f || context.cpu->fpu.round != 0 ||
                 context.memory->readq(TEST_HEAP_ADDRESS + address) != 0x1122334455667788ull)
@@ -4695,7 +4695,7 @@ void testWasmJitFpuFaultState() {
     wordContext.memory->mprotect(wordContext.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
     testRunCPU();
     wordContext.memory->mprotect(wordContext.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-    if (wordAction.sigInfo[0] == K_SIGSEGV || wordContext.memory->readw(TEST_HEAP_ADDRESS + 0x1ffe) != 0x1000)
+    if (testSignalInfo(wordAction, 0) == K_SIGSEGV || wordContext.memory->readw(TEST_HEAP_ADDRESS + 0x1ffe) != 0x1000)
         testFail("cached FNSTSW accessed beyond its word operand");
     expectFp(0, 4);
     wordContext.process->sigActions[K_SIGSEGV] = oldWordAction;
@@ -4739,7 +4739,7 @@ void testWasmJitFpuFaultState() {
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
                 testRunCPU();
                 context.memory->mprotect(context.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
-                if (action.sigInfo[0] != K_SIGSEGV) testFail("x87 cache test did not fault");
+                if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("x87 cache test did not fault");
                 expectFp(0, 2);
                 if (context.cpu->fpu.top != 2) testFail("faulting memory op changed x87 TOP");
                 if (context.memory->readd(TEST_HEAP_ADDRESS + address) != 0x11223344)

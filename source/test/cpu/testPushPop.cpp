@@ -752,22 +752,22 @@ void runCliProtectionFault() {
     newInstruction(0);
     cpu->big = true;
     testContext().process->sigActions[K_SIGSEGV].handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    testContext().process->sigActions[K_SIGSEGV].flags = 0;
+    testContext().process->sigActions[K_SIGSEGV].flags = K_SA_SIGINFO;
 
     emitByte(0xfd); // std
     emitByte(0xfa); // cli
     runTestCPU();
 
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("cli did not raise SIGSEGV");
         action.reset();
         return;
     }
-    if (action.sigInfo[1] != 0) {
+    if (testSignalInfo(action, 1) != 0) {
         failed("cli SIGSEGV error");
     }
-    if (action.sigInfo[4] != 13) {
+    if (testSignalInfo(action, 4) != 13) {
         failed("cli SIGSEGV trap number");
     }
 
@@ -800,25 +800,25 @@ void runInt2dRaisesInterruptProtectionFault() {
     cpu->big = true;
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
     KSigAction& illAction = testContext().process->sigActions[K_SIGILL];
     illAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    illAction.flags = 0;
+    illAction.flags = K_SA_SIGINFO;
 
     emitByte(0xcd);
     emitByte(INTERRUPT_VECTOR);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("int 2d did not raise SIGSEGV");
         action.reset();
         illAction.reset();
         return;
     }
-    if (action.sigInfo[1] != 0 || action.sigInfo[2] != K_SI_KERNEL) {
+    if (testSignalInfo(action, 1) != 0 || testSignalInfo(action, 2) != K_SI_KERNEL) {
         failed("int 2d SIGSEGV error");
     }
-    if (action.sigInfo[4] != 13) {
+    if (testSignalInfo(action, 4) != 13) {
         failed("int 2d SIGSEGV trap number");
     }
 
@@ -848,15 +848,15 @@ void runInt3ImmediateRaisesBreakpoint() {
     segvAction.reset();
     trapAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
     segvAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    trapAction.flags = 0;
-    segvAction.flags = 0;
+    trapAction.flags = K_SA_SIGINFO;
+    segvAction.flags = K_SA_SIGINFO;
 
     emitByte(0xcd);
     emitByte(0x03);
     runTestCPU();
 
-    if (trapAction.sigInfo[0] != K_SIGTRAP) {
-        if (segvAction.sigInfo[0] == K_SIGSEGV) {
+    if (testSignalInfo(trapAction, 0) != K_SIGTRAP) {
+        if (testSignalInfo(segvAction, 0) == K_SIGSEGV) {
             failed("int 3 immediate raised SIGSEGV");
         } else {
             failed("int 3 immediate did not raise SIGTRAP");
@@ -865,7 +865,7 @@ void runInt3ImmediateRaisesBreakpoint() {
         segvAction.reset();
         return;
     }
-    if (trapAction.sigInfo[2] != K_SI_KERNEL || trapAction.sigInfo[3]) {
+    if (testSignalInfo(trapAction, 2) != K_SI_KERNEL || testSignalInfo(trapAction, 3)) {
         failed("int 3 immediate SIGTRAP code");
     }
 
@@ -900,15 +900,15 @@ void runOverflowInterrupt(bool conditional) {
         else { emitByte(0xcd); emitByte(4); }
         U32 nextEip = testContext().codeIp - TEST_CODE_ADDRESS;
         emitByte(0xba); emitDword(0x12345678); // must be skipped on a trap
-        action.handlerAndSigAction = testContext().codeIp;
+        action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
         emitByte(0xcd); emitByte(0x97);
         if (!useJit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
 
         const bool trapped = !conditional || overflow;
         if (trapped) {
-            if (action.sigInfo[0] != K_SIGSEGV || action.sigInfo[1] ||
-                    action.sigInfo[2] != 128 || action.sigInfo[3] || action.sigInfo[4] != 4) {
+            if (testSignalInfo(action, 0) != K_SIGSEGV || testSignalInfo(action, 1) ||
+                    testSignalInfo(action, 2) != 128 || testSignalInfo(action, 3) || testSignalInfo(action, 4) != 4) {
                 failed("overflow interrupt signal (into=%u prefix=%u OF=%u jit=%u)", conditional, prefix, overflow, useJit);
             } else {
                 U32 context = memory->readd(cpu->reg[4].u32 + 12);
@@ -919,8 +919,9 @@ void runOverflowInterrupt(bool conditional) {
                     failed("overflow interrupt context (into=%u prefix=%u OF=%u jit=%u)", conditional, prefix, overflow, useJit);
                 }
             }
-            if (cpu->reg[2].u32) failed("overflow interrupt executed fallthrough");
-        } else if (action.sigInfo[0] || cpu->reg[2].u32 != 0x12345678) {
+            U32 savedContext = memory->readd(cpu->reg[4].u32 + 12);
+            if (memory->readd(savedContext + 0x38)) failed("overflow interrupt executed fallthrough");
+        } else if (testSignalInfo(action, 0) || cpu->reg[2].u32 != 0x12345678) {
             failed("INTO with clear OF did not continue normally");
         }
         action.reset();
@@ -933,22 +934,22 @@ void runProtectionFaultBytes(const char* name, const U8* bytes, U32 byteCount, U
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + byteCount;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     for (U32 i = 0; i < byteCount; ++i) {
         emitByte(bytes[i]);
     }
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("%s did not raise SIGSEGV", name);
         action.reset();
         return;
     }
-    if (action.sigInfo[1] != 0 || action.sigInfo[2] != K_SI_KERNEL) {
+    if (testSignalInfo(action, 1) != 0 || testSignalInfo(action, 2) != K_SI_KERNEL) {
         failed("%s SIGSEGV error", name);
     }
-    if (action.sigInfo[4] != 13) {
+    if (testSignalInfo(action, 4) != 13) {
         failed("%s SIGSEGV trap number", name);
     }
 
@@ -972,7 +973,7 @@ void clearDebugRegisters();
 
 U32 checkFaultContext(U32 signal, U32 code, U32 trap, U32 error, U32 address, U32 eip, bool fault) {
     auto& action = testContext().process->sigActions[signal];
-    if (action.sigInfo[0] != signal || action.sigInfo[1] || action.sigInfo[2] != code || action.sigInfo[3] != address) {
+    if (testSignalInfo(action, 0) != signal || testSignalInfo(action, 1) || testSignalInfo(action, 2) != code || testSignalInfo(action, 3) != address) {
         failed("exception signal metadata: signal=%u code=%u trap=%u", signal, code, trap);
         return 0;
     }
@@ -1007,7 +1008,7 @@ void runIntegerDivideFaults() {
         emitByte(0xbb); emitDword(0x12345678); // must not execute
         cpu->reg[3].u32 = 0;
         auto& action = testContext().process->sigActions[K_SIGFPE];
-        action.reset();action.handlerAndSigAction = testContext().codeIp;
+        action.reset();action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
         if (!jit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
         U32 context = checkFaultContext(K_SIGFPE, K_FPE_INTDIV, 0, 0, TEST_CODE_ADDRESS, 0, true);
@@ -1026,11 +1027,11 @@ void runBoundsExceptions() {
         else { memory->writed(TEST_HEAP_ADDRESS + 0x80, -2);memory->writed(TEST_HEAP_ADDRESS + 0x84, 2); }
         emitByte(0x62);emitByte(0x05);emitDword(0x80);
         auto& action = testContext().process->sigActions[K_SIGSEGV];
-        action.reset();action.handlerAndSigAction = testContext().codeIp;
+        action.reset();action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
         if (!jit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
         if (value < -2 || value > 2) checkFaultContext(K_SIGSEGV, K_SI_KERNEL, 5, 0, 0, 0, true);
-        else if (action.sigInfo[0]) failed("BOUND raised a fault at an inclusive limit");
+        else if (testSignalInfo(action, 0)) failed("BOUND raised a fault at an inclusive limit");
         action.reset();
     }
 }
@@ -1054,9 +1055,9 @@ void runExceptionInstructionMetadata() {
     for (bool jit : {false, true}) for (bool trace : {false, true}) for (const auto& c : cases) {
         newInstruction(DF | (trace ? TF : 0));cpu->big = true;
         auto& trapAction = testContext().process->sigActions[K_SIGTRAP];
-        trapAction.reset();trapAction.handlerAndSigAction = TEST_CODE_ADDRESS + c.length;
+        trapAction.reset();trapAction.handlerAndSigAction = TEST_CODE_ADDRESS + c.length; trapAction.flags |= K_SA_SIGINFO;
         auto& action = testContext().process->sigActions[c.signal];
-        action.reset();action.handlerAndSigAction = TEST_CODE_ADDRESS + c.length;
+        action.reset();action.handlerAndSigAction = TEST_CODE_ADDRESS + c.length; action.flags |= K_SA_SIGINFO;
         for (U32 i = 0; i < c.length; ++i) emitByte(c.bytes[i]);
         if (!jit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
@@ -1079,7 +1080,7 @@ void runSegmentNotPresentExceptions() {
         cpu->reg[0].u32 = selector;
         emitByte(0x8e);emitByte(stack ? 0xd0 : 0xd8); // mov ss/ds,ax
         auto& action = testContext().process->sigActions[K_SIGBUS];
-        action.reset();action.handlerAndSigAction = testContext().codeIp;
+        action.reset();action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
         if (!jit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
         checkFaultContext(K_SIGBUS,K_SI_KERNEL,stack ? 12 : 11,selector & ~3,0,0,true);
@@ -1094,7 +1095,7 @@ void runPageFaultMetadata() {
         if (mapped) memory->mprotect(testContext().thread,address,K_PAGE_SIZE,write ? K_PROT_READ : K_PROT_NONE);
         emitByte(write ? 0xa3 : 0xa1);emitDword(address - TEST_HEAP_ADDRESS);
         auto& action = testContext().process->sigActions[K_SIGSEGV];
-        action.reset();action.handlerAndSigAction = testContext().codeIp;
+        action.reset();action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
         if (!jit) cpu->getNextOp()->flags |= OP_FLAG_NO_JIT;
         runTestCPU();
         U32 context = checkFaultContext(K_SIGSEGV,mapped ? 2 : 1,14,4 | (mapped && write ? 1 : 0) | (write ? 2 : 0),address,0,true);
@@ -1109,7 +1110,7 @@ void runResumeFlagSuppressesOneBreakpoint() {
     cpu->flags |= RF;cpu->reg[0].u32 = 0;
     emitByte(0x40);emitByte(0xeb);emitByte(0xfd); // inc eax; jmp back
     auto& action = testContext().process->sigActions[K_SIGTRAP];
-    action.reset();action.handlerAndSigAction = testContext().codeIp;
+    action.reset();action.handlerAndSigAction = testContext().codeIp; action.flags |= K_SA_SIGINFO;
     testContext().thread->debugRegs[0] = TEST_CODE_ADDRESS;
     testContext().thread->debugRegs[7] = 3;
     testContext().thread->updateDebugTrapActive();
@@ -1161,13 +1162,13 @@ void runOverlongPrefixedCliDoesNotPoisonCodeCache() {
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + sizeof(prefixedCli);
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
     cpu->eip.u32 = 0;
     cpu->nextOp = nullptr;
     testContext().codeIp = TEST_CODE_ADDRESS + sizeof(prefixedCli);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("overwritten prefixed cli did not raise SIGSEGV");
     }
 
@@ -1239,22 +1240,22 @@ void runNullSegmentMoffsRaisesProtectionFault() {
         KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
         action.reset();
         action.handlerAndSigAction = TEST_CODE_ADDRESS + data.byteCount;
-        action.flags = 0;
+        action.flags = K_SA_SIGINFO;
 
         for (U32 i = 0; i < data.byteCount; ++i) {
             emitByte(data.bytes[i]);
         }
         runTestCPU();
 
-        if (action.sigInfo[0] != K_SIGSEGV) {
+        if (testSignalInfo(action, 0) != K_SIGSEGV) {
             failed("%s did not raise SIGSEGV", data.name);
             action.reset();
             continue;
         }
-        if (action.sigInfo[1] != 0) {
+        if (testSignalInfo(action, 1) != 0) {
             failed("%s SIGSEGV error", data.name);
         }
-        if (action.sigInfo[4] != 13) {
+        if (testSignalInfo(action, 4) != 13) {
             failed("%s SIGSEGV trap number", data.name);
         }
 
@@ -1284,21 +1285,21 @@ void runPopSsFromCodeSelectorRaisesProtectionFault() {
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0x0e); // push cs
     emitByte(0x17); // pop ss
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("pop ss from code selector did not raise SIGSEGV");
         action.reset();
         return;
     }
-    if (action.sigInfo[1] != 0) {
+    if (testSignalInfo(action, 1) != 0) {
         failed("pop ss from code selector SIGSEGV error");
     }
-    if (action.sigInfo[4] != 13) {
+    if (testSignalInfo(action, 4) != 13) {
         failed("pop ss from code selector SIGSEGV trap number");
     }
 
@@ -1324,14 +1325,14 @@ void runInstructionFetchFaultSetsExecuteBit() {
     KSigAction& action = testContext().process->sigActions[K_SIGSEGV];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     cpu->seg[CS].address = 0;
     cpu->seg[CS].value = 0xf;
     cpu->eip.u32 = TEST_HEAP_ADDRESS;
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGSEGV) {
+    if (testSignalInfo(action, 0) != K_SIGSEGV) {
         failed("instruction fetch fault did not raise SIGSEGV");
         action.reset();
         return;
@@ -1362,7 +1363,7 @@ void runSingleStepTrap() {
     cpu->big = true;
     KSigAction& action = testContext().process->sigActions[K_SIGTRAP];
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0x68); // push imm32
     emitDword(TF | 2);
@@ -1370,12 +1371,12 @@ void runSingleStepTrap() {
     emitByte(0x90); // nop, should raise #DB after it executes
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGTRAP) {
+    if (testSignalInfo(action, 0) != K_SIGTRAP) {
         failed("single-step did not raise SIGTRAP");
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != 2) {
+    if (testSignalInfo(action, 2) != 2) {
         failed("single-step SIGTRAP code");
     }
 
@@ -1404,7 +1405,7 @@ void runSingleStepTrapAfterRet() {
     KSigAction& action = testContext().process->sigActions[K_SIGTRAP];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + TARGET_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0xc3); // ret, should raise #DB at the return target
     while (testContext().codeIp < TEST_CODE_ADDRESS + TARGET_OFFSET) {
@@ -1413,12 +1414,12 @@ void runSingleStepTrapAfterRet() {
     emitByte(0x90);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGTRAP) {
+    if (testSignalInfo(action, 0) != K_SIGTRAP) {
         failed("single-step ret did not raise SIGTRAP");
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != 2) {
+    if (testSignalInfo(action, 2) != 2) {
         failed("single-step ret SIGTRAP code");
     }
 
@@ -1447,21 +1448,21 @@ void runIcebpRaisesSingleStepTrap() {
     trapAction.reset();
     illAction.reset();
     segvAction.reset();
-    trapAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    illAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    segvAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    trapAction.flags = 0;
-    illAction.flags = 0;
-    segvAction.flags = 0;
+    trapAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET; trapAction.flags |= K_SA_SIGINFO;
+    illAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET; illAction.flags |= K_SA_SIGINFO;
+    segvAction.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET; segvAction.flags |= K_SA_SIGINFO;
+    trapAction.flags = K_SA_SIGINFO;
+    illAction.flags = K_SA_SIGINFO;
+    segvAction.flags = K_SA_SIGINFO;
 
     emitByte(0xf1); // icebp/int1, should raise #DB after the instruction
     emitByte(0x90);
     runTestCPU();
 
-    if (trapAction.sigInfo[0] != K_SIGTRAP) {
-        if (illAction.sigInfo[0] == K_SIGILL) {
+    if (testSignalInfo(trapAction, 0) != K_SIGTRAP) {
+        if (testSignalInfo(illAction, 0) == K_SIGILL) {
             failed("icebp raised SIGILL");
-        } else if (segvAction.sigInfo[0] == K_SIGSEGV) {
+        } else if (testSignalInfo(segvAction, 0) == K_SIGSEGV) {
             failed("icebp raised SIGSEGV");
         } else {
             failed("icebp did not raise SIGTRAP");
@@ -1471,7 +1472,7 @@ void runIcebpRaisesSingleStepTrap() {
         segvAction.reset();
         return;
     }
-    if (trapAction.sigInfo[2] != 1) {
+    if (testSignalInfo(trapAction, 2) != 1) {
         failed("icebp SIGTRAP code");
     }
 
@@ -1504,7 +1505,7 @@ void runDivpsRaisesSimdException(bool invalidOperation) {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0x0f);
     emitByte(0x5e);
@@ -1512,15 +1513,15 @@ void runDivpsRaisesSimdException(bool invalidOperation) {
     emitByte(0x90);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGFPE) {
+    if (testSignalInfo(action, 0) != K_SIGFPE) {
         failed("%s divps did not raise SIGFPE", invalidOperation ? "invalid" : "divide-by-zero");
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != (invalidOperation ? K_FPE_FLTINV : K_FPE_FLTDIV)) {
+    if (testSignalInfo(action, 2) != (invalidOperation ? K_FPE_FLTINV : K_FPE_FLTDIV)) {
         failed("%s divps SIGFPE code", invalidOperation ? "invalid" : "divide-by-zero");
     }
-    if (action.sigInfo[4] != 19) {
+    if (testSignalInfo(action, 4) != 19) {
         failed("%s divps trap number", invalidOperation ? "invalid" : "divide-by-zero");
     }
 
@@ -1554,7 +1555,7 @@ void runDivssRaisesSimdException(bool invalidOperation, bool memoryOperand) {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + handlerOffset;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0xf3);
     emitByte(0x0f);
@@ -1570,15 +1571,15 @@ void runDivssRaisesSimdException(bool invalidOperation, bool memoryOperand) {
 
     const char* kind = invalidOperation ? "invalid" : "divide-by-zero";
     const char* operand = memoryOperand ? "memory" : "register";
-    if (action.sigInfo[0] != K_SIGFPE) {
+    if (testSignalInfo(action, 0) != K_SIGFPE) {
         failed("%s divss %s did not raise SIGFPE", kind, operand);
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != (invalidOperation ? K_FPE_FLTINV : K_FPE_FLTDIV)) {
+    if (testSignalInfo(action, 2) != (invalidOperation ? K_FPE_FLTINV : K_FPE_FLTDIV)) {
         failed("%s divss %s SIGFPE code", kind, operand);
     }
-    if (action.sigInfo[4] != 19) {
+    if (testSignalInfo(action, 4) != 19) {
         failed("%s divss %s trap number", kind, operand);
     }
 
@@ -1611,7 +1612,7 @@ void runDivpsDoesNotRaiseDivideByZeroForNonFiniteDividend() {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + 4;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0x0f);
     emitByte(0x5e);
@@ -1619,7 +1620,7 @@ void runDivpsDoesNotRaiseDivideByZeroForNonFiniteDividend() {
     emitByte(0x90);
     runTestCPU();
 
-    if (action.sigInfo[0] == K_SIGFPE) {
+    if (testSignalInfo(action, 0) == K_SIGFPE) {
         failed("non-finite divps dividend raised SIGFPE");
     }
     if (cpu->mxcsr & MXCSR_DIVIDE_BY_ZERO_FLAG) {
@@ -1642,7 +1643,7 @@ void runDivpsInfInfRaisesInvalidOperation() {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + 4;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0x0f);
     emitByte(0x5e);
@@ -1650,12 +1651,12 @@ void runDivpsInfInfRaisesInvalidOperation() {
     emitByte(0x90);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGFPE) {
+    if (testSignalInfo(action, 0) != K_SIGFPE) {
         failed("inf/inf divps did not raise SIGFPE");
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != K_FPE_FLTINV) {
+    if (testSignalInfo(action, 2) != K_FPE_FLTINV) {
         failed("inf/inf divps SIGFPE code");
     }
     action.reset();
@@ -1679,7 +1680,7 @@ void runDivssDoesNotRaiseDivideByZeroForNonFiniteDividend(bool memoryOperand) {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + (memoryOperand ? 8 : 4);
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0xf3);
     emitByte(0x0f);
@@ -1693,7 +1694,7 @@ void runDivssDoesNotRaiseDivideByZeroForNonFiniteDividend(bool memoryOperand) {
     emitByte(0x90);
     runTestCPU();
 
-    if (action.sigInfo[0] == K_SIGFPE) {
+    if (testSignalInfo(action, 0) == K_SIGFPE) {
         failed("non-finite divss %s dividend raised SIGFPE", memoryOperand ? "memory" : "register");
     }
     if (cpu->mxcsr & MXCSR_DIVIDE_BY_ZERO_FLAG) {
@@ -1912,20 +1913,20 @@ void runX87FwaitRaisesPendingException(bool stackCheck) {
     KSigAction& action = testContext().process->sigActions[K_SIGFPE];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + expectedEip + 1;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitBytes(bytes, count);
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGFPE) {
+    if (testSignalInfo(action, 0) != K_SIGFPE) {
         failed("x87 %s fwait did not raise SIGFPE", name);
         action.reset();
         return;
     }
-    if (action.sigInfo[2] != expectedCode) {
+    if (testSignalInfo(action, 2) != expectedCode) {
         failed("x87 %s SIGFPE code", name);
     }
-    if (action.sigInfo[4] != 16) {
+    if (testSignalInfo(action, 4) != 16) {
         failed("x87 %s trap number", name);
     }
 
@@ -1997,7 +1998,7 @@ void runHardwareBreakpointTrap(bool initiallyNonExecutable = false) {
     clearDebugRegisters();
     KSigAction& action = testContext().process->sigActions[K_SIGTRAP];
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
     testContext().thread->debugRegs[0] = TEST_CODE_ADDRESS;
     testContext().thread->debugRegs[7] = 3;
     if (initiallyNonExecutable) {
@@ -2013,13 +2014,13 @@ void runHardwareBreakpointTrap(bool initiallyNonExecutable = false) {
     emitByte(0x90); // nop, should not execute before the #DB
     runTestCPU();
 
-    if (action.sigInfo[0] != K_SIGTRAP) {
+    if (testSignalInfo(action, 0) != K_SIGTRAP) {
         failed("hardware breakpoint did not raise SIGTRAP");
         action.reset();
         clearDebugRegisters();
         return;
     }
-    if (action.sigInfo[2] != 4) {
+    if (testSignalInfo(action, 2) != 4) {
         failed("hardware breakpoint SIGTRAP code");
     }
 
@@ -2062,7 +2063,7 @@ void runHardwareBreakpointIgnoresNonExecutableAddress() {
     if (testContext().thread->debugTrapBeforeInstruction()) {
         failed("hardware breakpoint fired on non-executable address");
     }
-    if (action.sigInfo[0] == K_SIGTRAP) {
+    if (testSignalInfo(action, 0) == K_SIGTRAP) {
         failed("hardware breakpoint populated SIGTRAP on non-executable address");
     }
 
@@ -2088,7 +2089,7 @@ void runDataHardwareBreakpointTrap() {
     KSigAction& action = testContext().process->sigActions[K_SIGTRAP];
     action.reset();
     action.handlerAndSigAction = TEST_CODE_ADDRESS + HANDLER_OFFSET;
-    action.flags = 0;
+    action.flags = K_SA_SIGINFO;
 
     emitByte(0xa3); // mov moffs32,eax
     emitDword(DATA_OFFSET);
@@ -2102,13 +2103,13 @@ void runDataHardwareBreakpointTrap() {
     if (memory->readd(DATA_ADDRESS) != VALUE) {
         failed("data hardware breakpoint did not complete write");
     }
-    if (action.sigInfo[0] != K_SIGTRAP) {
+    if (testSignalInfo(action, 0) != K_SIGTRAP) {
         failed("data hardware breakpoint did not raise SIGTRAP");
         action.reset();
         clearDebugRegisters();
         return;
     }
-    if (action.sigInfo[2] != 4) {
+    if (testSignalInfo(action, 2) != 4) {
         failed("data hardware breakpoint SIGTRAP code");
     }
 
