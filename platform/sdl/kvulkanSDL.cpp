@@ -38,10 +38,10 @@ public:
     ~KVulkdanSDLImpl() override;
 	KNativeScreenSDLPtr screen;
 
-	void* createVulkanSurface(const XWindowPtr& wnd, void* instance) override;
+	U64 createVulkanSurface(const XWindowPtr& wnd, void* instance) override;
     void resizeWindow(const XWindowPtr& wnd) override;
     void showWindow(const XWindowPtr& wnd, bool show) override;
-    void destroyVulkanSurface(void* surface) override;
+    void destroyVulkanSurface(U64 surface) override;
     void focusWindow(U32 nativeId) override;
     void closeWindow(U32 nativeId) override;
     bool warpMouse(S32 x, S32 y) override;
@@ -55,7 +55,7 @@ public:
     };
     // All window/map access runs on SDL's thread, including surface creation on
     // macOS. Several VkSurfaces for one drawable share its native window.
-    std::unordered_map<void*, std::shared_ptr<NativeWindow>> surfaces;
+    std::unordered_map<U64, std::shared_ptr<NativeWindow>> surfaces;
 };
 
 KVulkdanSDLImpl::~KVulkdanSDLImpl() {
@@ -140,7 +140,7 @@ bool KVulkdanSDLImpl::warpMouse(S32 x, S32 y) {
     return handled;
 }
 
-void KVulkdanSDLImpl::destroyVulkanSurface(void* surface) {
+void KVulkdanSDLImpl::destroyVulkanSurface(U64 surface) {
     screen->input->runOnUiThread([this, surface]() {
         auto found = surfaces.find(surface);
         if (found == surfaces.end()) return;
@@ -154,7 +154,7 @@ void KVulkdanSDLImpl::destroyVulkanSurface(void* surface) {
     });
 }
 
-void* KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance) {
+U64 KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance) {
     VkSurfaceKHR result = 0;
     screen->input->runOnUiThread([this, wnd, instance, &result]() {
         std::shared_ptr<NativeWindow> window;
@@ -187,14 +187,14 @@ void* KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance
             result = 0;
             return;
         }
-        surfaces[(void*)result] = window;
+        surfaces[(U64)result] = window;
         screen->showWindow(false);
         if (KSystem::videoOption == VIDEO_NORMAL) {
             sdlStatusBarShowWindow(window->window, true);
             focusWindow(SDL_GetWindowID(window->window));
         }
     });
-    return (void*)result;
+    return (U64)result;
 }
 
 KVulkanPtr KVulkanSDL::create(const KNativeScreenSDLPtr& screen) {

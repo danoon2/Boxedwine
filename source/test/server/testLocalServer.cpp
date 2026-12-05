@@ -321,6 +321,31 @@ void testScreenCaptureComposite() {
     if (!ScreenCapture::onGlSwap()) {
         testFail("a second playback request did not resume GL readback");
     }
+    // Two requested frames can arrive inside the continuous-capture interval.
+    // The second may be the renderer's final present, with no later swap to
+    // service a throttled request. Require its pixels, never the earlier frame.
+    ScreenCapture::reset();
+    U64 readSequence = 0;
+    U32 firstPixel = RED, finalPixel = GREEN;
+    ScreenCapture::getFrameOnce(frame, true);
+    if (!ScreenCapture::onGlSwap(&readSequence)) {
+        testFail("first requested present was throttled");
+    }
+    ScreenCapture::setGlFrame(1, 0, 0, 1, 1, (const U8*)&firstPixel, false, readSequence);
+    if (!ScreenCapture::getFrameOnce(frame, true) || pixelAt(frame, 0, 0) != RED) {
+        testFail("first requested frame was unavailable");
+    }
+    ScreenCapture::onGlSwap(); // Supersede the cached picture without demand.
+    if (ScreenCapture::getFrameOnce(frame, true)) {
+        testFail("fresh capture accepted a superseded frame");
+    }
+    if (!ScreenCapture::onGlSwap(&readSequence)) {
+        testFail("last requested present was throttled");
+    }
+    ScreenCapture::setGlFrame(1, 0, 0, 1, 1, (const U8*)&finalPixel, false, readSequence);
+    if (!ScreenCapture::getFrameOnce(frame, true) || pixelAt(frame, 0, 0) != GREEN) {
+        testFail("idle renderer's final requested frame was unavailable");
+    }
     ScreenCapture::reset();
     if (ScreenCapture::getFrame(frame)) {
         testFail("a frame was reported before any present");

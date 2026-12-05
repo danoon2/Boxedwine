@@ -262,7 +262,7 @@ void forgetVulkanObject(BoxedVulkanInfo* info, VkObjectType type, U64 handle) {
         info->liveObjects.erase({type, handle});
     }
     if (type == VK_OBJECT_TYPE_SURFACE_KHR && handle)
-        KNativeSystem::getVulkan()->destroyVulkanSurface((void*)handle);
+        KNativeSystem::getVulkan()->destroyVulkanSurface(handle);
 }
 
 void cleanupVulkanObjects(BoxedVulkanInfo* info) {
@@ -278,7 +278,7 @@ void cleanupVulkanObjects(BoxedVulkanInfo* info) {
         if (object->first != VK_OBJECT_TYPE_SWAPCHAIN_KHR) {
             destroyTrackedVulkanObject(info, object->first, object->second);
             if (object->first == VK_OBJECT_TYPE_SURFACE_KHR)
-                KNativeSystem::getVulkan()->destroyVulkanSurface((void*)object->second);
+                KNativeSystem::getVulkan()->destroyVulkanSurface(object->second);
         }
     }
     for (const auto& object : objects)
@@ -504,14 +504,14 @@ static void BOXED_vkCreateXlibSurfaceKHR(CPU* cpu) {
     // window is the 5th 32-bit variable in VkXlibSurfaceCreateInfoKHR
     U32 windowId = cpu->memory->readd(ARG2 + 4 * sizeof(U32));
     XWindowPtr xWindow = XServer::getServer()->getWindow(windowId);
-    void* surface = vulkanWnd->createVulkanSurface(xWindow, instance);
+    U64 surface = vulkanWnd->createVulkanSurface(xWindow, instance);
     if (!surface) {
         EAX = VK_ERROR_OUT_OF_HOST_MEMORY;
     } else {
         EAX = VK_SUCCESS;
         // VK_DEFINE_NON_DISPATCHABLE_HANDLE (always 64 bit)
-        cpu->memory->writeq(cpu->peek32(4), (U64)surface);
-        trackVulkanObject(getInfoFromHandle(cpu->memory, ARG1), VK_OBJECT_TYPE_SURFACE_KHR, (U64)surface);
+        cpu->memory->writeq(cpu->peek32(4), surface);
+        trackVulkanObject(getInfoFromHandle(cpu->memory, ARG1), VK_OBJECT_TYPE_SURFACE_KHR, surface);
         XServer::getServer()->setFakeFullScreenWindow(xWindow);
     }
 }

@@ -197,19 +197,24 @@ bool ScreenCapture::onGlSwap(U64* readSequence) {
     if (!enabled) {
         return false;
     }
+    // Publish the swap and consume its request together. Otherwise a consumer
+    // can request a later frame between the sequence increment and demand clear.
+    std::lock_guard<std::mutex> lock(mutex);
     presents++;
     U64 sequence = ++glSwaps;
     U32 now = KSystem::getMilliesSinceStart();
     lastGlSwap = now;
     glSwapSeen = true;
-    if (!timeBefore(now, demandUntil) && !singleFrameDemand) {
+    bool requestedFrame = singleFrameDemand.exchange(false);
+    if (!timeBefore(now, demandUntil) && !requestedFrame) {
         return false;
     }
-    if (now - lastGlRead < GL_READ_INTERVAL_MS) {
+    // A requested present may be the last one before the renderer goes idle.
+    // Rate-limit continuous observation, but never discard that one-shot frame.
+    if (!requestedFrame && now - lastGlRead < GL_READ_INTERVAL_MS) {
         return false;
     }
     lastGlRead = now;
-    singleFrameDemand = false;
     if (readSequence) {
         *readSequence = sequence;
     }
