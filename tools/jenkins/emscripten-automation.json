@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "http://192.168.48.93/automation/automation82.zip",
-    "size": 4234460731,
-    "sha256": "5a5202ca41f2b160dacde07e927e82d7a69ba47cb67e9649068eca4f4e303ef9"
+    "url": "http://192.168.48.93/automation/automation83.zip",
+    "size": 4235229432,
+    "sha256": "99c7570bdc8a50d9bc51ae8281f8a0825fbc1f5ead59fddcd70cba2be73e4c9e"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -174,6 +174,14 @@
         "win32": "webgl",
         "linux": "webgl",
         "darwin": "webgl"
+      }
+    },
+    "firefight": {
+      "profiles": {
+        "linux-x86_64": "webgl",
+        "linux-aarch64": "webgl",
+        "darwin-arm64": "webgl",
+        "win32": "webgl"
       }
     }
   },
