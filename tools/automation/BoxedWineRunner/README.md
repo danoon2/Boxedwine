@@ -26,8 +26,8 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation77.zip`: 53 native app recordings plus the
-separate native Cinebench benchmark. Browser automation covers 47 apps. Alice,
+The current bundle is `automation85.zip`: 57 native app recordings plus the
+separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
 transition problem. vkQuake uses native Vulkan and is native-only. 3DMark05
@@ -46,7 +46,7 @@ recordings realign the relative cursor before leaving the mission. Descent3's
 Metal recording retries its final quit key; vkQuake's Metal portal comparison
 excludes the unstable right edge. WinTrek recovers the briefing dismissal.
 All original demo files are retained.
-Jenkins downloads Wine filesystem revision 53 independently of this asset bundle.
+Jenkins downloads Wine filesystem revision 55 from the LAN independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 
@@ -110,6 +110,12 @@ and stages the exact published bytes as `fs/fs.zip`. Its checksum-addressed cach
 lives outside `automation/`, so refreshing scripts does not discard the download.
 A download or verification failure stops preparation; there is no fallback to
 the bundled filesystem.
+
+Public downloads require HTTPS. Hash-pinned LAN mirrors can use HTTP with a
+literal private or loopback IPv4 address (10/8, 172.16/12, 192.168/16 or 127/8).
+HTTP redirects and hostname aliases are rejected. Size and SHA-256 verification
+remain mandatory for both transports. Jenkins distributes the current preparer
+with its runner stash, so this change does not require repacking app assets.
 
 It also reads `home/username/.wine/user.reg` from the downloaded ZIP and writes
 `fs/user.reg`, preserving other registry values while applying automation32's

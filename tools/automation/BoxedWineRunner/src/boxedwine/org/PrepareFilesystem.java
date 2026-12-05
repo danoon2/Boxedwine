@@ -2,6 +2,7 @@ package boxedwine.org;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
@@ -35,9 +36,27 @@ public class PrepareFilesystem {
             } catch (NumberFormatException e) {
                 throw new IOException("Missing or invalid filesystem size", e);
             }
-            if (!url.getProtocol().equals("https") || !sha256.matches("[0-9a-f]{64}") || size <= 0) {
-                throw new IOException("Filesystem pin requires HTTPS, a SHA-256, and a positive byte count");
+            if ((!url.getProtocol().equals("https") && !isLocalHttp(url))
+                    || !sha256.matches("[0-9a-f]{64}") || size <= 0) {
+                throw new IOException("Filesystem pin requires HTTPS or a private/loopback IPv4 HTTP URL,"
+                        + " a SHA-256, and a positive byte count");
             }
+        }
+
+        private static boolean isLocalHttp(URL url) {
+            if (!url.getProtocol().equals("http") || url.getUserInfo() != null) return false;
+            // Use canonical IPv4 literals, without DNS lookup or alternative numeric forms.
+            String[] parts = url.getHost().split("\\.", -1);
+            if (parts.length != 4) return false;
+            int[] address = new int[4];
+            for (int i = 0; i < parts.length; i++) {
+                if (!parts[i].matches("[0-9]{1,3}")) return false;
+                address[i] = Integer.parseInt(parts[i]);
+                if (address[i] > 255 || !parts[i].equals(Integer.toString(address[i]))) return false;
+            }
+            return address[0] == 10 || address[0] == 127
+                    || (address[0] == 172 && address[1] >= 16 && address[1] <= 31)
+                    || (address[0] == 192 && address[1] == 168);
         }
     }
 
@@ -174,6 +193,16 @@ public class PrepareFilesystem {
             URLConnection connection = url.openConnection();
             connection.setConnectTimeout(30000);
             connection.setReadTimeout(60000);
+            if (url.getProtocol().equals("http")) {
+                // A LAN pin must not silently redirect to a different transport or host.
+                HttpURLConnection http = (HttpURLConnection)connection;
+                http.setInstanceFollowRedirects(false);
+                int status = http.getResponseCode();
+                if (status != HttpURLConnection.HTTP_OK) {
+                    http.disconnect();
+                    throw new IOException("Filesystem HTTP response " + status + ": " + url);
+                }
+            }
             try (InputStream input = connection.getInputStream()) {
                 Files.copy(input, destination, REPLACE_EXISTING);
             }

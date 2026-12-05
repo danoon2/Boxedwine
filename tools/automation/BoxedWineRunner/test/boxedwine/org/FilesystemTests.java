@@ -110,11 +110,28 @@ class FilesystemTests {
         } catch (IOException expected) {
             check(!Files.exists(output.resolve("user.reg")), "kept stale presets after failed preparation");
         }
-        Properties insecure = properties(source);
-        insecure.setProperty("url", "http://example.invalid/full.zip");
-        try {
-            new PrepareFilesystem.Pin(insecure);
-            throw new AssertionError("accepted an HTTP filesystem pin");
-        } catch (IOException expected) {}
+        for (String host : new String[] {"10.0.0.1", "172.16.0.1", "172.31.255.254",
+                "192.168.48.93", "127.0.0.1"}) {
+            Properties lan = properties(source);
+            lan.setProperty("url", "http://" + host + ":8080/automation/full.zip");
+            new PrepareFilesystem.Pin(lan);
+            lan.setProperty("sha256", "invalid");
+            try {
+                new PrepareFilesystem.Pin(lan);
+                throw new AssertionError("LAN URL bypassed checksum validation");
+            } catch (IOException expected) {}
+        }
+        for (String url : new String[] {"http://example.invalid/full.zip", "http://8.8.8.8/full.zip",
+                "http://172.15.255.255/full.zip", "http://172.32.0.1/full.zip", "http://192.169.0.1/full.zip",
+                "http://10.0.0.256/full.zip", "http://10.00.0.1/full.zip", "http://127.1/full.zip",
+                "http://2130706433/full.zip", "http://10.0.0.1.example.invalid/full.zip",
+                "http://user:password@10.0.0.1/full.zip", "file:/tmp/full.zip", "ftp://10.0.0.1/full.zip"}) {
+            Properties rejected = properties(source);
+            rejected.setProperty("url", url);
+            try {
+                new PrepareFilesystem.Pin(rejected);
+                throw new AssertionError("accepted unsupported filesystem URL: " + url);
+            } catch (IOException expected) {}
+        }
     }
 }
