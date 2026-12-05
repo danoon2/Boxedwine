@@ -98,6 +98,66 @@ void testMemoryCompareAcceptsReadOnlyPages() {
     context.memory->unmap(address, 2 * K_PAGE_SIZE);
 }
 
+void testNativeMemoryOverlappingMappings() {
+    auto& context = testContext();
+    std::vector<U8> storage(K_PAGE_SIZE * 4);
+    U8* base = (U8*)(((uintptr_t)storage.data() + K_PAGE_MASK) & ~(uintptr_t)K_PAGE_MASK);
+    const RamPage sharedPage{((RAM_TYPE)base >> K_PAGE_SHIFT) + 1};
+    U32 first = context.memory->mapNativeMemory(base, K_PAGE_SIZE * 2);
+    U32 second = context.memory->mapNativeMemory(base + K_PAGE_SIZE + 37, 128);
+    if (!first || !second) {
+        testFail("overlapping native mappings could not be created");
+    } else {
+        if (ramPageUseCount(sharedPage) != 2 || !ramPageIsNative(sharedPage)) {
+            testFail("overlapping native mappings did not retain both references");
+        }
+        context.memory->writeb(first + K_PAGE_SIZE + 37, 0x5a);
+        if (context.memory->readb(second) != 0x5a) {
+            testFail("overlapping native mappings did not share their data");
+        }
+        context.memory->unmapNativeMemory(first, K_PAGE_SIZE * 2);
+        first = 0;
+        if (ramPageUseCount(sharedPage) != 1 || !ramPageIsNative(sharedPage)) {
+            testFail("unmapping one native alias invalidated the remaining alias");
+        }
+        context.memory->writeb(second, 0xa5);
+        if (base[K_PAGE_SIZE + 37] != 0xa5) {
+            testFail("remaining native alias stopped sharing its host storage");
+        }
+    }
+    if (first) context.memory->unmapNativeMemory(first, K_PAGE_SIZE * 2);
+    if (second) context.memory->unmapNativeMemory(second, 128);
+    if (ramPageUseCount(sharedPage) != 0) {
+        testFail("native alias references remained after both mappings were removed");
+    }
+
+    RamPage continuous = ramPageAllocNativeContinuous(base, 2);
+    RamPage alias = ramPageAllocNative(base + K_PAGE_SIZE);
+    RamPage overlappingRange = ramPageAllocNativeContinuous(base + K_PAGE_SIZE, 1);
+    if (ramPageUseCount(alias) != 3) {
+        testFail("overlapping native ranges did not retain the existing page aliases");
+    }
+    ramPageRelease(overlappingRange);
+    ramPageRelease(sharedPage);
+    if (ramPageUseCount(alias) != 1 || !ramPageIsNative(alias)) {
+        testFail("a native range and single-page alias did not retain independent references");
+    }
+    ramPageRelease(alias);
+    ramPageRelease(continuous);
+
+    // Native aliases of emulator-owned RAM must not change who owns the page.
+    RamPage owned = ramPageAlloc();
+    RamPage ownedAlias = ramPageAllocNative(ramPageGet(owned));
+    if (ramPageUseCount(owned) != 2 || ramPageIsNative(owned)) {
+        testFail("a native alias changed emulator-owned RAM ownership");
+    }
+    ramPageRelease(ownedAlias);
+    if (ramPageUseCount(owned) != 1 || ramPageIsNative(owned)) {
+        testFail("releasing a native alias invalidated emulator-owned RAM");
+    }
+    ramPageRelease(owned);
+}
+
 void testRamPageMetadataConcurrentGrowth() {
 #ifdef BOXEDWINE_MULTI_THREADED
     // Grow the RAM table while other threads inspect live pages, as WineD3D

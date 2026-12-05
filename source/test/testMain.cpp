@@ -188,6 +188,7 @@ void testExecutableFixedReplacementPreparationFailurePreservesState();
 void testNativeHeapSmallFreeQueueFailureIsRetryable();
 void testNativeHeapConcurrentAllocFree();
 void testRamPageMetadataConcurrentGrowth();
+void testNativeMemoryOverlappingMappings();
 void testCachedPositionedReadUsesCheckedOffsetAndSeek();
 void testFtruncateBackendLengthBoundaries();
 void testPrivateMappedWriteDoesNotChangePread();
@@ -1282,6 +1283,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testNativeHeapConcurrentAllocFree, "Test native heap concurrent alloc and free", TEST_ENTRY_SERIAL},
     {testRamPageMetadataConcurrentGrowth, "Test RAM page metadata during concurrent growth", TEST_ENTRY_SERIAL},
 #endif
+    {testNativeMemoryOverlappingMappings, "Test overlapping native memory mappings", TEST_ENTRY_SERIAL},
     {testCachedPositionedReadUsesCheckedOffsetAndSeek, "Test cached positioned read uses checked offset and seek", TEST_ENTRY_SERIAL},
     {testFtruncateBackendLengthBoundaries, "Test ftruncate backend length boundaries", TEST_ENTRY_SERIAL},
     {testPrivateMappedWriteDoesNotChangePread, "Test private mapped write does not change pread", TEST_ENTRY_SERIAL},

@@ -912,8 +912,13 @@ RamPage ramPageAllocNative(U8* native) {
     if (((U64)native) & 0xfff) {
         kpanic("ramPageAllocNative must be aligned to a page");
     }
-    refCounts[index].refCount = 1;
-    refCounts[index].isNative = 1;
+    RamInfo& info = refCounts[index];
+    // Different native ranges can share a host page. Preserve live references
+    // and ownership instead of resetting the metadata for an existing alias.
+    if (!info.refCount) {
+        info.isNative = 1;
+    }
+    info.refCount++;
     RamPage result;
     result.value = index;
     return result;
@@ -968,8 +973,11 @@ RamPage ramPageAllocNativeContinuous(U8* native, U32 pageCount) {
     RAM_TYPE ramIndex = ((RAM_TYPE)native) >> K_PAGE_SHIFT;
 
     for (U32 i = 0; i < pageCount; i++) {
-        refCounts[ramIndex + i].refCount = 1;
-        refCounts[ramIndex + i].isNative = 1;
+        RamInfo& info = refCounts[ramIndex + i];
+        if (!info.refCount) {
+            info.isNative = 1;
+        }
+        info.refCount++;
         native += K_PAGE_SIZE;
     }
     RamPage result;
