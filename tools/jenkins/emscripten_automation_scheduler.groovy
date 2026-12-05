@@ -58,6 +58,7 @@ void registerWorker(Map state, String worker, Map resources) {
 
 @NonCPS
 Map claimCase(Map state, String worker) {
+    if (state.cancelled) return [status: 'done']
     def capacity = state.workers[worker]
     if (!capacity) throw new Exception('Worker has not been prepared: ' + worker)
     def eligible = state.pending.findAll { it.nodes.contains(worker) }
@@ -81,6 +82,12 @@ Map claimCase(Map state, String worker) {
     state.running[task.id] = [worker: worker, maxParallelCases: task.maxParallelCases]
     capacity.active++
     return [status: 'run', task: task, estimatedSeconds: estimate(task)]
+}
+
+@NonCPS
+void cancelQueue(Map state) {
+    // Keep unclaimed cases visible for the final coverage check and checkpoints.
+    state.cancelled = true
 }
 
 @NonCPS

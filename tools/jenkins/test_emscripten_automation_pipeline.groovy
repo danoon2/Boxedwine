@@ -78,6 +78,25 @@ assert restored.completed.contains(first.task.id) && !restored.running.containsK
 assert restored.pending.every { !restored.running.containsKey(it.id) }
 println 'PASS: bounded claims, slow-first ordering, immediate refill, eligibility, checkpoint ownership'
 
+// Cancellation stops both busy and idle workers from claiming additional work,
+// survives a controller checkpoint, and retains pending cases for coverage checks.
+def cancelled = scheduler.createQueue(sample, eligible)
+scheduler.registerWorker(cancelled, 'arm', [slots: 2, case_seconds: armHistory])
+scheduler.registerWorker(cancelled, 'mac', [slots: 2])
+def interruptedLease = scheduler.claimCase(cancelled, 'arm')
+def pendingBeforeStop = cancelled.pending.collect { it.id }
+assert pendingBeforeStop.size() == 3
+scheduler.cancelQueue(cancelled)
+bytes = new ByteArrayOutputStream()
+new ObjectOutputStream(bytes).withCloseable { it.writeObject(cancelled) }
+cancelled = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
+assert scheduler.claimCase(cancelled, 'arm').status == 'done'
+assert scheduler.claimCase(cancelled, 'mac').status == 'done'
+assert cancelled.pending.collect { it.id } == pendingBeforeStop
+scheduler.finishCase(cancelled, 'arm', interruptedLease.task.id)
+assert scheduler.claimCase(cancelled, 'arm').status == 'done'
+println 'PASS: cancellation prevents refill across workers and checkpoints'
+
 // A case limit constrains its whole worker, survives checkpoints, and releases
 // after completion without discarding the waiting lanes or affecting peers.
 def limitedManifest = [apps: ['first', 'sensitive', 'next', 'last'], app_settings: [
@@ -134,8 +153,11 @@ println 'PASS: worker case limits, draining, checkpoint persistence, peer progre
 def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets': ['st', 'st'],
                        'invalid unknown targets': ['other'], 'invalid null targets': null,
                        'invalid string targets': 'st']
-(['success', 'app failure', 'restore failure', 'prepare failure', 'user abort', 'selective targets',
+(['success', 'app failure', 'restore failure', 'prepare failure', 'user abort', 'abort with report failure',
+  'shell SIGINT', 'shell SIGTERM', 'selective targets',
   'no eligible worker', 'unavailable required workers'] + invalidSettings.keySet()).each { scenario ->
+    def selectedScenario = System.getProperty('boxedwine.test.pipelineScenario')
+    if (selectedScenario && selectedScenario != scenario) return
     def config = new JsonSlurper().parseText(JsonOutput.toJson(baseManifest))
     boolean invalid = invalidSettings.containsKey(scenario)
     if (scenario == 'selective targets' || invalid) {
@@ -212,12 +234,12 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         },
         echo: { message -> assert message.startsWith('Running ') },
         sh: { argument ->
-            if (argument instanceof Map) {
+            if (argument instanceof Map && argument.returnStdout) {
                 assert argument.returnStdout && argument.script.contains('emscripten_worker_resources.py')
                 return JsonOutput.toJson([slots: capacities[environment.NODE_NAME], cpu_limit: 15, ram_limit: 15,
                                           case_seconds: ['st/abiword': 10, 'st/3dmark2001': 5000]])
             }
-            def command = argument.toString()
+            def command = argument instanceof Map ? argument.script.toString() : argument.toString()
             if (command.contains('make automation')) { assert !dispatched; compileCount++; return }
             assert nodeDepth == 1
             if (command.contains('--prepare-only')) {
@@ -236,35 +258,57 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             assert !runs.contains(key)
             runs << key
             caseWorkers[key] = environment.NODE_NAME
-            if (key == 'mt/daytona') {
-                if (scenario == 'app failure') throw new IOException('Fixture failed app')
-                if (scenario == 'user abort') throw new InterruptedException('Fixture user abort')
+            def shellExit = { int status ->
+                if (argument instanceof Map && argument.returnStatus) return status
+                if (status != 0) throw new IOException("script returned exit code ${status}")
+                return null
             }
+            if (key == 'mt/daytona') {
+                if (scenario == 'app failure') return shellExit(1)
+                if (scenario in ['user abort', 'abort with report failure']) throw new InterruptedException('Fixture user abort')
+                if (scenario == 'shell SIGINT') return shellExit(130)
+                if (scenario == 'shell SIGTERM') return shellExit(143)
+            }
+            return shellExit(0)
         },
         catchError: { options, body ->
             assert options.buildResult == 'FAILURE' && options.stageResult == 'FAILURE' && !options.catchInterruptions
             try { body() } catch (IOException error) { failures++ }
         },
-        error: { message -> throw new IllegalArgumentException(message.toString()) },
-        archiveArtifacts: { options -> archives << options.artifacts.toString() },
+        error: { message -> throw new IOException(message.toString()) },
+        archiveArtifacts: { options ->
+            archives << options.artifacts.toString()
+            if (scenario == 'abort with report failure' && options.artifacts.toString().endsWith('/mt/daytona/**/*')) {
+                throw new IOException('Fixture archive failed during user abort')
+            }
+        },
         junit: { options -> reports << options.testResults.toString() },
     ])
     def pipeline = new GroovyShell(loader, binding).parse(jenkinsfile)
     boolean aborted = false, rejected = false
     try { pipeline.runDistributedEmscriptenAutomation() }
-    catch (InterruptedException error) { assert scenario == 'user abort'; aborted = true }
+    catch (InterruptedException error) {
+        assert scenario in ['user abort', 'abort with report failure']
+        assert error.message == 'Fixture user abort'
+        aborted = true
+    }
     catch (Exception error) {
-        assert invalid || scenario in ['no eligible worker', 'unavailable required workers']
+        assert invalid || scenario in ['no eligible worker', 'unavailable required workers', 'shell SIGINT', 'shell SIGTERM']
         if (invalid) assert error.message.contains('abiword: targets must be a nonempty list of unique')
         if (scenario == 'no eligible worker') assert error.message.contains('no online worker')
         if (scenario == 'unavailable required workers') assert error.message.startsWith('Browser cases were not completed:')
+        if (scenario in ['shell SIGINT', 'shell SIGTERM']) assert error.message.startsWith('Browser automation was interrupted;')
         rejected = true
     }
     assert nodeDepth == 0
     if (invalid || scenario == 'no eligible worker') {
         assert rejected && !dispatched && allocations.isEmpty() && stashes.isEmpty() && runs.isEmpty()
-    } else if (scenario == 'user abort') {
+    } else if (scenario in ['user abort', 'abort with report failure']) {
         assert aborted && allocations.size() < workers.size() && failures == 0
+    } else if (scenario in ['shell SIGINT', 'shell SIGTERM']) {
+        assert rejected && failures == 1 && runs.size() < expected.size()
+        assert runs.last() == 'mt/daytona': 'No slot may claim new work after a terminated shell'
+        assert reports.size() == runs.size()
     } else {
         assert allocations.toSet() == workers as Set
         assert stashes.size() == 5 && stashes['emscripten-app-harness'].contains('emscripten_worker_resources.py')

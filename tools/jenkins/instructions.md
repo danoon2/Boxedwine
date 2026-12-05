@@ -684,6 +684,11 @@ on one worker. Browser profiles, server ports and result directories are isolate
 runtime and prepared assets are read-only during the pool. Target/preparation
 failures mark the build failed while other workers continue; user aborts propagate.
 Pending cases without a surviving compatible worker fail explicitly at the end.
+An interrupted case cancels further queue claims, including when the durable
+shell reports exit 130 or 143 instead of throwing a Pipeline interruption.
+Pending cases remain recorded and the build fails explicitly; they are never
+treated as completed tests. Artifact/reporting errors preserve the original
+interruption so `catchError` cannot turn an abort into another case assignment.
 
 To keep ARM's three slots useful for lighter work, Daytona, Movies, Diablo II,
 Links2003, Monkey Island, MechWarrior3, Force Commander, Descent3 and 3DMark05

@@ -285,6 +285,7 @@ void runDistributedEmscriptenAutomation() {
                                             catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
                                                 echo "Running ${task.id} on ${worker}, estimated ${lease.estimatedSeconds} seconds"
                                                 dir(results) { deleteDir() }
+                                                def interruption = null
                                                 try {
                                                     withEnv([
                                                         "BOXEDWINE_AUTOMATION_TARGET=${task.target}",
@@ -292,7 +293,7 @@ void runDistributedEmscriptenAutomation() {
                                                         "BOXEDWINE_AUTOMATION_OUTPUT=${results}"
                                                     ]) {
                                                         timeout(time: 150, unit: 'MINUTES') {
-                                                            sh '''#!/bin/bash
+                                                            def status = sh(returnStatus: true, script: '''#!/bin/bash
                                                                 set -euo pipefail
                                                                 source tools/jenkins/opengl-automation-env.sh
                                                                 python3 tools/jenkins/run_emscripten_automation.py \
@@ -301,12 +302,29 @@ void runDistributedEmscriptenAutomation() {
                                                                     --target "$BOXEDWINE_AUTOMATION_TARGET" \
                                                                     --app "$BOXEDWINE_AUTOMATION_APP" \
                                                                     --output "$BOXEDWINE_AUTOMATION_OUTPUT"
-                                                            '''
+                                                            ''')
+                                                            // A stopped durable shell can report its signal exit
+                                                            // instead of throwing Pipeline's interruption exception.
+                                                            if (status == 130 || status == 143) {
+                                                                scheduler.cancelQueue(queue)
+                                                                error("Browser automation interrupted (exit ${status})")
+                                                            }
+                                                            if (status != 0) error("Browser automation failed (exit ${status})")
                                                         }
                                                     }
+                                                } catch (InterruptedException stopped) {
+                                                    interruption = stopped
+                                                    scheduler.cancelQueue(queue)
+                                                    throw stopped
                                                 } finally {
-                                                    archiveArtifacts artifacts: "${results}/**/*", allowEmptyArchive: true
-                                                    junit testResults: "${results}/junit.xml", allowEmptyResults: true
+                                                    try {
+                                                        archiveArtifacts artifacts: "${results}/**/*", allowEmptyArchive: true
+                                                        junit testResults: "${results}/junit.xml", allowEmptyResults: true
+                                                    } catch (Exception reportFailure) {
+                                                        // Keep an abort from becoming a catchable reporting error.
+                                                        if (interruption != null) throw interruption
+                                                        throw reportFailure
+                                                    }
                                                 }
                                             }
                                         }
@@ -323,6 +341,7 @@ void runDistributedEmscriptenAutomation() {
         }
     }
     parallel workers
+    if (queue.cancelled) error('Browser automation was interrupted; remaining cases were not started')
     // A worker setup failure must not silently drop tests restricted to it.
     if (queue.pending || queue.running) {
         error("Browser cases were not completed: ${queue.pending.collect { it.id } + queue.running.keySet()}")
