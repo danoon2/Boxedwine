@@ -33,6 +33,31 @@ indexed-draw and DirectDraw RGB10 corrections from the branch review. The
 controls, and verification that the hosted ZIP matches the tested candidate.
 The full v39 graphics matrix has not been rerun against v41.
 
+## Device-reset lighting regression
+
+[`d3d9_light_reset_probe.c`](tests/d3d9_light_reset_probe.c) fills all active light
+slots, resets the device, and renders newly defined, disabled and re-enabled
+lights. Five cycles check 25 pixels against fixed expected colors. The probe
+uses an invisible, non-activating window and no game files. Build its x86 EXE
+from a Visual Studio x86 tools prompt with:
+
+```bat
+cl /O2 /MT d3d9_light_reset_probe.c d3d9.lib user32.lib
+```
+
+Windows passes all 25 checks. Wine 11 stateblock cleanup freed the light tree
+without clearing its active-slot pointers, preventing new lights from acquiring
+slots after Reset and allowing reads from freed light objects. The
+[shared Wine fix](../../buildWine/patches/wine11_wined3d_reset_lights.patch)
+clears those slots, matching the existing command-stream state cleanup.
+[Source series v62](webgl-test-divergences-v62.json) also applies it to WebGL.
+It adds no application-specific behavior or graphics-test exceptions.
+
+Focused comparison runs reproduce 14 failures without the fix and pass all
+25 checks with it on native Win32/Win64 and ST, MT, JIT and MT JIT on Linux x64,
+Linux ARM64 and Mac ARM64. These component tests do not qualify a packaged
+filesystem or establish the cause of every application rendering failure.
+
 ## DirectDraw vertex-buffer lifetime regression
 
 Links 2003 Quick Start faults at `LinksMMIII.exe + 0x66c4c` after loading

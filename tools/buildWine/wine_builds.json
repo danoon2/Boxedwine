@@ -602,6 +602,14 @@
       },
       "apply_patch": "wine11_wined3d_named_ffp_material.patch",
       "reason": "Name the fixed-function GLSL material type so Intel OpenGL retains emissive and shininess uniforms, preserving material colors and specular power"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_wined3d_reset_lights.patch",
+      "reason": "Clear active light slots when freeing stateblock lights so device reset cannot retain dangling pointers or prevent newly enabled lights from rendering"
     }
   ]
 }

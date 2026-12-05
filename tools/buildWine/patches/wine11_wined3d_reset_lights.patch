@@ -1,0 +1,27 @@
+From: Boxedwine developers
+Subject: wined3d: Clear active light slots when cleaning up stateblock state.
+
+Device Reset reuses the primary stateblock's separate light_state. Its tree
+entries are freed, but the active light slots still point to those entries.
+New lights then find occupied slots, and fixed-function constants can read
+freed objects. Clear the slots as state_cleanup already does for CS state.
+
+The standalone d3d9_light_reset_probe renders all active lights before Reset,
+then verifies new, disabled and re-enabled lights after five resets. Windows
+passes all 25 checks; the previous Wine 11 build fails 14 checks.
+
+diff --git a/dlls/wined3d/stateblock.c b/dlls/wined3d/stateblock.c
+--- a/dlls/wined3d/stateblock.c
++++ b/dlls/wined3d/stateblock.c
+@@ -654,6 +654,11 @@ static void wined3d_stateblock_state_cleanup(struct wined3d_stateblock_state *state)
+         }
+     }
+ 
++    for (i = 0; i < WINED3D_MAX_ACTIVE_LIGHTS; ++i)
++    {
++        state->light_state->lights[i] = NULL;
++    }
++
+     RB_FOR_EACH_ENTRY_DESTRUCTOR(light, cursor, &state->light_state->lights_tree, struct wined3d_light_info, entry)
+     {
+         if (light->changed)
