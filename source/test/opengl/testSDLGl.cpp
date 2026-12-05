@@ -15,6 +15,82 @@
 #include "../../../platform/sdl/sdlcallback.h"
 #include <thread>
 #include "../../x11/x11.h"
+#include "knativesystem.h"
+
+void testSDLGlConcurrentInitialization() {
+    extern U32 sdlCustomEvent;
+    extern std::atomic<int> platformThreadCount;
+    extern std::function<KOpenGLPtr()> testOpenGLFactory;
+    extern bool doMainLoop();
+    if (platformThreadCount || KNativeSystem::getOpenGL(true)) {
+        testFail("GL initialization test requires an idle native backend");
+        return;
+    }
+    if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) {
+        testFail("Could not initialize SDL callback events: %s", SDL_GetError());
+        return;
+    }
+    if (!sdlCustomEvent) sdlCustomEvent = SDL_RegisterEvents(1);
+
+    constexpr int callers = 8;
+    std::atomic<int> ready{0}, completed{0}, creates{0}, wrongThread{0};
+    std::atomic<bool> start{false}, publishedEarly{false};
+    KOpenGLPtr results[callers], uiResult;
+    testOpenGLFactory = [&]() -> KOpenGLPtr {
+        ++creates;
+        if (!isMainthread()) ++wrongThread;
+        if (KNativeSystem::getOpenGL(true)) publishedEarly = true;
+        return std::make_shared<KOpenGLSdl>();
+    };
+    std::vector<std::thread> workers;
+    for (int i = 0; i < callers; ++i) {
+        workers.emplace_back([&, i]() {
+            ++ready;
+            while (!start) std::this_thread::yield();
+            results[i] = KNativeSystem::getOpenGL();
+            ++completed;
+        });
+    }
+    while (ready != callers) std::this_thread::yield();
+    start = true;
+    int queued = 0;
+    // Use a separate UI thread so the test runner's thread-local role is not
+    // changed. With no guest threads, doMainLoop just establishes that role.
+    std::thread ui([&]() {
+        doMainLoop();
+        SDL_Event events[callers] = {};
+        U32 begin = SDL_GetTicks();
+        while (queued < callers && completed != callers) {
+            if (SDL_PeepEvents(&events[queued], 1, SDL_GETEVENT, sdlCustomEvent, sdlCustomEvent) == 1) {
+                ++queued;
+            } else {
+                SDL_Delay(1);
+            }
+            if (SDL_GetTicks() - begin > 5000) {
+                kpanic("Concurrent GL requests did not reach the UI thread");
+            }
+        }
+        // An ordinary UI event can request GL while guest requests are queued.
+        // It must not wait on a lock held by one of those guest threads.
+        uiResult = KNativeSystem::getOpenGL();
+        for (int i = 0; i < queued; ++i) {
+            static_cast<SdlCallback*>(events[i].user.data1)->run();
+        }
+    });
+    ui.join();
+    for (auto& worker : workers) worker.join();
+    bool sameBackend = uiResult != nullptr;
+    for (auto& result : results) sameBackend &= result == uiResult;
+    bool passed = queued == callers && creates == 1 && wrongThread == 0 &&
+        !publishedEarly && sameBackend && KNativeSystem::getOpenGL(true) == uiResult;
+    testOpenGLFactory = nullptr;
+    KNativeSystem::shutdown();
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+    if (!passed) {
+        testFail("GL bootstrap: queued=%d creates=%d wrongThread=%d publishedEarly=%d sameBackend=%d",
+            queued, creates.load(), wrongThread.load(), (int)publishedEarly.load(), (int)sameBackend);
+    }
+}
 
 void testSDLGlWindowRemovalLockOrder() {
     extern U32 sdlCustomEvent;

@@ -96,6 +96,7 @@ void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
+void testSDLGlConcurrentInitialization();
 #endif
 void testWaitPidPublicationLockOrder();
 void testProcessSignalWakesSigwaitMask();
@@ -1181,6 +1182,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11PointerGrabOwnership, "Test X11 pointer grab ownership across clients"},
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
+    {testSDLGlConcurrentInitialization, "Test SDL GL concurrent initialization", TEST_ENTRY_SERIAL},
 #endif
     {testWaitPidPublicationLockOrder, "Test waitpid process publication lock order", TEST_ENTRY_SERIAL},
     {testProcessSignalWakesSigwaitMask, "Test process signal wakes sigwait mask"},

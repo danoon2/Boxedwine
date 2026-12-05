@@ -1785,7 +1785,6 @@ static void initSdlOpenGL() {
     if (KSystem::openglLib.length()) {
         openGL = KSystem::openglLib.c_str();
     }
-#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
     // -novideo starts SDL with events only. Wine 11 resolves its GL dispatch
     // table before creating a drawable, so SDL's later implicit video init in
     // SDL_CreateWindow is too late: it would leave every core pgl entry null.
@@ -1804,9 +1803,6 @@ static void initSdlOpenGL() {
             kpanic_fmt("Could not load SDL OpenGL library: %s", SDL_GetError());
         }
         });
-#else
-    SDL_GL_LoadLibrary(openGL);
-#endif
     
 #include "../glfunctions.h"
 

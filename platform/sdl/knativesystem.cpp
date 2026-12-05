@@ -68,6 +68,11 @@ static KNativeScreenSDLPtr screen;
 static KOpenGLPtr opengl;
 static KVulkanPtr vulkan;
 
+#ifdef __TEST
+// Exercise backend publication without loading a host graphics driver.
+std::function<KOpenGLPtr()> testOpenGLFactory;
+#endif
+
 bool KNativeSystem::init(VideoOption videoOption, bool allowAudio) {
     U32 flags = SDL_INIT_EVENTS;
 
@@ -134,8 +139,9 @@ void KNativeSystem::tick() {
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED)
     return;
 #endif
-    if (opengl && opengl->getLastUpdateTime() + 100 < screen->getLastUpdateTime()) {
-        opengl->hideCurrentWindow();
+    auto gl = getOpenGL(true);
+    if (gl && gl->getLastUpdateTime() + 100 < screen->getLastUpdateTime()) {
+        gl->hideCurrentWindow();
     }
 }
 
@@ -153,30 +159,49 @@ void KNativeSystem::warpMouse(S32 x, S32 y) {
     }
 #endif
     if (vulkan && vulkan->warpMouse(x, y)) return;
-    if (!opengl || screen->isVisible()) {
+    auto gl = getOpenGL(true);
+    if (!gl || screen->isVisible()) {
         screen->warpMouse(x, y);
     } else {
-        opengl->warpMouse(x, y);
+        gl->warpMouse(x, y);
     }    
 }
 
 KOpenGLPtr KNativeSystem::getOpenGL(bool existingOnly) {
-    if (existingOnly && !opengl) return nullptr;
-    if (!opengl) {
+    KOpenGLPtr result = std::atomic_load(&opengl);
+    if (result || existingOnly) return result;
+
+    // SDL video/GL initialization belongs to the UI thread. Guest threads can
+    // query GL simultaneously, so recheck there and publish only after all GL
+    // entry points are ready. A mutex held across UI dispatch would deadlock
+    // when the UI itself asks for the backend while servicing another event.
+    KOpenGLPtr* resultPtr = &result;
+    DISPATCH_MAIN_THREAD_BLOCK_BEGIN
+        *resultPtr = std::atomic_load(&opengl);
+        if (!*resultPtr) {
+#ifdef __TEST
+            if (testOpenGLFactory) {
+                *resultPtr = testOpenGLFactory();
+            } else
+#endif
+            {
 #ifdef BOXEDWINE_OPENGL_OSMESA
-        if (KSystem::openglLib == "osmesa") {
-            opengl = OsMesaGL::create();
-            return opengl;
-        }
+                if (KSystem::openglLib == "osmesa") {
+                    *resultPtr = OsMesaGL::create();
+                } else
 #endif
+                {
 #ifdef BOXEDWINE_OPENGL_SDL
-        opengl = SDLGL::create();
-        return opengl;
+                    *resultPtr = SDLGL::create();
 #else
-        klog("Failed to load OpenGL, will probably crash");
+                    klog("Failed to load OpenGL, will probably crash");
 #endif
-    }
-    return opengl;
+                }
+            }
+            std::atomic_store(&opengl, *resultPtr);
+        }
+    DISPATCH_MAIN_THREAD_BLOCK_END
+    return result;
 }
 
 KVulkanPtr KNativeSystem::getVulkan() {
@@ -195,8 +220,8 @@ void KNativeSystem::changeScreenSize(U32 cx, U32 cy) {
 void KNativeSystem::moveWindow(const XWindowPtr& wnd) {
     // Wine can resize an EGL drawable before its first swap makes it visible.
     // The backend checks whether this X window has an existing GL window.
-    if (opengl) {
-        opengl->glResizeWindow(wnd);
+    if (auto gl = getOpenGL(true)) {
+        gl->glResizeWindow(wnd);
     }
     if (vulkan) vulkan->resizeWindow(wnd);
 }
@@ -205,6 +230,7 @@ void KNativeSystem::showWindow(const XWindowPtr & wnd, bool bShow) {
     if (vulkan) vulkan->showWindow(wnd, bShow);
 #if defined(__EMSCRIPTEN__)
     if (bShow && screen) {
+        auto gl = getOpenGL(true);
         if (wnd && wnd->isOpenGL) {
 #ifdef BOXEDWINE_MULTI_THREADED
             screen->showWindow(false);
@@ -215,12 +241,12 @@ void KNativeSystem::showWindow(const XWindowPtr & wnd, bool bShow) {
         // WineD3D can map the non-GL parent window after the GL drawable is
         // active. In the single-threaded build that software window shares the
         // browser canvas stack, so showing it can cover the real GL frame.
-        if (opengl && opengl->isActive() && !screen->isVisible() && wnd) {
+        if (gl && gl->isActive() && !screen->isVisible() && wnd) {
             return;
         }
 #endif
-        if (opengl) {
-            opengl->hideCurrentWindow();
+        if (gl) {
+            gl->hideCurrentWindow();
         }
         screen->showWindow(true);
     }
@@ -241,7 +267,7 @@ void KNativeSystem::shutdown() {
 #endif
     vulkan = nullptr;
     screen = nullptr;
-    opengl = nullptr;
+    std::atomic_store(&opengl, KOpenGLPtr());
 }
 
 void KNativeSystem::scheduledNewThread(KThread* thread) {
