@@ -824,6 +824,7 @@ python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -
 python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
 node --test tools/jenkins/test_emscripten_automation_client.mjs
 groovy tools/jenkins/test_emscripten_automation_pipeline.groovy
+groovy tools/jenkins/test_cinebench_pipeline.groovy
 ```
 
 # Browser unit-test shutdown
@@ -2349,6 +2350,11 @@ uses the existing display and authority when supplied, otherwise the desktop's
 `:0`, `~/.Xauthority` or single KDE `xauth_*` file. The browser command enables
 hardware ANGLE only for OpenGL apps on Linux. Store large qualification caches
 on disk: Fedora's memory-backed `/tmp` also enforces a per-user quota.
+
+The separate Linux Cinebench commands also source this helper. `-novideo`
+suppresses presentation, but Wine can still query GL capabilities during
+startup, which initializes SDL video. Each benchmark uses `-attempts 1` and a
+single Pipeline invocation; a failed run or invalid score fails the stage.
 
 Native Linux automation defaults SDL to the qualified X11/XWayland backend;
 an explicit `SDL_VIDEODRIVER` override is preserved. Build 18's ARM Linux agent
