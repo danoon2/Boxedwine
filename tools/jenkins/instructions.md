@@ -10,11 +10,20 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation81.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation81.zip` from `/automation` on that
+The current app archive is `automation85.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation85.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
-The browser manifest pins its size and SHA-256. The Wine filesystem remains on
-its existing filesystem54 URL; no automation81 archive was uploaded to boxedwine.org.
+The browser manifest pins its size and SHA-256. Both automation paths use
+filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
+Its exact manifest, source bundle, build records and qualification receipts are
+in the same LAN directory. This CI candidate includes the general Wine light
+state cleanup fix used after a Direct3D device reset. Public filesystem defaults
+and UI catalogs remain on filesystem54 until a separate public release.
+
+Background checks launched from Windows must use Windows OpenSSH (`ssh.exe`
+and `scp.exe`), with `subprocess.CREATE_NO_WINDOW` for Python subprocesses.
+Repeated WSL startup can let WSLg steal desktop focus. Do not start WSL for
+polling or transfers, or change WSLg settings to work around polling.
 
 Browser app automation pins the native app bundle in `emscripten-automation.json`
 and uses the same full Wine filesystem pin as native automation. The full root
@@ -32,19 +41,22 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation81: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation85: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation81 covers 57 functional native apps plus the separate Cinebench suite.
+Automation85 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
-remain in force. Full Jenkins qualification of the combined new assets and
-filesystem54 follows these pins; configuration coverage alone is not a runtime
-pass. Historical native receipts verify 26 of the five new demos' 30 worker
-configurations, with one capability exclusion and three pending worker checks.
+remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
+a captured Mac 3DMark03 renderer profile; it preserves the original game files
+and screenshot gates. Packaged full/web filesystem probes passed 700 pixel
+checks across all browser workers and both Windows runtimes, and fresh Steel
+Soldiers runs passed against both archives. These focused checks do not replace
+full Jenkins qualification. Existing game startup and installer flakes remain
+recorded; no new test exclusions or whole-case retries were added.
 
 The shared archive is larger than 4 GiB and requires ZIP64 support. Jenkins uses
 Info-ZIP with ZIP64 support on Linux/Mac and Windows' bsdtar; the Windows wget
