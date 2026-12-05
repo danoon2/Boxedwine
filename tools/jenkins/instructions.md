@@ -635,6 +635,15 @@ There is no subtraction from the RAM limit. The current machines report 15 slots
 on Linux x64, 3 on Linux ARM64 and 6 on Mac. These are initial concurrency limits,
 not measurements of each browser's actual peak memory consumption.
 
+An app can further limit concurrency for a sensitive target with
+`max_parallel_cases`, for example `{"st": 4}`. This counts all browser cases
+on that worker, including the constrained case itself. The dispatcher lets
+existing work drain before starting that case and retains the lower limit until
+it finishes. Other workers keep their own capacity. Waiting lanes use Jenkins's
+quiet `waitUntil` step and refill when capacity becomes available; the CPU/RAM
+limit still applies to workers with fewer slots. Movies ST uses this setting
+to limit competing browser work while it loads the studio.
+
 Each worker restores all runtimes and prepares its shared asset cache once,
 before starting its slots. A free slot atomically claims the slowest eligible
 pending case from `emscripten_automation_scheduler.groovy`. It immediately
@@ -4476,3 +4485,52 @@ pinned size and SHA-256. Full combined runtime validation is
 the next Jenkins run. Build 56's additional browser 3DMark2001 and F-22 MT JIT
 failures are retained for follow-up; these targeted fixes do not establish
 their resolution.
+
+### Build 59 follow-up: 3DMark2001 references and Movies contention
+
+Browser 3DMark2001 now selects `webgl-linux-x64` on Linux x86_64 and
+`webgl-metal` on macOS ARM64. Each new profile copies the existing `webgl`
+recording and changes only `quality1.png`, `quality3.png`, and `quality4.png`.
+Full generated frames and the exact original-sized crops were reviewed before
+acceptance. Scene geometry and materials match; the differences are small
+renderer-specific pixel groups. All actions, crop dimensions, thresholds,
+quality2, original application files, and existing profiles are preserved.
+Fresh installs and playback passed all 18 ordered checkpoints in ST, MT, JIT,
+and MTJIT on both workers, using build 59's frozen runtimes and original
+harness. Every phase exited 111 on its first attempt without browser or sync
+errors. The independent audit and raw evidence are retained under
+`tmp/catalog-automation/qualification74/fixes120`.
+
+Movies ST passed twice alone on Linux x64 in 271.36 and 307.03 seconds with
+inputs identical to build 59. A control starting 15 cases passed in 779.17
+seconds as its cohort drained; it did not reproduce the timeout. Build 59
+had sustained 13-15 active cases during all three failed attempts. This
+supports contention as a contributor, without proving the stall's cause.
+The manifest therefore limits the worker to four browser cases while Movies
+ST runs. Other targets and workers retain their CPU/RAM capacity, and the
+normal limit returns after the constrained case finishes. Jenkins still
+reserves one executor per machine.
+
+Two fresh capped ST trials passed on each worker alongside MT and a two-lane
+3DMark2001 pool: Linux 399.21/320.43 seconds, Mac 389.89/328.03 seconds.
+All eight ordered Movies checkpoints and the MT companions passed on the
+first attempt, with unchanged recordings and deadlines. An earlier Mac
+transport interruption is retained separately and excluded from these trials.
+The dispatcher tests cover draining, checkpoint persistence, independent
+worker progress, capacity restoration, and invalid limits. All 15 pipeline
+scenarios pass both standalone and under Jenkins's default sandbox; the old
+dispatcher fails the new concurrency regression test.
+
+Automation82 packages the two new profiles as 38 additional members and
+preserves all 14,777 automation81 members, moving its validation report into
+provenance. Vantage remains excluded. It is served from
+`http://192.168.48.93/automation/automation82.zip`, with 4,234,460,731 bytes and
+SHA-256 `5a5202ca41f2b160dacde07e927e82d7a69ba47cb67e9649068eca4f4e303ef9`.
+Full preparation and cache verification pass for 51 browser apps/202 cases;
+all 2,723 screenshot references resolve. The prepared 3DMark2001 overlay
+contains every qualified Linux and Mac member unchanged, and all other app
+overlays match automation81. Profile selection, Windows bsdtar and WSL
+Info-ZIP extraction, the complete HTTP download checksum, and range/sidecar
+checks from all five workers pass. Release evidence is retained under
+`tmp/catalog-automation/release82-draft`. The new combined Jenkins run remains
+pending; the scoped qualification above does not claim a complete CI pass.

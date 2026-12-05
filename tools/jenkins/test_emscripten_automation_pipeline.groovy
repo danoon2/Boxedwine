@@ -78,6 +78,59 @@ assert restored.completed.contains(first.task.id) && !restored.running.containsK
 assert restored.pending.every { !restored.running.containsKey(it.id) }
 println 'PASS: bounded claims, slow-first ordering, immediate refill, eligibility, checkpoint ownership'
 
+// A case limit constrains its whole worker, survives checkpoints, and releases
+// after completion without discarding the waiting lanes or affecting peers.
+def limitedManifest = [apps: ['first', 'sensitive', 'next', 'last'], app_settings: [
+    first: [targets: ['st']], sensitive: [targets: ['st'], max_parallel_cases: [st: 2]],
+    next: [targets: ['st']], last: [targets: ['st']]]]
+def limitedNodes = limitedManifest.apps.collectEntries { [(it): ['one', 'two']] }
+def limited = scheduler.createQueue(limitedManifest, limitedNodes)
+scheduler.registerWorker(limited, 'one', [slots: 4, case_seconds: ['st/first': 400, 'st/sensitive': 300, 'st/next': 200, 'st/last': 100]])
+scheduler.registerWorker(limited, 'two', [slots: 1])
+assert scheduler.claimCase(limited, 'one').task.id == 'st/first'
+assert scheduler.claimCase(limited, 'one').task.id == 'st/sensitive'
+assert scheduler.claimCase(limited, 'one').status == 'wait'
+assert limited.pending.size() == 2 && limited.running.size() == 2
+bytes = new ByteArrayOutputStream()
+new ObjectOutputStream(bytes).withCloseable { it.writeObject(limited) }
+limited = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
+assert scheduler.claimCase(limited, 'one').status == 'wait'
+assert scheduler.claimCase(limited, 'two').task.id == 'st/next'
+scheduler.finishCase(limited, 'one', 'st/sensitive')
+assert scheduler.claimCase(limited, 'one').task.id == 'st/last'
+
+// A lower limit waits for existing work to drain before starting, and a worker
+// smaller than the configured limit still cannot exceed its physical capacity.
+limitedManifest.app_settings.sensitive.max_parallel_cases.st = 1
+limited = scheduler.createQueue(limitedManifest, limitedNodes)
+scheduler.registerWorker(limited, 'one', [slots: 4, case_seconds: ['st/first': 400, 'st/sensitive': 300, 'st/next': 200, 'st/last': 100]])
+assert scheduler.claimCase(limited, 'one').task.id == 'st/first'
+assert scheduler.claimCase(limited, 'one').status == 'wait'
+scheduler.finishCase(limited, 'one', 'st/first')
+assert scheduler.claimCase(limited, 'one').task.id == 'st/sensitive'
+assert scheduler.claimCase(limited, 'one').status == 'wait'
+scheduler.finishCase(limited, 'one', 'st/sensitive')
+assert scheduler.claimCase(limited, 'one').status == 'run'
+limitedManifest.app_settings.sensitive.max_parallel_cases.st = 2
+limited = scheduler.createQueue(limitedManifest, limitedNodes)
+scheduler.registerWorker(limited, 'one', [slots: 1, case_seconds: ['st/sensitive': 1000]])
+assert scheduler.claimCase(limited, 'one').task.id == 'st/sensitive'
+try { scheduler.claimCase(limited, 'one'); assert false } catch (Exception expected) {
+    assert expected.message.startsWith('Browser capacity exceeded:')
+}
+['bad type': 'st', 'null map': null, 'unknown target': [other: 1],
+ 'disabled target': [jit: 1], 'zero': [st: 0], 'negative': [st: -1],
+ 'fractional': [st: 1.5], 'boolean': [st: true], 'text': [st: '4']].each { name, value ->
+    limitedManifest.app_settings.sensitive.max_parallel_cases = value
+    try {
+        scheduler.createQueue(limitedManifest, limitedNodes)
+        assert false: name
+    } catch (Exception expected) {
+        assert expected.message.contains('max_parallel_cases must map enabled targets to positive integers')
+    }
+}
+println 'PASS: worker case limits, draining, checkpoint persistence, peer progress, release, validation'
+
 def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets': ['st', 'st'],
                        'invalid unknown targets': ['other'], 'invalid null targets': null,
                        'invalid string targets': 'st']
@@ -153,6 +206,10 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             try { body() } finally { environment.clear(); environment.putAll(before) }
         },
         timeout: { options, body -> assert nodeDepth == 1; body() },
+        waitUntil: { options, body ->
+            assert nodeDepth == 1 && options.quiet && options.initialRecurrencePeriod == 1000
+            assert body() // Serial integration has no outstanding peer leases.
+        },
         echo: { message -> assert message.startsWith('Running ') },
         sh: { argument ->
             if (argument instanceof Map) {

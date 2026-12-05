@@ -23,9 +23,16 @@ Map createQueue(Map manifest, Map eligibleNodes) {
         if (!eligibleNodes[app]) {
             throw new Exception("${app}: no online worker matches its agent label")
         }
+        def limits = settings.containsKey('max_parallel_cases') ? settings.max_parallel_cases : [:]
+        if (!(limits instanceof Map) || limits.any { target, limit ->
+                !requested.contains(target) || !(limit instanceof Number) ||
+                limit <= 0 || limit != limit.intValue() }) {
+            throw new Exception("${app}: max_parallel_cases must map enabled targets to positive integers")
+        }
         targets.findAll { requested.contains(it) }.each { target ->
             pending.add([id: "${target}/${app}".toString(), app: app, target: target,
                          nodes: new ArrayList(eligibleNodes[app]),
+                         maxParallelCases: limits[target],
                          fallbackSeconds: (settings.timeout ?: 900) as double])
         }
     }
@@ -61,8 +68,17 @@ Map claimCase(Map state, String worker) {
     def estimate = { task -> capacity.estimates[task.id] ?: state.estimates[task.id] ?: task.fallbackSeconds }
     eligible.sort { a, b -> (estimate(b) <=> estimate(a)) ?: (a.id <=> b.id) }
     def task = eligible[0]
+    int limit = Math.min(capacity.slots as int, (task.maxParallelCases ?: capacity.slots) as int)
+    state.running.each { id, lease ->
+        if (lease.worker == worker && lease.maxParallelCases) {
+            limit = Math.min(limit, lease.maxParallelCases as int)
+        }
+    }
+    // Drain enough work for a sensitive case, and keep its limit until it exits.
+    // Waiting lanes retain their executor reservation and can refill afterward.
+    if (capacity.active >= limit) return [status: 'wait']
     state.pending.remove(task)
-    state.running[task.id] = [worker: worker]
+    state.running[task.id] = [worker: worker, maxParallelCases: task.maxParallelCases]
     capacity.active++
     return [status: 'run', task: task, estimatedSeconds: estimate(task)]
 }

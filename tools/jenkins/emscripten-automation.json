@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "http://192.168.48.93/automation/automation81.zip",
-    "size": 4233863888,
-    "sha256": "11c2ce015528e3825c9c2d8cb98f5681654df678a4ea6a59cab47496d3b6efad"
+    "url": "http://192.168.48.93/automation/automation82.zip",
+    "size": 4234460731,
+    "sha256": "5a5202ca41f2b160dacde07e927e82d7a69ba47cb67e9649068eca4f4e303ef9"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [
@@ -31,6 +31,9 @@
       "graphics": "opengl",
       "overlay": "files/game.zip",
       "timeout": 1800,
+      "max_parallel_cases": {
+        "st": 4
+      },
       "profiles": {
         "linux-x86_64": "webgl-intel",
         "linux-aarch64": "webgl-metal-agx",
@@ -133,7 +136,9 @@
       "profiles": {
         "win32": "webgl",
         "linux": "webgl",
-        "darwin": "webgl"
+        "darwin": "webgl",
+        "linux-x86_64": "webgl-linux-x64",
+        "darwin-arm64": "webgl-metal"
       }
     },
     "3dmark03": {

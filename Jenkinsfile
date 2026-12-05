@@ -272,7 +272,11 @@ void runDistributedEmscriptenAutomation() {
                             def slotIndex = slot
                             slots["${worker} browser ${slotIndex + 1}".toString()] = {
                                 while (true) {
-                                    def lease = scheduler.claimCase(queue, worker)
+                                    def lease
+                                    waitUntil(initialRecurrencePeriod: 1000, quiet: true) {
+                                        lease = scheduler.claimCase(queue, worker)
+                                        return lease.status != 'wait'
+                                    }
                                     if (lease.status == 'done') break
                                     def task = lease.task
                                     def results = "project/emscripten/automation-results/${env.BUILD_NUMBER}/${task.target}/${task.app}".toString()
@@ -807,9 +811,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation81.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation82.zip
                                 rm -rf automation
-                                unzip automation81.zip
+                                unzip automation82.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -843,9 +847,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation81.zip http://192.168.48.93/automation/automation81.zip --output automation81.zip
+                                curl -z automation82.zip http://192.168.48.93/automation/automation82.zip --output automation82.zip
                                 rm -rf automation
-                                unzip automation81.zip
+                                unzip automation82.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -883,9 +887,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation81.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation82.zip
                                 rm -rf automation
-                                unzip automation81.zip
+                                unzip automation82.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -919,8 +923,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation81.zip
-                            tar -xf automation81.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation82.zip
+                            tar -xf automation82.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -961,8 +965,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation81.zip
-                            tar -xf automation81.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation82.zip
+                            tar -xf automation82.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
