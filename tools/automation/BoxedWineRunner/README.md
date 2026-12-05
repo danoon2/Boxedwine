@@ -14,6 +14,11 @@ Jenkins builds and tests this JAR from the current checkout, then distributes it
 to the native automation workers over the JAR bundled in the asset archive.
 Recordings and screenshot references come directly from the asset bundle.
 
+Pass `-attempts 1` before the filesystem argument to run each case once and
+retain any failed attempt as a failure. The default for local runs is three
+total attempts. Jenkins uses one attempt for both native and browser demo cases
+(the browser runner's existing `--retries 1` option counts total attempts).
+
 Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
 native runner for that app's complete install/play sequence and any retries.
 Other apps retain their usual concurrency. The option accepts comma-separated

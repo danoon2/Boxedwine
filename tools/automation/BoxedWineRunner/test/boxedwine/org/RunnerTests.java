@@ -130,6 +130,21 @@ public class RunnerTests {
         String output = run(missing, jar, missing.resolve("nonexistent"), 1);
         check(output.contains("FAILED app"), "missing executable was not reported");
         check(output.split("RETRY  app", -1).length == 3, "expected three attempts");
+
+        Path single = fixture(root, "single-attempt");
+        output = run(single, jar, single.resolve("nonexistent"), 1, "-attempts", "1");
+        check(output.contains("FAILED app") && !output.contains("RETRY  app"), "single attempt hid the failure or retried");
+        try (Stream<Path> runs = Files.list(single.resolve("automation-results"))) {
+            Path appResults = runs.findFirst().get().resolve("app");
+            check(Files.isRegularFile(appResults.resolve("attempt-1/play/result.properties")), "single attempt lost diagnostics");
+            try (Stream<Path> attempts = Files.list(appResults)) {
+                check(attempts.count() == 1, "single attempt created retry diagnostics");
+            }
+        }
+        for (String invalid : Arrays.asList("0", "-1", "invalid", "2147483648")) {
+            output = run(single, jar, single.resolve("nonexistent"), 1, "-attempts", invalid);
+            check(output.contains("Invalid attempt count"), "invalid attempt count accepted: " + invalid);
+        }
         if (File.separatorChar != '/') return;
 
         // An unchecked Files.copy failure previously disappeared in an ignored Future.
@@ -193,6 +208,11 @@ public class RunnerTests {
                 "touch tried", "echo 'first attempt fault'", "echo crop > failed.bmp",
                 "echo desktop > failed-screen.bmp", "exit 2", "fi", "echo 'script: success'", "exit 111"),
                 StandardCharsets.UTF_8);
+        Path noRecovery = fixture(root, "retry-disabled");
+        output = run(noRecovery, jar, executable, 1, "-attempts", "1");
+        check(output.contains("first attempt fault") && output.contains("FAILED app")
+                && !output.contains("RETRY  app") && !output.contains("OK     app"),
+                "single attempt recovered a deliberately flaky child");
         output = run(recovered, jar, executable, 0);
         Path diagnostics;
         try (Stream<Path> runs = Files.list(recovered.resolve("automation-results"))) {

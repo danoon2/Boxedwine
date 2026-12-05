@@ -50,6 +50,7 @@ public class Main {
     static boolean verbose = false;
     static String perfName = "Performance";
     static String graphicsProfile = "native-nvidia";
+    static int maxAttempts = 3;
     static Set<String> exclusiveTests = new HashSet<>();
     static volatile boolean atleastOneFailed = false;
     static Path resultsDirectory;
@@ -494,7 +495,7 @@ public class Main {
 
     public static void runTest(String name) {
         Results results = null;
-        for (int i=0;i<3;i++) {
+        for (int i=0;i<maxAttempts;i++) {
             results = new Results();
             try {
                 results.diagnosticsDirectory = Files.createDirectories(resultsDirectory.resolve(name).resolve("attempt-" + (i + 1)));
@@ -521,7 +522,7 @@ public class Main {
                 System.out.println("OK     " + name + " completed in " + results.timeToComplete + " seconds");
                 return;
             }
-            if (i < 2) System.out.println("RETRY  " + name);
+            if (i + 1 < maxAttempts) System.out.println("RETRY  " + name);
         }
         System.out.println("FAILED " + name + ".  Error Code " + results.exitCode);
         atleastOneFailed = true;
@@ -547,6 +548,14 @@ public class Main {
         for (;index<args.length;index++) {
             if (args[index].equals("-v")) {
                 verbose = true;
+            } else if (args[index].equals("-attempts")) {
+                if (++index == args.length) throw new IllegalArgumentException("Missing attempt count");
+                try {
+                    maxAttempts = Integer.parseInt(args[index]);
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("Invalid attempt count: " + args[index], e);
+                }
+                if (maxAttempts < 1) throw new IllegalArgumentException("Invalid attempt count: " + args[index]);
                 continue;
             } else if (args[index].equals("-name")) {
                 perfName = args[index + 1];
