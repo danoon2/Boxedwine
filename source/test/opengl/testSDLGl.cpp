@@ -133,4 +133,78 @@ void testSDLGlWindowRemovalLockOrder() {
     }
 }
 
+void testSDLGlThreadExitReleasesBinding() {
+    extern U32 sdlCustomEvent;
+    extern std::atomic<int> platformThreadCount;
+    extern std::function<KOpenGLPtr()> testOpenGLFactory;
+    extern bool doMainLoop();
+    if (platformThreadCount || KNativeSystem::getOpenGL(true)) {
+        testFail("GL thread cleanup test requires an idle native backend");
+        return;
+    }
+    if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) {
+        testFail("Could not initialize SDL callback events: %s", SDL_GetError());
+        return;
+    }
+    if (!sdlCustomEvent) sdlCustomEvent = SDL_RegisterEvents(1);
+
+    class ThreadExitGL : public KOpenGLSdl {
+    public:
+        unsigned calls = 0;
+        bool ownerAndResourcesValid = true;
+        bool glMakeCurrent(KThread* thread, const XDrawablePtr& drawable, U32 contextId) override {
+            ++calls;
+            ownerAndResourcesValid &= KThread::currentThread() == thread && !drawable && !contextId &&
+                thread->currentContext == 17 && thread->currentDrawable == 23 && thread->currentReadDrawable == 29 &&
+                thread->process->getThreadById(thread->id) == thread;
+            return true;
+        }
+    };
+    auto backend = std::make_shared<ThreadExitGL>();
+    unsigned creates = 0;
+    testOpenGLFactory = [&]() -> KOpenGLPtr { ++creates; return backend; };
+
+    auto cleanThread = [&](bool hasContext) {
+        KProcessPtr process = KProcess::create();
+        process->memory = KMemory::create(process.get());
+        KThread* thread = process->createThread();
+        U32 processId = process->id;
+        if (hasContext) {
+            thread->currentContext = 17;
+            thread->currentDrawable = 23;
+            thread->currentReadDrawable = 29;
+        }
+        bool cleared = false;
+        std::thread worker([&]() {
+            KThread::setCurrentThread(thread);
+            thread->cleanup();
+            cleared = !thread->currentContext && !thread->currentDrawable && !thread->currentReadDrawable;
+            // deleteThread repeats cleanup; it must not release another binding.
+            process->deleteThread(thread);
+            KThread::setCurrentThread(nullptr);
+        });
+        worker.join();
+        KSystem::eraseProcess(processId);
+        return cleared;
+    };
+
+    bool emptyCleared = cleanThread(false);
+    bool didNotInitializeGL = creates == 0 && !KNativeSystem::getOpenGL(true);
+    std::thread ui([&]() {
+        doMainLoop();
+        KNativeSystem::getOpenGL();
+    });
+    ui.join();
+    bool cleared = cleanThread(true);
+    bool passed = emptyCleared && didNotInitializeGL && creates == 1 && cleared &&
+        backend->calls == 1 && backend->ownerAndResourcesValid;
+    testOpenGLFactory = nullptr;
+    KNativeSystem::shutdown();
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+    if (!passed) {
+        testFail("GL thread cleanup: initializedEarly=%d creates=%u calls=%u cleared=%d ownerAndResources=%d",
+            !didNotInitializeGL, creates, backend->calls, (int)cleared, (int)backend->ownerAndResourcesValid);
+    }
+}
+
 #endif

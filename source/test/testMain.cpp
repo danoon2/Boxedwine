@@ -97,6 +97,7 @@ void testCapturedMouseSensitivity();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
 void testSDLGlConcurrentInitialization();
+void testSDLGlThreadExitReleasesBinding();
 #endif
 void testWaitPidPublicationLockOrder();
 void testProcessSignalWakesSigwaitMask();
@@ -1183,6 +1184,7 @@ const TestEntry TEST_ENTRIES[] = {
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
     {testSDLGlConcurrentInitialization, "Test SDL GL concurrent initialization", TEST_ENTRY_SERIAL},
+    {testSDLGlThreadExitReleasesBinding, "Test SDL GL thread exit releases binding", TEST_ENTRY_SERIAL},
 #endif
     {testWaitPidPublicationLockOrder, "Test waitpid process publication lock order", TEST_ENTRY_SERIAL},
     {testProcessSignalWakesSigwaitMask, "Test process signal wakes sigwait mask"},

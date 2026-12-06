@@ -23,6 +23,9 @@
 #include "../io/fsfilenode.h"
 #include "bufferaccess.h"
 #include "kstat.h"
+#if defined(BOXEDWINE_MULTI_THREADED) && defined(BOXEDWINE_OPENGL)
+#include "knativesystem.h"
+#endif
 #include <cstdlib>
 
 static bool signalIsIgnoredByDefault(U32 signal) {
@@ -58,6 +61,20 @@ KThread::~KThread() {
 }
 
 void KThread::cleanup() {
+#if defined(BOXEDWINE_MULTI_THREADED) && defined(BOXEDWINE_OPENGL)
+    // Release the native GL binding on its owning thread before process
+    // cleanup can destroy its drawable or another thread deletes the context.
+    // An application can exit without explicitly releasing its current context.
+    if (currentContext && currentThread() == this) {
+        if (auto gl = KNativeSystem::getOpenGL(true)) {
+            if (gl->glMakeCurrent(this, nullptr, 0)) {
+                currentContext = 0;
+                currentDrawable = 0;
+                currentReadDrawable = 0;
+            }
+        }
+    }
+#endif
     memory->threadCleanup(id);
     internalCleanup();
 }

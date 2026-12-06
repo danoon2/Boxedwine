@@ -1473,14 +1473,9 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
         return false;
     }
     if (!context) {
-        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
-        context = contextsById.get(thread->currentContext);
-        if (context) {            
-            if (context->currentWindow) {
-                context->currentWindow->drawable = nullptr;
-            }
-            context->currentWindow = nullptr;
-            context->currentPbufferWindow = nullptr;
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
+            context = contextsById.get(thread->currentContext);
         }
 #ifdef __EMSCRIPTEN__
         if (context && context->webglContext) {
@@ -1498,8 +1493,20 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
 #elif defined(__APPLE__)
         macOpenGLClearCurrent();
 #else
-        BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(nullptr, 0));
+        if (BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(nullptr, 0)) != 0) {
+            return false;
+        }
 #endif
+        // Unbind before dropping the last reference to a native drawable.
+        // Window destruction can dispatch to the UI thread, so release those
+        // references outside the context lock as well.
+        SDLGlWindowPtr window, pbufferWindow;
+        if (context) {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
+            window = std::move(context->currentWindow);
+            pbufferWindow = std::move(context->currentPbufferWindow);
+            if (window) window->drawable = nullptr;
+        }
         return true;
     } else {
 #ifdef __APPLE__
