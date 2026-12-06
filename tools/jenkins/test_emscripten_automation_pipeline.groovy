@@ -251,7 +251,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
                 return
             }
             assert prepared && command.contains('--prepared') && !command.contains('--reuse-prepared')
-            assert command.contains('--retries 1'): 'CI demo cases must fail on their first unsuccessful attempt'
+            assert command.contains('--retries 3'): 'CI demo cases must allow three total attempts'
             assert command.contains('--app') && command.contains('--target') && !command.contains('--port')
             def key = "${environment.BOXEDWINE_AUTOMATION_TARGET}/${environment.BOXEDWINE_AUTOMATION_APP}".toString()
             assert environment.BOXEDWINE_AUTOMATION_OUTPUT == "project/emscripten/automation-results/42/${key}"

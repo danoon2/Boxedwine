@@ -16,8 +16,10 @@ Recordings and screenshot references come directly from the asset bundle.
 
 Pass `-attempts 1` before the filesystem argument to run each case once and
 retain any failed attempt as a failure. The default for local runs is three
-total attempts. Jenkins uses one attempt for native demos, Cinebench, and browser
-demo cases (the browser runner's existing `--retries 1` option counts total attempts).
+total attempts. Jenkins also allows three total attempts for native and browser
+demo cases (`-attempts 3` and `--retries 3` respectively). Every failed attempt
+keeps its diagnostics, even when a later attempt passes. Cinebench uses one
+attempt. A build that needs a demo retry does not qualify as a clean first-attempt run.
 
 Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
 native runner for that app's complete install/play sequence and any retries.

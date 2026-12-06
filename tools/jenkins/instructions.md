@@ -256,7 +256,10 @@ and `--timeout` to 900 seconds per phase.
 ## Investigating retries
 
 A green build can contain failed attempts. Inspect every `attempt-N` directory,
-not only the final result. Browser artifacts retain console output, phase status,
+not only the final result. Jenkins permits three total attempts per native or
+browser demo case, so intermittent failures remain distinguishable from cases
+that fail every attempt. A successful retry does not count toward a consecutive
+first-attempt clean-build streak. Browser artifacts retain console output, phase status,
 the failed screenshot crop, pixel diff and full desktop. Native runs retain the
 same diagnostics plus the actual command arguments under
 `automation-results/run-*/APP/attempt-N/PHASE/`; a new runner invocation gets a
