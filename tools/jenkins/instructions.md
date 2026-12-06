@@ -10,8 +10,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation85.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation85.zip` from `/automation` on that
+The current app archive is `automation86.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation86.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
@@ -19,6 +19,24 @@ Its exact manifest, source bundle, build records and qualification receipts are
 in the same LAN directory. This CI candidate includes the general Wine light
 state cleanup fix used after a Direct3D device reset. Public filesystem defaults
 and UI catalogs remain on filesystem54 until a separate public release.
+
+Automation86 extends Pharaoh's two simulation checkpoints (occupied house and
+settlement) to ten minutes each and gives its browser phases a twenty-minute
+budget. Other checkpoints retain their five-minute limit. These are maximum
+waits: a matching screenshot continues immediately. Two unchanged solo ARM ST
+runs reproduced build 67's failure at the old five-minute house limit; the
+same checkpoint matched after more than six minutes with a longer diagnostic
+wait. Three fresh simultaneous ARM ST installs and playbacks then passed every
+original checkpoint on their first attempts. Game files, input commands,
+reference images, comparison thresholds, and coverage are unchanged.
+
+The archive also includes the current native runner already used by Jenkins,
+with the qualified LAN filesystem downloader. Its class payloads match the
+previously qualified runner exactly. The archive CRC, every retained member,
+all 51 prepared overlays, cache reuse, five host profile selections, and Linux
+Info-ZIP/Windows tar extraction passed verification. Release evidence is under
+`tmp/catalog-automation/release86-draft`; full combined CI qualification follows
+publication. Vantage remains excluded.
 
 Background checks launched from Windows must use Windows OpenSSH (`ssh.exe`
 and `scp.exe`), with `subprocess.CREATE_NO_WINDOW` for Python subprocesses.
@@ -41,13 +59,13 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation85: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation86: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation85 covers 57 functional native apps plus the separate Cinebench suite.
+Automation86 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
