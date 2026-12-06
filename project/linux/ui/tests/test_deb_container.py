@@ -40,6 +40,25 @@ class ContainerBuildTests(unittest.TestCase):
             files = [m.name for m in stream if m.isfile()]
         self.assertEqual(set(files), {'source/main.cpp', 'project/linux/makefile'})
 
+    def test_archive_excludes_jenkins_downloads_but_preserves_source_fixtures(self):
+        generated = (
+            'automation.zip', 'automation88.zip', 'automation91.zip.part',
+            'automation91.zip.sha256', 'automation91.zip.1',
+            'automation-filesystems/cache/fs.zip', 'automation@tmp/durable/script.sh',
+            'tmp/failed-screen.bmp', 'automation/scripts/game/files/game.exe',
+        )
+        sources = ('makefile', 'automation_helpers.py', 'ui/tests/fixtures/automation88.zip')
+        for relative in generated + sources:
+            path = self.linux / relative; path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(relative)
+        archive = self.root / 'source.tar'
+        with patch.object(container, 'REPO', self.root), \
+             patch.object(container, 'SOURCE_PATHS', ('project/linux',)):
+            container.source_archive(archive)
+        with tarfile.open(archive) as stream:
+            files = {m.name for m in stream if m.isfile()}
+        self.assertEqual(files, {'project/linux/' + name for name in sources})
+
     def test_podman_preserves_user_and_labels_only_output_mount(self):
         command = container.run_command('podman', 'sha256:test', self.root, 'arm64', '0~ci42', 4)
         self.assertIn('--userns=keep-id', command)

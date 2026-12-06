@@ -29,6 +29,13 @@ def source_filter(member):
     parts = Path(member.name).parts
     if any(part in EXCLUDED for part in parts) or member.name.endswith(('.pyc', '.o', '.d')):
         return None
+    # Jenkins keeps downloaded demo archives and filesystem caches beside the
+    # Linux sources. They can total many GB and are not inputs to the build.
+    if parts[:2] == ('project', 'linux') and len(parts) > 2:
+        name = parts[2]
+        if name in {'automation-filesystems', 'automation@tmp', 'tmp'} or \
+                re.fullmatch(r'automation[0-9]*\.zip(?:\..+)?', name):
+            return None
     return member
 
 
