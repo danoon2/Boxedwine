@@ -27,6 +27,9 @@
     "3dmark05": "emscripten && (linux64 || macArmv8)"
   },
   "app_settings": {
+    "simcity": {
+      "wine_debug": "fixme-all,+timestamp,+seh,+loaddll"
+    },
     "movies": {
       "graphics": "opengl",
       "overlay": "files/game.zip",

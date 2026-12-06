@@ -109,6 +109,41 @@ class AutomationTests(unittest.TestCase):
                     with self.subTest(apps=apps, native=native), self.assertRaises(ValueError):
                         runner.prepare(cache, dict(manifest, apps=apps, native_only_apps=native))
 
+    def test_wine_debug_is_per_app_and_preserves_assets_and_invalidates_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with zipfile.ZipFile(cache / 'automation-assets.zip', 'w') as z:
+                for app in ('traced', 'unchanged'):
+                    z.writestr(f'automation/scripts/{app}/files/game.exe', b'original-game')
+                    for phase in ('Install', 'Play'):
+                        z.writestr(f'automation/scripts/{app}/{phase}.txt',
+                                   '/files\ngame.exe\n-env\nEXISTING=value\n')
+                        z.writestr(f'automation/scripts/{app}/{phase.lower()}/script.txt', 'DONE\n')
+            with zipfile.ZipFile(cache / 'filesystem.zip', 'w') as z:
+                z.writestr('home/username/.wine/user.reg', 'original registry')
+            manifest = dict(assets={}, filesystem={}, apps=['traced', 'unchanged'])
+            with patch.object(runner, 'download'):
+                original = runner.prepare(cache, manifest)
+                with zipfile.ZipFile(cache / 'traced.zip') as z:
+                    payload = {name: z.read(name) for name in z.namelist()}
+                settings = dict(wine_debug='fixme-all,+timestamp,+seh,+loaddll')
+                manifest['app_settings'] = {'traced': settings}
+                with self.assertRaisesRegex(ValueError, 'different manifest'):
+                    runner.read_prepared(cache, manifest)
+                launches = runner.prepare(cache, manifest)
+                self.assertEqual(launches['unchanged'], original['unchanged'])
+                for launch, before in zip(launches['traced'], original['traced']):
+                    expected = dict(before, options=before['options'] +
+                                    ['-env', 'WINEDEBUG=' + settings['wine_debug']])
+                    self.assertEqual(launch, expected)
+                self.assertEqual(runner.read_prepared(cache, manifest), launches)
+                with zipfile.ZipFile(cache / 'traced.zip') as z:
+                    self.assertEqual({name: z.read(name) for name in z.namelist()}, payload)
+                for invalid in (None, True, [], 'a\nb', 'a\rb', 'a\0b'):
+                    settings['wine_debug'] = invalid
+                    with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'wine_debug'):
+                        runner.prepare(cache, manifest)
+
     def test_gl_overlay_preserves_game_and_selects_packaged_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)

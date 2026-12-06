@@ -107,6 +107,14 @@ An explicitly requested disabled `--app`/`--target` combination fails before
 preparing assets or launching a browser. Asset preparation itself remains shared
 by all targets.
 
+An optional `wine_debug` string under an app's settings sets guest `WINEDEBUG`
+for every phase through the existing `-env` launch option. The value is recorded
+in `launches.json`; changing it invalidates the prepared cache. SimCity enables
+`fixme-all,+timestamp,+seh,+loaddll` to capture its intermittent shutdown
+exception, which occurred after all eight checkpoints in Jenkins 69. Two fresh
+unchanged solo MT runs and 45 concurrent traced MT runs passed on the Linux x64
+worker. Those passes do not establish a fix; tracing can affect timing.
+
 The `graphics=opengl` setting selects the test's graphics backend, not the
 original game's API. Direct3D games such as Thief use WineD3D's WebGL path in
 the browser and remain eligible for all four targets. Games that require native

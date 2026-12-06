@@ -172,6 +172,9 @@ def prepare(cache, manifest):
             app_targets(manifest, app)
             prefix = f'automation/scripts/{app}/'
             settings = manifest.get('app_settings', {}).get(app, {})
+            if 'wine_debug' in settings and (not isinstance(settings['wine_debug'], str)
+                    or any(c in settings['wine_debug'] for c in '\0\r\n')):
+                raise ValueError(f'{app}: wine_debug must be a single-line string without NUL')
             graphics = settings.get('graphics', 'gdi')
             if graphics not in ('gdi', 'opengl'):
                 raise ValueError('unsupported graphics mode: ' + graphics)
@@ -217,6 +220,8 @@ def prepare(cache, manifest):
                     if prefix + recording not in source.namelist():
                         raise ValueError('missing recording for ' + filename)
                     launch.update(script='/automation/' + recording, graphics=graphics)
+                    if 'wine_debug' in settings:
+                        launch['options'].extend(['-env', 'WINEDEBUG=' + settings['wine_debug']])
                     if 'webgl_thread_canvas' in settings:
                         launch['webgl_thread_canvas'] = settings['webgl_thread_canvas']
                     if 'higher_renderer_memory_limit' in settings:
