@@ -1,8 +1,8 @@
 {
   "assets": {
-    "url": "http://192.168.48.93/automation/automation88.zip",
-    "size": 4235658371,
-    "sha256": "d06c3d6ae063ed4c7e0c640fde5b02bcfa239c7c560b628606a2dfe8d363065f"
+    "url": "http://192.168.48.93/automation/automation89.zip",
+    "size": 4235661714,
+    "sha256": "f4bb7cb04c67419aace207f3c428d6665a28133ee0160c51599771be956c125b"
   },
   "filesystem_properties": "../automation/BoxedWineRunner/filesystem.properties",
   "native_only_apps": [

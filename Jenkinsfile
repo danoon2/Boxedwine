@@ -830,9 +830,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation88.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation89.zip
                                 rm -rf automation
-                                unzip automation88.zip
+                                unzip automation89.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -867,9 +867,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation88.zip http://192.168.48.93/automation/automation88.zip --output automation88.zip
+                                curl -z automation89.zip http://192.168.48.93/automation/automation89.zip --output automation89.zip
                                 rm -rf automation
-                                unzip automation88.zip
+                                unzip automation89.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -907,9 +907,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation88.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation89.zip
                                 rm -rf automation
-                                unzip automation88.zip
+                                unzip automation89.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -944,8 +944,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation88.zip
-                            tar -xf automation88.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation89.zip
+                            tar -xf automation89.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -986,8 +986,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation88.zip
-                            tar -xf automation88.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation89.zip
+                            tar -xf automation89.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

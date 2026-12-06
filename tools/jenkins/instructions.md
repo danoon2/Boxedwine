@@ -10,8 +10,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation88.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation88.zip` from `/automation` on that
+The current app archive is `automation89.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation89.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
@@ -19,6 +19,20 @@ Its exact manifest, source bundle, build records and qualification receipts are
 in the same LAN directory. This CI candidate includes the general Wine light
 state cleanup fix used after a Direct3D device reset. Public filesystem defaults
 and UI catalogs remain on filesystem54 until a separate public release.
+
+Automation89 updates the Windows ARM vkQuake recording to enter
+`map start;wait;pause` through the game's built-in console before the existing
+screenshot-and-quit sequence. This is the same input sequence already used by
+the Intel profile. Build 73 rendered the expected scene but failed the portal
+screenshot on 26 pixels near a flame; the old ARM recording restarted the map
+without pausing its animation.
+
+The new ARM recording passed two fresh solo cases and five simultaneous cases,
+each on its first attempt with both original screenshot gates and normal exit.
+Only that profile's input recording changed. Game and configuration files,
+reference images, timeouts, runtime code, and coverage remain unchanged.
+Evidence is under `tmp/catalog-automation/release89-draft`. Full Jenkins
+qualification remains required; Vantage remains excluded.
 
 Automation88 updates Deadlock's final installer recovery. It retains the click
 that closes the shortcuts folder and also clicks Finish when Setup Complete is
@@ -87,13 +101,13 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation88: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation89: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation88 covers 57 functional native apps plus the separate Cinebench suite.
+Automation89 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
