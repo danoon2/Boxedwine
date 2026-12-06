@@ -26,7 +26,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation87.zip`: 57 native app recordings plus the
+The current bundle is `automation88.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
