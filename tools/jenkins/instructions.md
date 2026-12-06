@@ -10,8 +10,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation89.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation89.zip` from `/automation` on that
+The current app archive is `automation90.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation90.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
@@ -19,6 +19,31 @@ Its exact manifest, source bundle, build records and qualification receipts are
 in the same LAN directory. This CI candidate includes the general Wine light
 state cleanup fix used after a Direct3D device reset. Public filesystem defaults
 and UI catalogs remain on filesystem54 until a separate public release.
+
+Automation90 updates Diablo II's installer recording and Force Commander's
+startup input on the native Intel profile. For Diablo II, the recorder clicks
+the ReadMe dialog's title bar while waiting for its original screenshot.
+Build 75 had reached that dialog but its inactive title bar prevented the active
+dialog image from matching. The installer itself was still waiting normally.
+
+The recording passed two fresh solo JIT cases and six simultaneous browser
+cases covering ST, JIT, MT and MT JIT. Two additional diagnostics deliberately
+gave focus to another guest window, confirmed the inactive title bar, then
+recovered and matched the full original dialog image. Those two diagnostics
+were interrupted after their sessions remained open past the final installer
+screenshot; they are focus-recovery evidence, not full case passes.
+The eight complete candidate cases used one attempt each.
+
+Force Commander uses Space to skip the opening movies while awaiting the first
+main-menu screenshot. Escape could arrive late and open Exit confirmation.
+The new input passed eight complete cases plus three complete controls that
+deliberately pressed Space after the menu appeared, on Win32 and Win64.
+These checks do not establish a fix for the intermittent audio-thread crashes.
+
+Only the two input recordings changed; game files, screenshot references, timeouts,
+runtime code and coverage remain unchanged. The diagnostic helper is not in
+the archive. Evidence is under `tmp/catalog-automation/release90-final`.
+Force Commander remains enabled; full Jenkins qualification is still required.
 
 Automation89 updates the Windows ARM vkQuake recording to enter
 `map start;wait;pause` through the game's built-in console before the existing
@@ -101,13 +126,13 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation89: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation90: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation89 covers 57 functional native apps plus the separate Cinebench suite.
+Automation90 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
