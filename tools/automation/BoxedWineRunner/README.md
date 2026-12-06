@@ -16,8 +16,8 @@ Recordings and screenshot references come directly from the asset bundle.
 
 Pass `-attempts 1` before the filesystem argument to run each case once and
 retain any failed attempt as a failure. The default for local runs is three
-total attempts. Jenkins uses one attempt for both native and browser demo cases
-(the browser runner's existing `--retries 1` option counts total attempts).
+total attempts. Jenkins uses one attempt for native demos, Cinebench, and browser
+demo cases (the browser runner's existing `--retries 1` option counts total attempts).
 
 Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
 native runner for that app's complete install/play sequence and any retries.
@@ -26,7 +26,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation85.zip`: 57 native app recordings plus the
+The current bundle is `automation87.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
