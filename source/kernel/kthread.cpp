@@ -84,6 +84,11 @@ void KThread::internalCleanup() {
         BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->waitingForSignalToEndCond);
         BOXEDWINE_CONDITION_SIGNAL_ALL(this->waitingForSignalToEndCond);
     }
+    // Linux completes robust-futex cleanup before clearing/waking the child
+    // TID. A joining thread may reclaim the exited thread's robust-list/TLS
+    // storage as soon as that notification is visible.
+    this->exitRobustList();
+    this->robustList = 0;
     if (!KSystem::shutingDown && this->clear_child_tid && this->process && memory->canWrite(this->clear_child_tid, 4)) {
         memory->writed(this->clear_child_tid, 0);
         this->futex(this->clear_child_tid, 1, 0xffffffff, 0, 0, 0, false);        
@@ -97,8 +102,6 @@ void KThread::internalCleanup() {
     }
 #endif    
     this->clearFutexes();    
-    this->exitRobustList();
-    this->robustList = 0;
     if (this->process) {
         this->process->removeThread(this);
     }
