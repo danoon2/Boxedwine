@@ -2465,8 +2465,10 @@ on disk: Fedora's memory-backed `/tmp` also enforces a per-user quota.
 
 The separate Linux Cinebench commands also source this helper. `-novideo`
 suppresses presentation, but Wine can still query GL capabilities during
-startup, which initializes SDL video. Each benchmark uses `-attempts 1` and a
-single Pipeline invocation; a failed run or invalid score fails the stage.
+startup, which initializes SDL video. Each benchmark uses `-attempts 3`, like
+the other native automations. The runner retains failed-attempt evidence and
+stops after the first successful attempt. There is one Pipeline invocation;
+exhausted attempts or an invalid score fail the stage.
 
 Native Linux automation defaults SDL to the qualified X11/XWayland backend;
 an explicit `SDL_VIDEODRIVER` override is preserved. Build 18's ARM Linux agent

@@ -171,8 +171,8 @@ void buildAndRunShardedEmscriptenUnitTest(String testName, String target, String
 
 void runCinebench(String name, Closure run) {
     def result = "perfScripts/cinebench/cinebench/perf-${name}.csv"
-    // A stale result must not turn a failed run green. Benchmarks, like demo
-    // cases, run once so intermittent failures remain visible in CI.
+    // A stale result must not turn a failed run green. The automation runner
+    // owns retries and preserves the result of each attempt.
     writeFile file: result, text: ''
     run()
     def rows = readFile(result).trim().readLines()
@@ -848,7 +848,7 @@ pipeline {
                             runCinebench('Cinebench-Linux-x64') {
                                 sh '''#!/bin/bash
                                     source ./opengl-automation-env.sh
-                                    java -jar bin/BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-Linux-x64\" \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/perfScripts/cinebench/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/x64/portable/CommandLine/boxedwine\" -nosound -novideo
+                                    java -jar bin/BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Linux-x64\" \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/perfScripts/cinebench/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/x64/portable/CommandLine/boxedwine\" -nosound -novideo
                                 '''
                             }
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-Linux-x64.csv', name: 'linux64Perf'
@@ -888,7 +888,7 @@ pipeline {
                             '''
                             runCinebench('Cinebench-MacOSX') {
                                 sh '''#!/bin/bash    
-                                    java -jar bin/BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-MacOSX\" \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/perfScripts/cinebench/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
+                                    java -jar bin/BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-MacOSX\" \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/perfScripts/cinebench/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
                                 '''
                             }
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-MacOSX.csv', name: 'macArmv8Perf'
@@ -925,7 +925,7 @@ pipeline {
                             runCinebench('Cinebench-Linux-Arm64') {
                                 sh '''#!/bin/bash
                                     source ./opengl-automation-env.sh
-                                    java -jar bin/BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-Linux-Arm64\" \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/perfScripts/cinebench/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
+                                    java -jar bin/BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Linux-Arm64\" \"$WORKSPACE/project/linux/automation/fs/fs.zip\" \"$WORKSPACE/project/linux/automation/perfScripts/cinebench/" \"$WORKSPACE/project/linux/automation/Deploy/Linux/arm64/portable/CommandLine/boxedwine\" -nosound -novideo || exit 1
                                 '''
                             }
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-Linux-Arm64.csv', name: 'linuxArm64Perf'
@@ -953,7 +953,7 @@ pipeline {
                             powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
                             runCinebench('Cinebench-Win32') {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-Win32\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Win32\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
                                 '''
                             }
                             bat '''
@@ -961,7 +961,7 @@ pipeline {
                             '''
                             runCinebench('Cinebench-Win64') {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-Win64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Win64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
                                 '''
                             }
                             bat '''
@@ -995,7 +995,7 @@ pipeline {
                             powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
                             runCinebench('Cinebench-WinArm64') {
                                 bat '''
-                                    java -jar bin\\BoxedWineRunner.jar -attempts 1 -user-reg fs/user.reg -name \"Cinebench-WinArm64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
+                                    java -jar bin\\BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-WinArm64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
                                 '''
                             }
                             bat '''

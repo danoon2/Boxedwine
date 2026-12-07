@@ -28,7 +28,7 @@ scenarios.each { scenario, output ->
         },
         readFile: { path -> assert path == resultPath; csv },
         error: { message -> throw new IOException(message.toString()) },
-        retry: { count, body -> throw new AssertionError('Benchmark must not retry') },
+        retry: { count, body -> throw new AssertionError('Retries belong to the automation runner') },
     ])
     def pipeline = new GroovyShell(loader, binding).parse(jenkinsfile)
     def failure = null
