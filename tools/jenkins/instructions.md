@@ -10,8 +10,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation91.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation91.zip` from `/automation` on that
+The current app archive is `automation92.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation92.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
@@ -19,6 +19,23 @@ Its exact manifest, source bundle, build records and qualification receipts are
 in the same LAN directory. This CI candidate includes the general Wine light
 state cleanup fix used after a Direct3D device reset. Public filesystem defaults
 and UI catalogs remain on filesystem54 until a separate public release.
+
+Automation92 updates only Descent 3's native Adreno briefing recording. Build 80's
+Windows ARM64 attempt stayed in the briefing after its single Escape press.
+The recording now preserves that initial 500 ms Escape and sends 500 ms Space
+presses every 60 seconds while waiting for the existing mission HUD screenshot.
+Recovery stops after the HUD matches, and the normal 100 ms press duration returns.
+All reference images, later world/pause/abort/exit checks, timeouts, game files,
+filesystem 55 and browser recordings remain unchanged.
+
+The exact Adreno profile passed two fresh single-attempt runs on the local
+Windows x64/NVIDIA PC: the complete candidate and a control omitting the first
+Escape so Space recovery had to advance the briefing. Both passed all ten play
+checkpoints; no recovery occurred after the HUD. The user accepted this local
+qualification as sufficient for Jenkins rollout, with future CI runs assessing
+the intermittent timing behavior. This release does not claim an ARM rerun.
+Evidence is under `tmp/catalog-automation/release92-descent` and in the archive's
+`automation/provenance/release92.json`.
 
 Automation91 changes only the automation copy of Force Commander's `Smush.dll`.
 Timer cancellation waits for an active callback, and final timer shutdown joins
@@ -142,13 +159,13 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation91: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation92: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation91 covers 57 functional native apps plus the separate Cinebench suite.
+Automation92 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
