@@ -102,8 +102,9 @@ Native runner invocations now write `run.properties` with their planned cases,
 executable, profile and Jenkins `BUILD_TAG`; each case atomically updates
 `case.properties` before an attempt and after its terminal outcome. Only records
 from the current build are collected, so a setup failure cannot count old files.
-Each native stage currently expects two invocations. Update this coverage check
-and the expected source list if the stage layout changes. Browser coverage uses
+Each Windows app architecture expects one invocation; the other native stages
+expect two. Both Windows architectures must report before coverage is complete.
+Update these counts and the expected source list if the stage layout changes. Browser coverage uses
 the scheduler's complete plan, per-attempt Chrome logs, and final `results.json`.
 The small aggregate records are kept in Pipeline's serializable state.
 
@@ -910,6 +911,15 @@ application result. Each unit test already uses an isolated Firefox profile,
 an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
+Native Windows app automation has separate `Windows Win32 Automation` and
+`Windows Win64 Automation` stages in the automation parallel group. Each reserves
+one `windows` worker and runs all apps sequentially for that architecture. With
+both Windows machines available, they can each take one architecture. Keep one
+executor per machine; if only one is available, the stages run sequentially.
+Each architecture uses its own workspace (`@Win32Automation` / `@Win64Automation`)
+for checkout, writable game roots, process cleanup and filesystem cache. Reports
+and archived diagnostics retain the architecture and the actual worker identity.
+
 Windows Win32/Win64 Cinebench runs in the separate `Windows Cinebench` stage
 on `windowsPerformance`. Keep that label only on the existing benchmark machine
 and retain its `windows` label for ordinary builds and app automation. Additional
@@ -921,8 +931,8 @@ run alongside Cinebench.
 
 Windows app workers can set the Jenkins node environment variable
 `BOXEDWINE_NATIVE_GRAPHICS_PROFILE=native-nvidia` for NVIDIA recordings. The
-existing Intel worker defaults to `native-intel`; both Win32 and Win64 use the
-same selected profile. Each Windows app/benchmark stage checks out its own
+existing Intel worker defaults to `native-intel`; each architecture uses the
+profile of the worker assigned to it. Each Windows app/benchmark stage checks out its own
 workspace so it can run on a different worker from the compilation stage.
 Run the agent in an active logged-in desktop session for native graphics.
 

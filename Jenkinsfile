@@ -4,10 +4,10 @@ import groovy.transform.Field
 // Parallel branches own distinct keys and only replace whole completed records.
 @Field Map automationRetries = [native: [:], browser: [:], browserPlan: null, errors: [:]]
 
-void recordNativeRetries(String source, String root) {
+void recordNativeRetries(String source, String root, int expectedInvocations = 2) {
     try {
         def reporter = load 'tools/jenkins/automation_retry_report.groovy'
-        automationRetries.native[source] = reporter.nativeReport(source, root, env.BUILD_TAG, env.NODE_NAME)
+        automationRetries.native[source] = reporter.nativeReport(source, root, env.BUILD_TAG, env.NODE_NAME, expectedInvocations)
     } catch (InterruptedException stopped) { throw stopped }
     catch (Exception failure) {
         automationRetries.errors[source] = failure.message
@@ -31,7 +31,7 @@ void publishAutomationRetries() {
         if (!fileExists('tools/jenkins/automation_retry_report.groovy')) gitCheckout()
         def reporter = load 'tools/jenkins/automation_retry_report.groovy'
         reporter.publish(automationRetries, ['Linux x64', 'Linux ARM64', 'macOS ARM64',
-                                            'Windows apps', 'Windows Cinebench', 'Windows ARM64'])
+                                            'Windows Win32', 'Windows Win64', 'Windows Cinebench', 'Windows ARM64'])
     } catch (InterruptedException stopped) { throw stopped }
     catch (Exception failure) {
         // Observability must not hide the original test result or stop publication.
@@ -211,20 +211,47 @@ void buildAndRunShardedEmscriptenUnitTest(String testName, String target, String
     parallel batches
 }
 
-void runWindowsAppAutomation() {
+void runWindowsAppAutomation(String target) {
+    def executable = [Win32: 'Win32\\Boxedwine.exe', Win64: 'Win64\\Boxedwine_console.exe'][target]
+    if (!executable) error("Unsupported Windows automation target: ${target}")
     // A node property selects the recordings for each Windows machine's GPU.
     def profile = env.BOXEDWINE_NATIVE_GRAPHICS_PROFILE?.trim() ?: 'native-intel'
     if (!(profile in ['native-intel', 'native-nvidia'])) {
         error("Unsupported Windows graphics profile: ${profile}")
     }
     echo "Windows app automation graphics profile: ${profile}"
-    withEnv(["BOXEDWINE_NATIVE_GRAPHICS_PROFILE=${profile}"]) {
+    withEnv(["BOXEDWINE_NATIVE_GRAPHICS_PROFILE=${profile}", "BOXEDWINE_NATIVE_EXECUTABLE=${executable}"]) {
         bat '''
-            java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile "%BOXEDWINE_NATIVE_GRAPHICS_PROFILE%" -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
+            java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile "%BOXEDWINE_NATIVE_GRAPHICS_PROFILE%" -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\%BOXEDWINE_NATIVE_EXECUTABLE%\" -nosound -novideo
         '''
-        bat '''
-            java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile "%BOXEDWINE_NATIVE_GRAPHICS_PROFILE%" -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
-        '''
+    }
+}
+
+void runWindowsAutomation(String target) {
+    if (!(target in ['Win32', 'Win64'])) error("Unsupported Windows automation target: ${target}")
+    // Separate writable roots and cleanup scope, including when one worker
+    // runs both architectures in sequence. ws also sets WORKSPACE for scripts.
+    ws("${env.WORKSPACE}@${target}Automation") {
+        gitCheckout()
+        try {
+            powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
+            bat '''
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
+                tar -xf automation93.zip
+            '''
+            dir('automation') {
+                prepareNativeAutomationFilesystem()
+                unstash 'windows'
+                powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
+                runWindowsAppAutomation(target)
+            }
+        } finally {
+            try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
+            finally {
+                recordNativeRetries("Windows ${target}", 'automation', 1)
+                archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+            }
+        }
     }
 }
 
@@ -1018,34 +1045,20 @@ pipeline {
                         }
                     }
                 }
-                stage ('Windows Automation') {
+                stage ('Windows Win32 Automation') {
                     agent {
                         label "windows"
                     }
                     steps {
-                        script { gitCheckout() }
-                        powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
-                        bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
-                            tar -xf automation93.zip
-                        '''
-                        dir("automation") {
-                            script { prepareNativeAutomationFilesystem() }
-                            unstash "windows"
-                            powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
-                            script { runWindowsAppAutomation() }
-                        }
+                        script { runWindowsAutomation('Win32') }
                     }
-                    post {
-                        always {
-                            script {
-                                try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
-                                finally {
-                                    recordNativeRetries('Windows apps', 'automation')
-                                    archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
-                                }
-                            }
-                        }
+                }
+                stage ('Windows Win64 Automation') {
+                    agent {
+                        label "windows"
+                    }
+                    steps {
+                        script { runWindowsAutomation('Win64') }
                     }
                 }
                 stage ('Windows Cinebench') {

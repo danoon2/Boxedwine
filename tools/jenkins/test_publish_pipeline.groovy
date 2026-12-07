@@ -39,7 +39,8 @@ scenarios.each { scenario ->
             assert path == 'tools/jenkins/automation_retry_report.groovy'
             [publish: { data, sources ->
                 retryPublications++
-                assert sources.size() == 6 && data.browserPlan == null
+                assert sources == ['Linux x64', 'Linux ARM64', 'macOS ARM64', 'Windows Win32', 'Windows Win64', 'Windows Cinebench', 'Windows ARM64']
+                assert data.browserPlan == null
                 assert currentBuild.currentResult == (scenario.failure ? 'FAILURE' : scenario.result)
             }]
         },

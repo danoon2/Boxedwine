@@ -12,7 +12,7 @@ List diagnostics(String root, String kind) {
     return files.sort()
 }
 
-Map nativeReport(String source, String root, String buildTag, String worker) {
+Map nativeReport(String source, String root, String buildTag, String worker, int expectedInvocations = 2) {
     def rows = [], invocations = [], problems = []
     if (!buildTag) throw new Exception('BUILD_TAG is required to reject stale native results')
     findFiles(glob: "${root}/automation-results/run-*/run.properties").each { file ->
@@ -45,9 +45,9 @@ Map nativeReport(String source, String root, String buildTag, String worker) {
             rows.add(row)
         }
     }
-    // Every native stage has two invocations: apps + Cinebench, Win32 + Win64
-    // apps, or Win32 + Win64 Cinebench. An early shell failure may skip the next.
-    if (invocations.size() != 2) problems.add("${invocations.size()}/2 native invocations reported".toString())
+    // Each Windows app architecture has one invocation. Other stages have two:
+    // apps + Cinebench, or Win32 + Win64 Cinebench. Detect missing invocations.
+    if (invocations.size() != expectedInvocations) problems.add("${invocations.size()}/${expectedInvocations} native invocations reported".toString())
     return [cases: rows, problems: problems]
 }
 

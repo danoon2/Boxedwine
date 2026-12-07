@@ -87,6 +87,28 @@ assert !nativeReport.cases.any { it.app == 'old' }
 try { reporter.nativeReport('Windows apps', 'automation', '', 'node'); assert false } catch (Exception expected) { assert expected.message.contains('BUILD_TAG') }
 println 'PASS: stale build isolation, distinct Windows targets, whole-case counts, skipped profiles, diagnostic links'
 
+// The two app architectures report independently from separate worker roots.
+def copies = [:]
+files.each { path, value ->
+    if (path.startsWith(first + '/')) copies['win32/' + path] = value
+    if (path.startsWith(second + '/')) copies['win64/' + path] = value
+}
+files.putAll(copies)
+def splitNative = [
+    'Windows Win32': reporter.nativeReport('Windows Win32', 'win32/automation', 'this-build', 'Windows', 1),
+    'Windows Win64': reporter.nativeReport('Windows Win64', 'win64/automation', 'this-build', 'NVIDIA PC', 1)
+]
+assert splitNative.values().every { it.problems == [] }
+assert splitNative['Windows Win32'].cases.every { it.target == 'Win32' && it.worker == 'Windows' }
+assert splitNative['Windows Win64'].cases.every { it.target == 'Win64' && it.worker == 'NVIDIA PC' }
+def splitData = [native: splitNative, browser: [:], browserPlan: [], errors: [:]]
+def splitSummary = reporter.summarize(splitData, ['Windows Win32', 'Windows Win64'], 'SUCCESS', '82')
+assert splitSummary.complete && splitSummary.totals.native == 2 && splitSummary.cases.size() == 3
+splitNative.remove('Windows Win64')
+assert !reporter.summarize(splitData, ['Windows Win32', 'Windows Win64'], 'ABORTED', '82').complete
+assert reporter.nativeReport('Windows Win64', 'empty/automation', 'this-build', 'NVIDIA PC', 1).problems == ['0/1 native invocations reported']
+println 'PASS: separate Windows architecture reports require both workers and one invocation each'
+
 def browserRoot = 'project/emscripten/automation-results/81/jit/game'
 (1..2).each { files["${browserRoot}/jit/game/attempt-${it}/chrome.log".toString()] = '' }
 def browser = reporter.browserReport([target: 'jit', app: 'game'], 'Mac M4', browserRoot)
