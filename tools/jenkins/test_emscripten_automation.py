@@ -401,6 +401,13 @@ class AutomationTests(unittest.TestCase):
             if release is not None:
                 release.join()
 
+    def test_windows_profile_avoids_deep_jenkins_result_paths(self):
+        with patch.object(runner.sys, 'platform', 'win32'):
+            with runner.browser_profile(Path('very-long-workspace') / ('nested-' * 40)) as profile:
+                self.assertEqual(Path(profile).parent.resolve(), Path(tempfile.gettempdir()).resolve())
+                self.assertTrue(Path(profile).is_dir())
+            self.assertFalse(Path(profile).exists())
+
     def test_profile_cleanup_does_not_hide_persistent_lock(self):
         profile = Mock()
         profile.cleanup.side_effect = PermissionError('profile still locked')
@@ -563,7 +570,7 @@ while url:
 ''')
             profiles = []
             def command(chrome, profile, url, **kwargs):
-                self.assertEqual(profile.parent.resolve(), output.resolve())
+                self.assertEqual(profile.parent.resolve(), Path(tempfile.gettempdir()).resolve() if sys.platform == 'win32' else output.resolve())
                 self.assertEqual(list(profile.iterdir()), [])
                 (profile / 'previous-attempt-cookie').write_text('must not survive a retry')
                 profiles.append(profile)
@@ -624,11 +631,11 @@ while url:
     url = json.load(response)['url']
 ''')
             profiles = []
-            def command(chrome, profile, url, **kwargs):
+            def command(chrome, profile, url, graphics, **kwargs):
                 profiles.append(profile)
                 return [sys.executable, str(client), url, str(len(profiles))]
             start = time.monotonic()
-            with patch.object(runner, 'build_chrome_command', side_effect=command):
+            with patch.object(runner, 'automation_browser_command', side_effect=command):
                 result = runner.run_app(Path('unused'), build, cache, 'app',
                                         [dict(phase=p) for p in ('install', 'install2', 'play')],
                                         base / 'results', 0, 20, 2)

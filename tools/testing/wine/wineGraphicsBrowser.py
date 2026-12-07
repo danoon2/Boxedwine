@@ -1276,6 +1276,7 @@ def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
     else:
         try:

@@ -24,6 +24,7 @@ scenarios.each { scenario ->
     int checkouts = 0
     int archives = 0
     int captures = 0
+    int retryPublications = 0
     def binding = new Binding([
         env: environment, currentBuild: currentBuild, none: null, scm: [:],
         // Only execute the post/always branch, never the expensive build stages.
@@ -33,7 +34,15 @@ scenarios.each { scenario ->
         failure: { ignored -> }, unstable: { ignored -> }, aborted: { ignored -> },
         node: { label, body -> assert label == 'linux64'; body() },
         script: { body -> body() }, dir: { path, body -> body() },
-        echo: { message -> }, fileExists: { path -> !scenario.checkout },
+        echo: { message -> }, fileExists: { path -> !scenario.checkout || checkouts > 0 },
+        load: { path ->
+            assert path == 'tools/jenkins/automation_retry_report.groovy'
+            [publish: { data, sources ->
+                retryPublications++
+                assert sources.size() == 6 && data.browserPlan == null
+                assert currentBuild.currentResult == (scenario.failure ? 'FAILURE' : scenario.result)
+            }]
+        },
         retry: { count, body -> body() },
         checkout: { ignored -> checkouts++; [GIT_COMMIT: 'commit-from-checkout'] },
         unstash: { name ->
@@ -76,6 +85,7 @@ scenarios.each { scenario ->
         writeFile: { options -> files[options.file.toString()] = options.text.toString() },
     ])
     new GroovyShell(binding).evaluate(jenkinsfile)
+    assert retryPublications == 1: scenario.name
     assert checkouts == (scenario.checkout ? 1 : 0): scenario.name
     assert publications.size() == (scenario.disabled ? 0 : 1): scenario.name
     if (scenario.result != 'SUCCESS') {

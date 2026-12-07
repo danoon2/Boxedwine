@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 import hashlib
 import io
@@ -14,6 +15,7 @@ import platform
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / 'tools/testing/wine'))
 from wineGraphicsBrowser import find_chrome, build_chrome_command, _terminate_process_tree, _worker_error_observer_script
+from windows_process_job import contain_process_tree, terminate_children
 
 TARGETS = {
     'st': 'Automation', 'mt': 'AutomationMultiThreaded',
@@ -64,6 +67,9 @@ def selected_profiles(manifest):
 
 def automation_browser_command(chrome, profile, url, graphics, *, higher_renderer_memory_limit=False):
     command = build_chrome_command(chrome, profile, url, headless=True)
+    if sys.platform == 'win32':
+        # An owned loopback endpoint lets Chrome close its databases normally.
+        command[-1:-1] = ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1']
     if graphics == 'opengl' and sys.platform.startswith('linux'):
         # SwiftShader cannot load Movies within its interpreter time budget.
         command[-1:-1] = ['--enable-gpu', '--use-gl=angle', '--use-angle=gl']
@@ -432,12 +438,17 @@ class BrowserLogMonitor:
 
 @contextmanager
 def browser_profile(directory=None):
+    # Chromium's Windows GPU cache still has MAX_PATH-sensitive components.
+    # Deep Jenkins result paths can exceed that limit. Windows TEMP is on disk;
+    # Unix keeps profiles in the workspace to avoid a small /tmp tmpfs.
+    if sys.platform == 'win32':
+        directory = None
     profile = tempfile.TemporaryDirectory(prefix='boxedwine-automation-', dir=directory)
     try:
         yield profile.name
     finally:
-        # taskkill can return before Chrome's children release their profile
-        # handles on Windows. Retry only this owned profile, with a fixed bound;
+        # Windows can briefly retain profile handles after processes exit.
+        # Retry only this owned profile, with a fixed bound;
         # a persistent cleanup failure must still fail the runner.
         deadline = time.monotonic() + PROFILE_CLEANUP_TIMEOUT_SECONDS
         while True:
@@ -450,7 +461,51 @@ def browser_profile(directory=None):
                 time.sleep(0.25)
 
 
+def request_browser_close(profile):
+    """Send only Browser.close to this temporary profile's loopback endpoint.
+
+    This small WebSocket request needs no additional Python dependencies. The
+    job-object cleanup remains the fallback for an unresponsive/crashed browser.
+    """
+    try:
+        port, path = (Path(profile) / 'DevToolsActivePort').read_text().splitlines()[:2]
+        port = int(port)
+        if not 0 < port < 65536 or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', path):
+            return False
+        key = base64.b64encode(secrets.token_bytes(16)).decode('ascii')
+        expected = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
+        with socket.create_connection(('127.0.0.1', port), timeout=3) as connection:
+            connection.sendall((f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+                                f'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n'
+                                'Sec-WebSocket-Version: 13\r\n\r\n').encode('ascii'))
+            response = b''
+            deadline = time.monotonic() + 3
+            while b'\r\n\r\n' not in response:
+                if len(response) > 8192 or time.monotonic() >= deadline:
+                    return False
+                chunk = connection.recv(1024)
+                if not chunk:
+                    return False
+                response += chunk
+            lines = response.split(b'\r\n\r\n', 1)[0].split(b'\r\n')
+            headers = dict(line.split(b':', 1) for line in lines[1:] if b':' in line)
+            headers = {name.lower(): value.strip() for name, value in headers.items()}
+            if lines[0].split()[1:2] != [b'101'] or headers.get(b'sec-websocket-accept') != expected:
+                return False
+            payload = b'{"id":1,"method":"Browser.close"}'
+            mask = secrets.token_bytes(4)
+            connection.sendall(bytes([0x81, 0x80 | len(payload)]) + mask +
+                               bytes(value ^ mask[index % 4] for index, value in enumerate(payload)))
+            # Keep the session alive until Chrome acknowledges or disconnects;
+            # closing it immediately can discard the queued protocol command.
+            connection.recv(4096)
+            return True
+    except (OSError, ValueError):
+        return False
+
+
 def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
+    contain_process_tree()
     # One browser navigates through all phases. A later phase's requirement
     # must therefore be applied when the install browser first starts.
     higher_renderer_memory_limit = any(phase.get('higher_renderer_memory_limit', False) for phase in phases)
@@ -483,7 +538,8 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                                         launch.get('graphics', 'gdi'),
                                         higher_renderer_memory_limit=higher_renderer_memory_limit)
                                 (attempt_dir / 'browser-command.json').write_text(json.dumps(command, indent=2) + '\n')
-                                process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                process_options = dict(creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
+                                process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **process_options)
                             failure = {}
                             while not server.completed.wait(0.25):
                                 browser_error = monitor.failure(server.launch_url)
@@ -506,7 +562,16 @@ def run_app(chrome, build, cache, app, phases, output, port, timeout, retries):
                                 break
                     finally:
                         server.finish()
-                        if process is not None:
+                        if os.name == 'nt':
+                            if process is not None and request_browser_close(profile):
+                                try:
+                                    process.wait(timeout=15)
+                                except subprocess.TimeoutExpired:
+                                    pass
+                            terminate_children()
+                            if process is not None:
+                                process.wait(timeout=5)
+                        elif process is not None:
                             _terminate_process_tree(process)
             if len(records) == len(phases) and all(r['passed'] for r in records):
                 return dict(passed=True, attempts=attempts)
@@ -577,7 +642,8 @@ def main():
         target: {name: digest(build / name) for name in ('boxedwine.js', 'boxedwine.wasm', 'boxedwine-shell.js')}
         for target, build in builds.items()
     }, excluded_cases=excluded)
-    inputs['harness'] = {path.name: digest(path) for path in (Path(__file__), HERE / 'emscripten-automation-client.js')}
+    inputs['harness'] = {path.name: digest(path) for path in
+                         (Path(__file__), HERE / 'emscripten-automation-client.js', HERE / 'windows_process_job.py')}
     (output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
     results = []
     for case in excluded:

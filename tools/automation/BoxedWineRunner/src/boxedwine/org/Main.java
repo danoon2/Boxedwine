@@ -499,6 +499,7 @@ public class Main {
             results = new Results();
             try {
                 results.diagnosticsDirectory = Files.createDirectories(resultsDirectory.resolve(name).resolve("attempt-" + (i + 1)));
+                RetryReport.progress(results.diagnosticsDirectory.getParent(), i + 1, "incomplete");
                 runTest(name, scriptDir + File.separator + name + File.separator + "files", scriptDir + name, results);
             } catch (IOException e) {
                 results.exitCode = 1;
@@ -515,12 +516,17 @@ public class Main {
                 }
             }
             if (results.skipReason != null) {
+                RetryReport.progress(results.diagnosticsDirectory.getParent(), i + 1, "skipped");
                 System.out.println("SKIP   " + name + " (" + results.skippedProfile + "): " + results.skipReason);
                 return;
             }
             if (results.exitCode == 111) {
+                RetryReport.progress(results.diagnosticsDirectory.getParent(), i + 1, "passed");
                 System.out.println("OK     " + name + " completed in " + results.timeToComplete + " seconds");
                 return;
+            }
+            if (i + 1 == maxAttempts && results.diagnosticsDirectory != null) {
+                RetryReport.progress(results.diagnosticsDirectory.getParent(), i + 1, "failed");
             }
             if (i + 1 < maxAttempts) System.out.println("RETRY  " + name);
         }
@@ -620,6 +626,7 @@ public class Main {
             // Separate runner invocations, including Win32/Win64 runs that
             // reuse the same scripts directory.
             resultsDirectory = Files.createTempDirectory(parent, "run-");
+            RetryReport.start(resultsDirectory, scripts, boxedWineExe, graphicsProfile, perfName);
             System.out.println("Automation diagnostics: " + resultsDirectory);
         } catch (IOException e) {
             throw new IllegalStateException("Cannot create automation diagnostics directory", e);

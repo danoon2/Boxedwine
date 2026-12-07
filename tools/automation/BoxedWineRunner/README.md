@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation92.zip`: 57 native app recordings plus the
+The current bundle is `automation93.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -45,8 +45,8 @@ Wine audio device during automation; its original mixer scheduling issue
 remains unresolved. Movies' Asahi recording uses Escape to skip its intro.
 MechWarrior3 waits for the pilot-entry dialog, and its Adreno and Asahi
 recordings realign the relative cursor before leaving the mission. Descent3's
-Metal recording retries its final quit key; vkQuake's Metal portal comparison
-excludes the unstable right edge. WinTrek recovers the briefing dismissal.
+Metal recording retries its final quit key; vkQuake's Mesa and Metal portal
+comparisons exclude the unstable right edge. WinTrek recovers the briefing dismissal.
 All original demo files are retained.
 Jenkins downloads Wine filesystem revision 55 from the LAN independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
@@ -69,10 +69,11 @@ that dependency before linking and signs the bundled library with the app.
 
 Pass `-graphics-profile native-intel`, `native-adreno`, `native-asahi` or
 `native-nvidia` before the filesystem argument to select the packaged
-`profiles/<name>/play` recording. NVIDIA is the local default. Jenkins explicitly
-selects Intel for Windows x86/x64, Adreno for Windows ARM64, and Asahi for
-Linux ARM64. Linux x64 selects `native-mesa,native-intel`, using a dedicated
-Mesa profile when supplied and retaining Intel fallback for existing demos.
+`profiles/<name>/play` recording. NVIDIA is the local default. Jenkins
+defaults to Intel for Windows x86/x64; NVIDIA workers set the node environment
+variable `BOXEDWINE_NATIVE_GRAPHICS_PROFILE=native-nvidia`. Windows ARM64 uses
+Adreno, and Linux ARM64 uses Asahi. Linux x64 selects `native-mesa,native-intel`,
+using a dedicated Mesa profile when supplied and retaining Intel fallback for existing demos.
 macOS selects `native-metal,native-asahi`: a dedicated
 Metal profile when the app provides one, otherwise its qualified shared Asahi
 profile. Comma-separated profiles are tried in order. Once a profile directory
@@ -196,6 +197,14 @@ the runner's working directory. Each app/attempt/phase retains its command,
 bounded console log, exit status, elapsed time, and failed screenshots. A later
 successful retry does not remove those diagnostics. Jenkins archives them even
 when the stage succeeds or fails, including separate Win32 and Win64 invocations.
+
+The invocation's `run.properties` records its planned cases, executable, profile,
+and Jenkins `BUILD_TAG` (empty outside Jenkins). Each app's `case.properties`
+atomically records its number of started attempts and `incomplete`, `passed`,
+`failed`, or `skipped` status. It stays incomplete if the runner is killed. These
+records support Jenkins retry trends and per-build details without counting
+individual install/play phases or reusing another build's results. Successful
+retries remain successful tests, and the attempt limit is unchanged.
 
 The regression tests run with a 32 MiB heap and cover verified filesystem cache
 reuse, corrupt downloads, registry presets, unchanged ZIP bytes, fresh test

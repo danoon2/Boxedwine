@@ -1,3 +1,137 @@
+# Native Windows Emscripten browser workers
+
+Windows can join the app automation pool without WSL or a local Emscripten SDK.
+The Linux compiler still produces ST, MT, JIT and MT JIT once; Windows unstashes
+those same JavaScript/Wasm files and runs the Python harness in headless Chrome.
+
+Give a Windows browser worker the **emscriptenAutomation** label in addition to
+its existing native label. Do not add the `emscripten` label: that also selects
+Unix-only compilation and unit-test tasks. App worker discovery accepts
+`emscripten || emscriptenAutomation`; compiler/unit-test placement is unchanged.
+The current Linux/macOS-only app restrictions remain in effect, leaving 158 of
+202 app/mode cases eligible on Windows. Broaden restrictions only after separate
+qualification of those apps.
+
+Install native Chrome, Java for the Jenkins agent, and a stable Python runtime.
+Set node environment variable `BOXEDWINE_PYTHON` to its `python.exe`; the Windows
+launcher uses this path directly and supports spaces. It otherwise uses `python`
+from the agent's PATH. Avoid depending on a Microsoft Store execution alias or
+Codex's private Python installation. On Windows Nvidia the qualified runtime is
+`C:\jenkins_slave\tools\python-3.14.10\python.exe`, extracted from the official
+[Python 3.14.10 x64 runtime](https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.zip)
+with SHA-256 `cc28026a650970cc1570bb127312f1f9634eb67abfe157ae6ca1acbbc627d091`.
+No additional Python packages are required. This does not change global PATH.
+
+`run-emscripten-worker.ps1` provides `resources`, `prepare`, and `case` actions.
+It enables UTF-8 Python I/O and returns Python's exit code. The same dispatcher,
+case timeouts, three-attempt limit, JUnit/archive handling, and retry reporting
+are used on Unix and Windows. Native NVIDIA/Intel recording settings are separate
+from browser profiles; the manifest already selects Windows browser recordings.
+
+Windows capacity uses `GlobalMemoryStatusEx` and the existing CPU/RAM formula:
+minimum of half the logical CPUs plus one and one slot per 4 GiB, at least one.
+This PC's 28 logical CPUs and approximately 96 GiB compute 15 slots. A node can
+reduce that number with `BOXEDWINE_EMSCRIPTEN_MAX_SLOTS` (positive integer; it
+cannot raise the CPU/RAM ceiling). Windows Nvidia is configured for **8** after
+the 15-slot qualification exposed Chrome shutdown stalls and installer timing
+failures despite ample free memory. Keep one Jenkins executor: the browser stage reserves it and manages its internal pool,
+preventing native/Cinebench work from sharing this machine at the same time.
+
+Local qualification on Windows Nvidia (December 7, 2026) passed all 158 eligible
+cases using build 80's verified runtimes, automation93 and filesystem55. This
+combines 92 earlier successful cases with a final 66-case run at eight slots;
+the final run passed every case on its first attempt with no cleanup errors.
+It is not a fresh 158-case run of the final harness. Result/JUnit parity and the
+retry reporter were checked against all 158 selected outputs. Evidence is under
+`test-results/windows-browser-native`, including `validation.json`,
+`qualification-summary.json`, and retained logs/screenshots from the failed
+high-load runs. These were local harness tests; Jenkins must run a revision
+containing the Windows worker changes before this node can join the browser pool.
+
+Each Windows harness process joins its own kill-on-close Job Object before
+starting Chrome. Normal Windows exits first request Chrome's graceful
+`Browser.close` through that temporary profile's loopback debugging endpoint.
+The job remains the fallback for crashed or unresponsive browsers. A forcibly
+terminated runner therefore cannot leave its browser children running. Normal cleanup stops and waits for the job's descendants, even
+if the original Chrome launcher has already exited. It signals all children
+before waiting, allows up to two minutes for Windows to cancel pending I/O, and
+checks exit signals because terminated processes may remain listed in the job.
+Windows profiles use short temporary paths to avoid Chromium GPU-cache MAX_PATH issues;
+Unix retains workspace profiles to avoid small `/tmp` filesystems. A forced kill
+can leave an unlocked temporary profile directory; normal exits remove it.
+
+Local checks (run with the agent's Python):
+
+```text
+python -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
+python -m unittest discover -s tools/jenkins -p test_windows_process_job.py -v
+python -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v
+groovy tools/jenkins/test_emscripten_automation_pipeline.groovy
+```
+
+The pipeline test exercises both Unix and Windows pools, including preparation
+failures, app failures, cancellation, artifact failures during abort, and Windows
+`STATUS_CONTROL_C_EXIT`. The process test kills a real runner process and verifies
+its owned child exits while an unrelated process remains alive. It also checks
+normal cleanup of a locked profile after the original launcher exits and retained
+job entries for processes that have already terminated.
+
+# Automation retry visibility
+
+The pipeline publishes an **Automation / Automation retries** Plot graph after
+all stages, including failed and aborted builds. Complete coverage contributes
+three series: **Total**, **Native**, and **Browser**. Native includes Cinebench.
+Incomplete coverage contributes only **Incomplete (at least)**, showing observed
+retries without treating unstarted or missing tests as clean zeroes. A failed
+case that exhausts its attempts is complete; a killed or unstarted case is not.
+
+One retry means one extra whole-case attempt: passing on attempt 3 counts as
+2 retries across 1 case. Install/install2/play phases, screenshot recovery inputs,
+asset downloads, and checkout retries do not contribute. Passing after a retry
+still passes the build; the description makes the retry count visible in history.
+For example: `Passed - 3 retries across 3 cases (native 3, browser 0)`.
+
+Each build archives `automation-retries/report.html`, `report.txt`, `report.json`,
+and `counts.csv`. The reports list all cases with app, target, worker, attempt and
+retry counts, final outcome, and artifact links. Retried cases appear first,
+including links to retained logs and failure screenshots. Plot points link to
+the HTML report. The plain-text report works without HTML rendering or a markup
+formatter change. Reporting errors are logged without replacing the test result.
+
+Native runner invocations now write `run.properties` with their planned cases,
+executable, profile and Jenkins `BUILD_TAG`; each case atomically updates
+`case.properties` before an attempt and after its terminal outcome. Only records
+from the current build are collected, so a setup failure cannot count old files.
+Each native stage currently expects two invocations. Update this coverage check
+and the expected source list if the stage layout changes. Browser coverage uses
+the scheduler's complete plan, per-attempt Chrome logs, and final `results.json`.
+The small aggregate records are kept in Pipeline's serializable state.
+
+The graph uses `automation-retries-history.csv`, separate from Cinebench's
+`plot.csv`, and retains trend points when old builds are removed. It uses the
+already installed Plot and Pipeline Utility Steps plugins; Windows agents need
+no additional software. Jenkins builds and stashes the new runner from source,
+so this reporting change does not require a new automation asset ZIP.
+
+History starts with builds using this Jenkinsfile. Older builds are not modified
+or backfilled.
+
+Run the reporting regression checks with:
+
+```text
+groovy tools/jenkins/test_automation_retry_report.groovy
+groovy tools/jenkins/test_emscripten_automation_pipeline.groovy
+groovy tools/jenkins/test_publish_pipeline.groovy
+java tools/automation/BoxedWineRunner/Build.java tools/automation/BoxedWineRunner automation-runner/bin/BoxedWineRunner.jar --test
+```
+
+The report test also supports `-Dboxedwine.test.jenkinsSandbox=true` and
+`-Dboxedwine.test.plotPlugin=true` when Jenkins core and the installed
+script-security/Plot dependencies are on the Java classpath. This checks the
+reporter's Groovy/JDK calls under the default whitelist (mocking only Pipeline
+steps) and passes both complete and partial CSVs through the real Plot reader.
+It does not start a Jenkins controller or change script approvals.
+
 # Native automation filesystem
 
 The root `Jenkinsfile` downloads the full native automation filesystem separately
@@ -10,8 +144,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation92.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation92.zip` from `/automation` on that
+The current app archive is `automation93.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation93.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
@@ -19,6 +153,21 @@ Its exact manifest, source bundle, build records and qualification receipts are
 in the same LAN directory. This CI candidate includes the general Wine light
 state cleanup fix used after a Direct3D device reset. Public filesystem defaults
 and UI catalogs remain on filesystem54 until a separate public release.
+
+Automation93 narrows vkQuake's native Mesa portal comparison from 230x220 to
+180x220, excluding the animated torch edge that caused build 80's Linux x64
+retry. Its reference is an exact crop of the previous image; the central portal
+and separate upper-arch checkpoint remain checked. The input sequence,
+comparison threshold, timeouts and game files are unchanged.
+
+The saved failed frame changes from 24 differing pixels to zero with this crop;
+the original upper-arch check also passes. Blank and shifted-image controls
+still fail. Two fresh single-attempt native Mesa runs on the Linux x64 worker,
+using build 80's runtime, passed both checkpoints. All browser overlays are
+unchanged. Automation92's Descent 3 recovery is retained; Motorhead and its
+existing whole-case retries remain unchanged by the user's decision.
+Evidence is under `tmp/catalog-automation/release93-vkquake` and in the archive's
+`automation/provenance/release93.json`.
 
 Automation92 updates only Descent 3's native Adreno briefing recording. Build 80's
 Windows ARM64 attempt stayed in the briefing after its single Escape press.
@@ -159,13 +308,13 @@ Missing, unclassified or overlapping entries fail preparation. Alice and Alone
 in the Dark are native-only; the browser runner never launches them.
 
 The requested 3DMark browser scope is 2001 SE, 03 and 05. All three are
-included in automation92: 2001 SE and 05 use all four targets; 03 uses ST and
+included in automation93: 2001 SE and 05 use all four targets; 03 uses ST and
 ST JIT because its original FMOD worker lifetime race blocks MT and MT JIT.
 3DMark06 is native-only. Vantage was removed from automation81 and from the
 manifest's archive inventory at the user's request on December 4. The retained
 Vantage diagnostics below are historical and are not release blockers.
 
-Automation92 covers 57 functional native apps plus the separate Cinebench suite.
+Automation93 covers 57 functional native apps plus the separate Cinebench suite.
 Browser coverage remains 51 apps with 202 enabled target cases. New browser demos use the
 normal parallel-per-demo scheduling policy. Existing per-app worker restrictions
 remain in force. Automation85 adds bounded Steel Soldiers dialog recovery and
@@ -761,6 +910,34 @@ application result. Each unit test already uses an isolated Firefox profile,
 an emrun-owned browser PID and bounded runtime. Cleanup must stay scoped to
 the launched process rather than every process with the same executable name.
 
+Windows Win32/Win64 Cinebench runs in the separate `Windows Cinebench` stage
+on `windowsPerformance`. Keep that label only on the existing benchmark machine
+and retain its `windows` label for ordinary builds and app automation. Additional
+Windows machines can use `windows` without changing which machine contributes
+the historical Cinebench scores. The dedicated stage still publishes the
+`windowsPerf` stash consumed by `Performance`; Windows ARM64 is unchanged.
+Keep one Jenkins executor on the benchmark machine so its other jobs cannot
+run alongside Cinebench.
+
+Windows app workers can set the Jenkins node environment variable
+`BOXEDWINE_NATIVE_GRAPHICS_PROFILE=native-nvidia` for NVIDIA recordings. The
+existing Intel worker defaults to `native-intel`; both Win32 and Win64 use the
+same selected profile. Each Windows app/benchmark stage checks out its own
+workspace so it can run on a different worker from the compilation stage.
+Run the agent in an active logged-in desktop session for native graphics.
+
+The December 7 local NVIDIA qualification on DESKTOP-IH1GF8J (RTX 4070 SUPER)
+passed all 57 apps on Win32 and all 57 on Win64 with automation93, filesystem55
+and the unchanged build80 runtimes. Win32 passed first attempts in 19.0 minutes;
+Win64 completed in 31.5 minutes, with MechCommander2 passing attempt2 after its
+mission rendered without the HUD. That frame is consistent with the documented
+cinematic-timer defect; this run did not capture the internal timer fields.
+The final attempts passed all 226 phases and 1,374 screenshot checkpoints.
+All packaged app files and the runtime/filesystem hashes remained unchanged.
+No game patch, recording change or additional automation ZIP was required.
+Evidence is in `test-results/windows-native93/qualification.json`, including
+all attempts; the first run interrupted by concurrent tmp cleanup is excluded.
+
 Jenkins builds the four recorder runtimes once on `emscripten && linux64`, then
 releases that executor and creates a shared queue of the 202 enabled app/mode
 cases. Each online `emscripten` worker gets one node reservation for its browser
@@ -954,6 +1131,7 @@ python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resource
 node --test tools/jenkins/test_emscripten_automation_client.mjs
 groovy tools/jenkins/test_emscripten_automation_pipeline.groovy
 groovy tools/jenkins/test_cinebench_pipeline.groovy
+groovy tools/jenkins/test_windows_automation_pipeline.groovy
 ```
 
 # Browser unit-test shutdown

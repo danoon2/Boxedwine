@@ -1,3 +1,45 @@
+import groovy.transform.Field
+
+// CPS checkpoints persist these small records across controller restarts.
+// Parallel branches own distinct keys and only replace whole completed records.
+@Field Map automationRetries = [native: [:], browser: [:], browserPlan: null, errors: [:]]
+
+void recordNativeRetries(String source, String root) {
+    try {
+        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
+        automationRetries.native[source] = reporter.nativeReport(source, root, env.BUILD_TAG, env.NODE_NAME)
+    } catch (InterruptedException stopped) { throw stopped }
+    catch (Exception failure) {
+        automationRetries.errors[source] = failure.message
+        echo "WARNING: Retry report unavailable for ${source}: ${failure.message}"
+    }
+}
+
+void recordBrowserRetries(Map task, String worker, String root) {
+    try {
+        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
+        automationRetries.browser[task.id] = reporter.browserReport(task, worker, root)
+    } catch (InterruptedException stopped) { throw stopped }
+    catch (Exception failure) {
+        automationRetries.errors["browser/${task.id}".toString()] = failure.message
+        echo "WARNING: Retry report unavailable for ${task.id}: ${failure.message}"
+    }
+}
+
+void publishAutomationRetries() {
+    try {
+        if (!fileExists('tools/jenkins/automation_retry_report.groovy')) gitCheckout()
+        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
+        reporter.publish(automationRetries, ['Linux x64', 'Linux ARM64', 'macOS ARM64',
+                                            'Windows apps', 'Windows Cinebench', 'Windows ARM64'])
+    } catch (InterruptedException stopped) { throw stopped }
+    catch (Exception failure) {
+        // Observability must not hide the original test result or stop publication.
+        if (!currentBuild.description) currentBuild.description = "${currentBuild.currentResult} - retry report unavailable"
+        echo "WARNING: Could not publish automation retry report: ${failure.message}"
+    }
+}
+
 // Notes:
 // Windows workers: Visual Studio C++ tools for their targets and wget/unzip/java
 // in PATH. Packaging reuses the pinned .NET 10 SDK on the worker, downloading it
@@ -169,6 +211,23 @@ void buildAndRunShardedEmscriptenUnitTest(String testName, String target, String
     parallel batches
 }
 
+void runWindowsAppAutomation() {
+    // A node property selects the recordings for each Windows machine's GPU.
+    def profile = env.BOXEDWINE_NATIVE_GRAPHICS_PROFILE?.trim() ?: 'native-intel'
+    if (!(profile in ['native-intel', 'native-nvidia'])) {
+        error("Unsupported Windows graphics profile: ${profile}")
+    }
+    echo "Windows app automation graphics profile: ${profile}"
+    withEnv(["BOXEDWINE_NATIVE_GRAPHICS_PROFILE=${profile}"]) {
+        bat '''
+            java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile "%BOXEDWINE_NATIVE_GRAPHICS_PROFILE%" -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
+        '''
+        bat '''
+            java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile "%BOXEDWINE_NATIVE_GRAPHICS_PROFILE%" -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
+        '''
+    }
+}
+
 void runCinebench(String name, Closure run) {
     def result = "perfScripts/cinebench/cinebench/perf-${name}.csv"
     // A stale result must not turn a failed run green. The automation runner
@@ -182,12 +241,42 @@ void runCinebench(String name, Closure run) {
     }
 }
 
+def runEmscriptenWorker(String action) {
+    if (!(action in ['resources', 'prepare', 'case'])) error("Unknown browser worker action: ${action}")
+    if (!isUnix()) {
+        def options = [script: "& tools/jenkins/run-emscripten-worker.ps1 -Action '${action}'"]
+        if (action == 'resources') options.returnStdout = true
+        if (action == 'case') options.returnStatus = true
+        return powershell(options)
+    }
+    def commands = [
+        resources: '''#!/bin/bash
+            set -euo pipefail
+            python3 tools/jenkins/emscripten_worker_resources.py --results project/emscripten/automation-results --build "$BUILD_NUMBER"
+        ''',
+        prepare: '''#!/bin/bash
+            set -euo pipefail
+            python3 tools/jenkins/run_emscripten_automation.py --reuse-prepared --prepare-only
+        ''',
+        case: '''#!/bin/bash
+            set -euo pipefail
+            source tools/jenkins/opengl-automation-env.sh
+            python3 tools/jenkins/run_emscripten_automation.py --prepared --retries 3 --target "$BOXEDWINE_AUTOMATION_TARGET" --app "$BOXEDWINE_AUTOMATION_APP" --output "$BOXEDWINE_AUTOMATION_OUTPUT"
+        '''
+    ]
+    def options = [script: commands[action]]
+    if (action == 'resources') options.returnStdout = true
+    if (action == 'case') options.returnStatus = true
+    return sh(options)
+}
+
 void runDistributedEmscriptenAutomation() {
     def targets = [st: 'Automation', mt: 'AutomationMultiThreaded',
                    jit: 'AutomationJit', mtjit: 'AutomationMultiThreadedJit']
     def scheduler
     def queue
     def workerNames = []
+    def workerLabel = 'emscripten || emscriptenAutomation'
     // Compile once, then release the executor before reserving the worker pools.
     node('emscripten && linux64') {
         ws("${env.WORKSPACE}@EmscriptenAppBuild") {
@@ -207,20 +296,24 @@ void runDistributedEmscriptenAutomation() {
                 '''
                 def manifest = readJSON(file: 'tools/jenkins/emscripten-automation.json', returnPojo: true)
                 scheduler = load 'tools/jenkins/emscripten_automation_scheduler.groovy'
-                workerNames = nodesByLabel(label: 'emscripten', offline: false).toList().sort()
-                def byLabel = ['emscripten': workerNames]
+                workerNames = nodesByLabel(label: workerLabel, offline: false).toList().sort()
+                def byLabel = [(workerLabel): workerNames]
                 def eligible = [:]
                 manifest.apps.each { app ->
-                    def label = manifest.agent_labels?.get(app) ?: 'emscripten'
+                    def label = manifest.agent_labels?.get(app) ?: workerLabel
                     if (!byLabel.containsKey(label)) {
                         byLabel[label] = nodesByLabel(label: label, offline: false).toList()
                     }
                     eligible[app] = workerNames.findAll { byLabel[label].contains(it) }
                 }
                 queue = scheduler.createQueue(manifest, eligible)
+                automationRetries.browserPlan = queue.pending.collect { [id: it.id, app: it.app, target: it.target] }
                 stash name: 'emscripten-app-harness', includes: [
                     'tools/jenkins/run_emscripten_automation.py',
                     'tools/jenkins/emscripten_worker_resources.py',
+                    'tools/jenkins/run-emscripten-worker.ps1',
+                    'tools/jenkins/windows_process_job.py',
+                    'tools/jenkins/automation_retry_report.groovy',
                     'tools/jenkins/emscripten-automation-client.js',
                     'tools/jenkins/emscripten-automation.json',
                     'tools/jenkins/opengl-automation-env.sh',
@@ -250,19 +343,12 @@ void runDistributedEmscriptenAutomation() {
                         stage("Prepare browser worker ${worker}") {
                             unstash 'emscripten-app-harness'
                             targets.each { target, buildDir -> unstash "emscripten-app-${target}" }
-                            resources = readJSON(returnPojo: true, text: sh(returnStdout: true, script: '''#!/bin/bash
-                                set -euo pipefail
-                                python3 tools/jenkins/emscripten_worker_resources.py \
-                                    --results project/emscripten/automation-results --build "$BUILD_NUMBER"
-                            '''))
+                            resources = readJSON(returnPojo: true, text: runEmscriptenWorker('resources'))
                             def resourceFile = "project/emscripten/automation-results/${env.BUILD_NUMBER}/workers/${workerIndex}/resources.json"
                             writeJSON file: resourceFile, json: [node: worker, resources: resources], pretty: 2
                             archiveArtifacts artifacts: resourceFile
                             // Complete shared cache writes before any slot starts.
-                            sh '''#!/bin/bash
-                                set -euo pipefail
-                                python3 tools/jenkins/run_emscripten_automation.py --reuse-prepared --prepare-only
-                            '''
+                            runEmscriptenWorker('prepare')
                             scheduler.registerWorker(queue, worker, resources)
                             echo "Running ${resources.slots} browser slots on ${worker} (CPU limit ${resources.cpu_limit}, RAM limit ${resources.ram_limit})"
                         }
@@ -292,19 +378,10 @@ void runDistributedEmscriptenAutomation() {
                                                         "BOXEDWINE_AUTOMATION_OUTPUT=${results}"
                                                     ]) {
                                                         timeout(time: 150, unit: 'MINUTES') {
-                                                            def status = sh(returnStatus: true, script: '''#!/bin/bash
-                                                                set -euo pipefail
-                                                                source tools/jenkins/opengl-automation-env.sh
-                                                                python3 tools/jenkins/run_emscripten_automation.py \
-                                                                    --prepared \
-                                                                    --retries 3 \
-                                                                    --target "$BOXEDWINE_AUTOMATION_TARGET" \
-                                                                    --app "$BOXEDWINE_AUTOMATION_APP" \
-                                                                    --output "$BOXEDWINE_AUTOMATION_OUTPUT"
-                                                            ''')
+                                                            def status = runEmscriptenWorker('case')
                                                             // A stopped durable shell can report its signal exit
                                                             // instead of throwing Pipeline's interruption exception.
-                                                            if (status == 130 || status == 143) {
+                                                            if (status in [130, 143, -1073741510]) { // Windows STATUS_CONTROL_C_EXIT
                                                                 scheduler.cancelQueue(queue)
                                                                 error("Browser automation interrupted (exit ${status})")
                                                             }
@@ -317,6 +394,7 @@ void runDistributedEmscriptenAutomation() {
                                                     throw stopped
                                                 } finally {
                                                     try {
+                                                        recordBrowserRetries(task, worker, results)
                                                         archiveArtifacts artifacts: "${results}/**/*", allowEmptyArchive: true
                                                         junit testResults: "${results}/junit.xml", allowEmptyResults: true
                                                     } catch (Exception reportFailure) {
@@ -830,9 +908,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation92.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
                                 rm -rf automation
-                                unzip automation92.zip
+                                unzip automation93.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -856,6 +934,7 @@ pipeline {
                     }
                     post {
                         always {
+                            script { recordNativeRetries('Linux x64', 'project/linux/automation') }
                             archiveArtifacts artifacts: 'project/linux/automation/automation-results/**/*', allowEmptyArchive: true
                         }
                     }
@@ -867,9 +946,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation92.zip http://192.168.48.93/automation/automation92.zip --output automation92.zip
+                                curl -z automation93.zip http://192.168.48.93/automation/automation93.zip --output automation93.zip
                                 rm -rf automation
-                                unzip automation92.zip
+                                unzip automation93.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -896,6 +975,7 @@ pipeline {
                     }
                     post {
                         always {
+                            script { recordNativeRetries('macOS ARM64', 'project/mac-xcode/automation') }
                             archiveArtifacts artifacts: 'project/mac-xcode/automation/automation-results/**/*', allowEmptyArchive: true
                         }
                     }
@@ -907,9 +987,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation92.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
                                 rm -rf automation
-                                unzip automation92.zip
+                                unzip automation93.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -933,6 +1013,7 @@ pipeline {
                     }
                     post {
                         always {
+                            script { recordNativeRetries('Linux ARM64', 'project/linux/automation') }
                             archiveArtifacts artifacts: 'project/linux/automation/automation-results/**/*', allowEmptyArchive: true
                         }
                     }
@@ -942,10 +1023,41 @@ pipeline {
                         label "windows"
                     }
                     steps {
+                        script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation92.zip
-                            tar -xf automation92.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
+                            tar -xf automation93.zip
+                        '''
+                        dir("automation") {
+                            script { prepareNativeAutomationFilesystem() }
+                            unstash "windows"
+                            powershell '& ../tools/jenkins/prepare-windows-desktop.ps1'
+                            script { runWindowsAppAutomation() }
+                        }
+                    }
+                    post {
+                        always {
+                            script {
+                                try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
+                                finally {
+                                    recordNativeRetries('Windows apps', 'automation')
+                                    archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+                                }
+                            }
+                        }
+                    }
+                }
+                stage ('Windows Cinebench') {
+                    agent {
+                        label "windowsPerformance"
+                    }
+                    steps {
+                        script { gitCheckout() }
+                        powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
+                        bat '''
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
+                            tar -xf automation93.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -956,29 +1068,26 @@ pipeline {
                                     java -jar bin\\BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Win32\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
                                 '''
                             }
-                            bat '''
-                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile native-intel -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win32\\Boxedwine.exe\" -nosound -novideo
-                            '''
                             runCinebench('Cinebench-Win64') {
                                 bat '''
                                     java -jar bin\\BoxedWineRunner.jar -attempts 3 -user-reg fs/user.reg -name \"Cinebench-Win64\" \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\perfScripts\\cinebench\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
                                 '''
                             }
-                            bat '''
-                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile native-intel -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\Win64\\Boxedwine_console.exe\" -nosound -novideo
-                            '''
                             stash includes: 'perfScripts/cinebench/cinebench/perf*.csv', name: 'windowsPerf'
-                        }                        
+                        }
                     }
                     post {
                         always {
                             script {
                                 try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
-                                finally { archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true }
+                                finally {
+                                    recordNativeRetries('Windows Cinebench', 'automation')
+                                    archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+                                }
                             }
                         }
                     }
-                } 
+                }
                 stage ('Windows ARM64 Automation') {
                     agent {
                         label "windowsARM64"
@@ -986,8 +1095,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation92.zip
-                            tar -xf automation92.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation93.zip
+                            tar -xf automation93.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1008,7 +1117,10 @@ pipeline {
                         always {
                             script {
                                 try { powershell '& tools/jenkins/stop-windows-automation.ps1' }
-                                finally { archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true }
+                                finally {
+                                    recordNativeRetries('Windows ARM64', 'automation')
+                                    archiveArtifacts artifacts: 'automation/automation-results/**/*', allowEmptyArchive: true
+                                }
                             }
                         }
                     }
@@ -1046,7 +1158,8 @@ pipeline {
         always {
             node('linux64') {
                 script {
-                    publishBuildSite()
+                    try { publishBuildSite() }
+                    finally { publishAutomationRetries() }
                 }
             }
         }

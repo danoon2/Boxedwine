@@ -40,9 +40,6 @@ if (Boolean.getBoolean('boxedwine.test.jenkinsSandbox')) {
 
 try {
 def targets = ['st', 'mt', 'jit', 'mtjit']
-def workers = ['Linux x64', 'Linux Arm64 M1', 'Mac M4']
-def workerLabels = ['Linux x64': 'emscripten linux64', 'Linux Arm64 M1': 'emscripten linuxArm64', 'Mac M4': 'emscripten macArmv8']
-def capacities = ['Linux x64': 15, 'Linux Arm64 M1': 3, 'Mac M4': 6]
 def declaration = jenkinsfile.text.split("stage \\('Emscripten App Automation'\\)")[1].split("stage \\('Linux ")[0]
 assert declaration.contains('agent none')
 
@@ -150,11 +147,19 @@ try { scheduler.claimCase(limited, 'one'); assert false } catch (Exception expec
 }
 println 'PASS: worker case limits, draining, checkpoint persistence, peer progress, release, validation'
 
+[false, true].each { windowsMode ->
+def unrestrictedWorker = windowsMode ? 'Windows Nvidia' : 'Linux Arm64 M1'
+def workers = windowsMode ? ['Linux x64', 'Mac M4', unrestrictedWorker] : ['Linux x64', unrestrictedWorker, 'Mac M4']
+def workerLabels = ['Linux x64': 'emscripten linux64', 'Mac M4': 'emscripten macArmv8']
+workerLabels[unrestrictedWorker] = windowsMode ? 'windows emscriptenAutomation' : 'emscripten linuxArm64'
+def capacities = ['Linux x64': 15, 'Mac M4': 6]
+capacities[unrestrictedWorker] = windowsMode ? 15 : 3
+def faultCase = windowsMode ? 'mt/abiword' : 'mt/daytona'
 def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets': ['st', 'st'],
                        'invalid unknown targets': ['other'], 'invalid null targets': null,
                        'invalid string targets': 'st']
 (['success', 'app failure', 'restore failure', 'prepare failure', 'user abort', 'abort with report failure',
-  'shell SIGINT', 'shell SIGTERM', 'selective targets',
+  'shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit', 'selective targets',
   'no eligible worker', 'unavailable required workers'] + invalidSettings.keySet()).each { scenario ->
     def selectedScenario = System.getProperty('boxedwine.test.pipelineScenario')
     if (selectedScenario && selectedScenario != scenario) return
@@ -190,11 +195,20 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         },
         nodesByLabel: { options ->
             assert options.offline == false
-            if (options.label == 'emscripten') return workers
+            if (options.label == 'emscripten || emscriptenAutomation') return workers
             assert options.label == 'emscripten && (linux64 || macArmv8)'
             return scenario == 'no eligible worker' ? [] : ['Linux x64', 'Mac M4']
         },
-        load: { name -> assert name == 'tools/jenkins/emscripten_automation_scheduler.groovy'; scheduler },
+        load: { name ->
+            if (name == 'tools/jenkins/automation_retry_report.groovy') return [browserReport: { task, worker, root ->
+                assert runs.contains(task.id) && caseWorkers[task.id] == worker
+                assert root == "project/emscripten/automation-results/42/${task.id}"
+                [kind: 'browser', app: task.app, target: task.target, worker: worker,
+                 attempts: 1, retries: 0, status: 'passed', path: root, diagnostics: []]
+            }]
+            assert name == 'tools/jenkins/emscripten_automation_scheduler.groovy'
+            scheduler
+        },
         ws: { path, body -> assert path.endsWith('@EmscriptenAppBuild') || path.endsWith('@EmscriptenApps'); body() },
         stage: { name, body -> def before = stageName; stageName = name.toString(); try { body() } finally { stageName = before } },
         checkout: { ignored -> [GIT_COMMIT: 'tested-commit'] },
@@ -233,7 +247,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             assert body() // Serial integration has no outstanding peer leases.
         },
         echo: { message -> assert message.startsWith('Running ') },
-        sh: { argument ->
+        mockCommand: { argument ->
             if (argument instanceof Map && argument.returnStdout) {
                 assert argument.returnStdout && argument.script.contains('emscripten_worker_resources.py')
                 return JsonOutput.toJson([slots: capacities[environment.NODE_NAME], cpu_limit: 15, ram_limit: 15,
@@ -246,7 +260,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
                 assert !prepared && command.contains('--reuse-prepared') && restoredStashes.size() == 5
                 preparations++
                 if ((scenario == 'prepare failure' && environment.NODE_NAME == 'Mac M4') ||
-                    (scenario == 'unavailable required workers' && environment.NODE_NAME != 'Linux Arm64 M1')) throw new IOException('Fixture failed preparation')
+                    (scenario == 'unavailable required workers' && environment.NODE_NAME != unrestrictedWorker)) throw new IOException('Fixture failed preparation')
                 prepared = true
                 return
             }
@@ -263,11 +277,12 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
                 if (status != 0) throw new IOException("script returned exit code ${status}")
                 return null
             }
-            if (key == 'mt/daytona') {
+            if (key == faultCase) {
                 if (scenario == 'app failure') return shellExit(1)
                 if (scenario in ['user abort', 'abort with report failure']) throw new InterruptedException('Fixture user abort')
                 if (scenario == 'shell SIGINT') return shellExit(130)
                 if (scenario == 'shell SIGTERM') return shellExit(143)
+                if (scenario == 'Windows CTRL_C exit') return shellExit(-1073741510)
             }
             return shellExit(0)
         },
@@ -278,12 +293,29 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         error: { message -> throw new IOException(message.toString()) },
         archiveArtifacts: { options ->
             archives << options.artifacts.toString()
-            if (scenario == 'abort with report failure' && options.artifacts.toString().endsWith('/mt/daytona/**/*')) {
+            if (scenario == 'abort with report failure' && options.artifacts.toString().endsWith("/${faultCase}/**/*")) {
                 throw new IOException('Fixture archive failed during user abort')
             }
         },
         junit: { options -> reports << options.testResults.toString() },
     ])
+    binding.setVariable('isUnix', { environment.NODE_NAME != 'Windows Nvidia' })
+    binding.setVariable('sh', { argument ->
+        assert environment.NODE_NAME != 'Windows Nvidia': 'Windows must never run bash'
+        binding.getVariable('mockCommand').call(argument)
+    })
+    binding.setVariable('powershell', { argument ->
+        assert environment.NODE_NAME == 'Windows Nvidia'
+        def action = ['resources', 'prepare', 'case'].find { argument.script.endsWith("-Action '${it}'") }
+        assert action && argument.script.startsWith('& tools/jenkins/run-emscripten-worker.ps1')
+        assert (argument.returnStdout == true) == (action == 'resources')
+        assert (argument.returnStatus == true) == (action == 'case')
+        def equivalent = [:]
+        equivalent.putAll(argument)
+        equivalent.script = [resources: 'emscripten_worker_resources.py',
+            prepare: '--reuse-prepared --prepare-only', case: '--prepared --retries 3 --app --target'][action]
+        binding.getVariable('mockCommand').call(equivalent)
+    })
     def pipeline = new GroovyShell(loader, binding).parse(jenkinsfile)
     boolean aborted = false, rejected = false
     try { pipeline.runDistributedEmscriptenAutomation() }
@@ -293,21 +325,26 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         aborted = true
     }
     catch (Exception error) {
-        assert invalid || scenario in ['no eligible worker', 'unavailable required workers', 'shell SIGINT', 'shell SIGTERM']
+        if (!(invalid || scenario in ['no eligible worker', 'unavailable required workers', 'shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit'])) throw error
         if (invalid) assert error.message.contains('abiword: targets must be a nonempty list of unique')
         if (scenario == 'no eligible worker') assert error.message.contains('no online worker')
         if (scenario == 'unavailable required workers') assert error.message.startsWith('Browser cases were not completed:')
-        if (scenario in ['shell SIGINT', 'shell SIGTERM']) assert error.message.startsWith('Browser automation was interrupted;')
+        if (scenario in ['shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit']) assert error.message.startsWith('Browser automation was interrupted;')
         rejected = true
     }
     assert nodeDepth == 0
+    assert pipeline.automationRetries.browser.keySet() == runs as Set
+    if (!invalid && scenario != 'no eligible worker') {
+        assert pipeline.automationRetries.browserPlan.collect { it.id }.toSet() == expected
+        assert stashes['emscripten-app-harness'].contains('automation_retry_report.groovy')
+    }
     if (invalid || scenario == 'no eligible worker') {
         assert rejected && !dispatched && allocations.isEmpty() && stashes.isEmpty() && runs.isEmpty()
     } else if (scenario in ['user abort', 'abort with report failure']) {
         assert aborted && allocations.size() < workers.size() && failures == 0
-    } else if (scenario in ['shell SIGINT', 'shell SIGTERM']) {
+    } else if (scenario in ['shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit']) {
         assert rejected && failures == 1 && runs.size() < expected.size()
-        assert runs.last() == 'mt/daytona': 'No slot may claim new work after a terminated shell'
+        assert runs.last() == faultCase: 'No slot may claim new work after a terminated shell'
         assert reports.size() == runs.size()
     } else {
         assert allocations.toSet() == workers as Set
@@ -319,9 +356,10 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         assert cleared.toSet().size() == expectedRuns.size() && reports.size() == expectedRuns.size()
         assert archives.findAll { it.endsWith('/**/*') }.size() == expectedRuns.size()
         assert failures == (scenario in ['success', 'selective targets'] ? 0 : scenario == 'unavailable required workers' ? 2 : 1)
-        caseWorkers.each { key, worker -> if (config.agent_labels.containsKey(key.split('/')[1])) assert worker != 'Linux Arm64 M1' }
+        caseWorkers.each { key, worker -> if (config.agent_labels.containsKey(key.split('/')[1])) assert worker != unrestrictedWorker }
     }
-    println "PASS: ${scenario}"
+    println "PASS: ${windowsMode ? 'Windows pool' : 'Unix pool'} / ${scenario}"
+}
 }
 } finally {
     sandboxScope?.close()

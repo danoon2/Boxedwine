@@ -57,6 +57,37 @@ public class RunnerTests {
         check(chars <= StreamGobbler.MAX_CHARS + 200, "unbounded text storage");
     }
 
+    private static java.util.Properties readProperties(Path path) throws IOException {
+        java.util.Properties values = new java.util.Properties();
+        try (java.io.Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            values.load(reader);
+        }
+        return values;
+    }
+
+    private static void checkRetryReports(Path root, Path jar) throws Exception {
+        Path failed = fixture(root, "retry-report-failed");
+        run(failed, jar, failed.resolve("missing-executable"), 1);
+        Path report;
+        try (Stream<Path> runs = Files.list(failed.resolve("automation-results"))) {
+            report = runs.findFirst().get();
+        }
+        java.util.Properties manifest = readProperties(report.resolve("run.properties"));
+        check(manifest.getProperty("cases").equals("1") && manifest.getProperty("case.0").equals("app"), "report lost planned cases");
+        check(manifest.getProperty("executable").endsWith("missing-executable"), "report lost executable");
+        String tag = System.getenv("BUILD_TAG");
+        check(manifest.getProperty("buildTag").equals(tag == null ? "" : tag), "report lost build identity");
+        java.util.Properties progress = readProperties(report.resolve("app/case.properties"));
+        check(progress.getProperty("attempts").equals("3") && progress.getProperty("status").equals("failed"), "report lost exhausted attempts");
+        Path app = report.resolve("app");
+        RetryReport.progress(app, 2, "incomplete");
+        check(readProperties(app.resolve("case.properties")).getProperty("status").equals("incomplete"), "aborted report looks complete");
+        RetryReport.progress(app, 2, "passed");
+        progress = readProperties(app.resolve("case.properties"));
+        check(progress.getProperty("attempts").equals("2") && progress.getProperty("status").equals("passed"), "report lost recovered retry");
+        check(!Files.exists(app.resolve("case.properties.tmp")), "report left temporary progress");
+    }
+
     private static void checkLineEndings() {
         byte[] text = "one\rtwo\r\n\nscript: success\nlast".getBytes(StandardCharsets.UTF_8);
         StreamGobbler gobbler = new StreamGobbler(new ByteArrayInputStream(text), "endings");
@@ -138,7 +169,7 @@ public class RunnerTests {
             Path appResults = runs.findFirst().get().resolve("app");
             check(Files.isRegularFile(appResults.resolve("attempt-1/play/result.properties")), "single attempt lost diagnostics");
             try (Stream<Path> attempts = Files.list(appResults)) {
-                check(attempts.count() == 1, "single attempt created retry diagnostics");
+                check(attempts.filter(Files::isDirectory).count() == 1, "single attempt created retry diagnostics");
             }
         }
         for (String invalid : Arrays.asList("0", "-1", "invalid", "2147483648")) {
@@ -218,6 +249,8 @@ public class RunnerTests {
         try (Stream<Path> runs = Files.list(recovered.resolve("automation-results"))) {
             diagnostics = runs.findFirst().get().resolve("app");
         }
+        java.util.Properties recoveredReport = readProperties(diagnostics.resolve("case.properties"));
+        check(recoveredReport.getProperty("attempts").equals("2") && recoveredReport.getProperty("status").equals("passed"), "recovered run report incorrect");
         Path first = diagnostics.resolve("attempt-1/play");
         Path second = diagnostics.resolve("attempt-2/play");
         check(Files.readAllLines(first.resolve("console.log")).contains("first attempt fault"), "retry lost failure log");
@@ -261,6 +294,7 @@ public class RunnerTests {
         check(Files.readAllLines(marker).equals(Arrays.asList("existing writable root")), "skip removed existing root");
         try (Stream<Path> runs = Files.list(fixture.resolve("automation-results"))) {
             Path attempt = runs.findFirst().get().resolve("app/attempt-1");
+            check(readProperties(attempt.getParent().resolve("case.properties")).getProperty("status").equals("skipped"), "skip missing from retry report");
             java.util.Properties diagnostic = new java.util.Properties();
             try (java.io.Reader reader = Files.newBufferedReader(attempt.resolve("result.properties"), StandardCharsets.UTF_8)) {
                 diagnostic.load(reader);
@@ -418,6 +452,7 @@ public class RunnerTests {
                 Main.appOverlay(gl.toString(), settings);
                 throw new AssertionError("invalid overlay path accepted");
             } catch (IOException expected) { }
+            checkRetryReports(root, Paths.get(args[0]).toAbsolutePath());
             FilesystemTests.run(Files.createDirectory(root.resolve("filesystem")));
             checkUnsupportedProfiles(root, Paths.get(args[0]).toAbsolutePath());
             checkProcesses(root, Paths.get(args[0]).toAbsolutePath());

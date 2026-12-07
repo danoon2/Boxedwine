@@ -2,11 +2,34 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+import emscripten_worker_resources as resources
 
 from emscripten_worker_resources import GIB, capacity, recent_durations
 
 
 class WorkerResourcesTest(unittest.TestCase):
+    def test_node_cap_can_reduce_but_not_exceed_capacity(self):
+        self.assertEqual(capacity(28, 96 * GIB, 8)['slots'], 8)
+        self.assertEqual(capacity(28, 96 * GIB, 8)['slot_cap'], 8)
+        self.assertEqual(capacity(28, 96 * GIB, 99)['slots'], 15)
+        self.assertEqual(capacity(28, 2 * GIB, 8)['slots'], 1)
+        for invalid in (0, -1, True):
+            with self.assertRaises(ValueError):
+                capacity(28, 96 * GIB, invalid)
+
+    def test_windows_physical_memory(self):
+        def fill(pointer):
+            status = pointer._obj
+            self.assertEqual(status.length, 64)
+            status.total_physical = 96 * GIB
+            return 1
+        api = Mock()
+        api.GlobalMemoryStatusEx.side_effect = fill
+        with patch.object(resources.sys, 'platform', 'win32'), patch.object(resources.ctypes, 'WinDLL', return_value=api, create=True):
+            self.assertEqual(resources.physical_memory(), 96 * GIB)
+        self.assertEqual(capacity(28, 96 * GIB)['slots'], 15)
+
     def test_actual_workers_and_limits(self):
         self.assertEqual(capacity(28, 65607656 * 1024)['slots'], 15)
         self.assertEqual(capacity(8, 15857312 * 1024)['slots'], 3)
