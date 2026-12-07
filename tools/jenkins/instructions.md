@@ -913,7 +913,8 @@ the launched process rather than every process with the same executable name.
 
 Native Windows app automation has separate `Windows Win32 Automation` and
 `Windows Win64 Automation` stages in the automation parallel group. Each reserves
-one `windows` worker and runs all apps sequentially for that architecture. With
+one `windows` worker and runs the app suite for that architecture, preserving
+the Java runner's existing per-game thread pool. With
 both Windows machines available, they can each take one architecture. Keep one
 executor per machine; if only one is available, the stages run sequentially.
 Each architecture uses its own workspace (`@Win32Automation` / `@Win64Automation`)
