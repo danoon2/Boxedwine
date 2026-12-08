@@ -610,6 +610,14 @@
       },
       "apply_patch": "wine11_wined3d_reset_lights.patch",
       "reason": "Clear active light slots when freeing stateblock lights so device reset cannot retain dangling pointers or prevent newly enabled lights from rendering"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_floodfill_color_mask.patch",
+      "reason": "Ignore unused alpha bits when matching flood-fill colors so presenting a window cannot let Bang! Bang!'s ground fill cross its black terrain boundary"
     }
   ]
 }

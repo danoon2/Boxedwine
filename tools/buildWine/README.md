@@ -15,6 +15,14 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 58 publishes the flood-fill color comparison fix from candidate 57,
+with source and build records kept outside the runtime archives. The native
+catalogs, automation96 and `/v2/latest` select `/v2/58/`; the staged `/test/`
+website uses its web variant. The unchanged patched binaries pass Bang! Bang!'s
+seven screenshot gates in all four browser modes and native playback, plus the
+12-case native color probe. Binary qualification is in `tmp/bang-sky-20261208`;
+final archive validation and publication records are in `tmp/filesystem-v58-release`.
+
 Revision 56 selects the D3D7 vertex-storage policy in regular Wine and WebGL
 source series v63. Software vertex processing and pretransformed buffers use
 CPU submission; untransformed hardware T&L buffers retain GPU storage and
@@ -27,8 +35,7 @@ and `changes.txt` change; all other member bytes and ZIP metadata are preserved.
 Both final variants pass the 48-case, 288-draw, 3,641-check lifetime matrix in
 all four browser modes and on native Win32/x64. Filesystem smoke and 136 builder
 checks pass. Release artifacts and validation records are retained in
-`tmp/filesystem-v56-release`. The native catalogs, web build defaults, automation
-and `/v2/latest` select `/v2/56/`; broad Jenkins qualification follows these pins.
+`tmp/filesystem-v56-release`. The original release remains available at `/v2/56/`.
 
 Revision 54 remains available at `/v2/54/`. It serializes setupapi's device-instance table access
 and gives the fixed-function GLSL material structure a name, preserving emissive
@@ -382,7 +389,7 @@ Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v56` and `web-v56` profiles. The complete filesystem is
+archives in its `full-v58` and `web-v58` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

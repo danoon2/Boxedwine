@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v56-vertex-storage-20261207",
+  "manifest_id": "wine11-webgl-filesystems-v58-floodfill-20261208",
   "wine_version": "11.0",
-  "build_date": "2026-12-07",
+  "build_date": "2026-12-08",
   "source_date_epoch": 1768319767,
   "wine_source_commit": "db11d0fe6a169c457e23d007e20404643d067aa8",
   "patch_manifest": {
@@ -118,21 +118,21 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v56": {
+    "full-v58": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "56",
+      "filesystem_version": "58",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216608747,
-      "sha256": "575edbbb2aeac6c6914177421b63a394f274b4213c77aedcc28039a9d48d49dc"
+      "size": 216606555,
+      "sha256": "405ed9756aacf55b9c6f03f6a3d1caae2e925c56e9863e4fe5400c70569088b7"
     },
-    "web-v56": {
+    "web-v58": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "56",
+      "filesystem_version": "58",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96680311,
-      "sha256": "ec1705f6f937a1bec095258b33a72bd4398127767b4e6ebb39da0fb7f985531b"
+      "size": 96709849,
+      "sha256": "a947c68d681312c66a0c168c183ca233ce551a8a8469c25f36fd28128253ea5d"
     }
   }
 }

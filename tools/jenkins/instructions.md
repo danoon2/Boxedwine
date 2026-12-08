@@ -145,12 +145,31 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation94.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation94.zip` from `/automation` on that
+The current app archive is `automation96.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation96.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-filesystem56 from boxedwine.org, pinned in `filesystem.properties`. Public
-filesystem defaults and UI catalogs also use revision56.
+filesystem58 at `https://boxedwine.org/v2/58/TinyCore15Wine11.0.zip`.
+The versioned public directory also contains its manifest, source bundles and
+build records. LAN copies are available under `/automation/fs58/`. Public
+filesystem defaults and UI catalogs use filesystem58; the staged website uses
+its web variant. Automation96 retains all automation95 recordings and updates
+the bundled runner and filesystem pin.
+
+Automation95 retains automation94's Steel Soldiers pause/resume recording and
+adds two independent 2x2 color gates to Bang! Bang!: cyan sky at (260,65) and
+green ground at (260,440), both inside the client area. Its original five
+checkpoints, actions, timeouts and game executable are unchanged. Reproduce the
+asset update with `tools/automation/BoxedWineRunner/add_bang_color_checks.py`.
+Filesystem57 fixes Wine's 32-bit flood-fill comparisons to ignore unused pixel
+bits set when presenting a window. This prevents ground color crossing the
+black terrain boundary. Both border and surface fills, including custom RGB
+masks, are covered by `tools/buildWine/probes/floodfill-color.c` (12 checks).
+The old web filesystem fails the new sky gate; both corrected filesystems
+pass all seven gates in ST, MT, ST JIT and MT JIT with Jenkins85 runtimes.
+Both filesystem variants also pass the native seven-gate recording and all 12
+probe checks. Local evidence is retained under `tmp/bang-sky-20261208`; this
+does not claim a complete Jenkins suite run.
 
 Automation94 changes only Steel Soldiers' Windows browser (`webgl-default`)
 play recording. After the existing base comparison it verifies the Pause label,
@@ -1206,7 +1225,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v56 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/56/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
+   - The web v58 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1403,16 +1422,14 @@ This command requires each referenced root filename to have an exact profile in
 `tools/buildWine/webgl_filesystems.json`. If the public downloads are older than the pinned
 profiles, upload the current roots first; do not bypass the validation.
 
-Revision 56 publishes both filesystem variants at `/v2/56/` and advances the
-public `/v2/latest` symlink and hosted legacy catalog. It applies the D3D7
-vertex-storage fix to regular Wine and WebGL source series v63, retaining GPU
-buffers for hardware T&L and CPU submission for software-processed vertices.
-It includes the qualified revision 55 active-light reset fix. Only the two
-DirectDraw modules and version/changelog entries differ from that LAN candidate.
-To test locally, serve `tmp/filesystem-v56-release` with a local HTTP server and set
+Revision 58 publishes both filesystem variants at `/v2/58/` and advances the
+public `/v2/latest` symlink and hosted legacy catalog. It fixes Wine's 32-bit
+flood-fill comparisons while retaining the revision 56 runtime and v63 WebGL
+DLLs. Source and build records are separate from the runtime archives.
+To test locally, serve `tmp/filesystem-v58-release` with a local HTTP server and set
 `BOXEDWINE_ZIP_URL=http://127.0.0.1:<port>/TinyCore15Wine11.0-web.zip` when running
 `local-build-site.sh`. The default manifest verifies the exact release
-hash. Newly generated build pages derive `/v2/56/` from that same manifest.
+hash. Newly generated build pages derive `/v2/58/` from that same manifest.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
 changing the filesystem alone does not update an older browser engine.
@@ -1447,13 +1464,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the version and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/56/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/56/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/58/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1503,7 +1520,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/56/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:

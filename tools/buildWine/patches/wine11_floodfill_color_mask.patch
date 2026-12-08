@@ -1,0 +1,27 @@
+--- a/dlls/win32u/dibdrv/graphics.c
++++ b/dlls/win32u/dibdrv/graphics.c
+@@ -1003,13 +1003,22 @@
+ 
+ static inline BOOL is_interior( dib_info *dib, HRGN clip, int x, int y, DWORD pixel, UINT type)
+ {
++    DWORD value, mask = ~0u;
++
+     /* the clip rgn stops the flooding */
+     if (clip && !NtGdiPtInRegion( clip, x, y )) return FALSE;
+ 
++    /* Window surface flushes can set the unused alpha bits. Flood fill
++     * compares colors, so these bits must not turn a boundary into an
++     * interior pixel (or prevent a surface color from matching). */
++    if (dib->bit_count == 32) mask = dib->red_mask | dib->green_mask | dib->blue_mask;
++    value = dib->funcs->get_pixel( dib, x, y ) & mask;
++    pixel &= mask;
++
+     if (type == FLOODFILLBORDER)
+-        return dib->funcs->get_pixel( dib, x, y ) != pixel;
++        return value != pixel;
+     else
+-        return dib->funcs->get_pixel( dib, x, y ) == pixel;
++        return value == pixel;
+ }
+ 
+ static void fill_row( dib_info *dib, HRGN clip, RECT *row, DWORD pixel, UINT type, HRGN rgn );
