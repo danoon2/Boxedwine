@@ -335,11 +335,10 @@ void testSigsuspendRestoresMaskAndReturnsEintr() {
     constexpr U64 usr1 = 1ULL << (K_SIGUSR1 - 1);
     constexpr U64 usr2 = 1ULL << (K_SIGUSR2 - 1);
     const U64 originalMasks[] = {0, usr1, usr1 | (1ULL << 63)};
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
-    ChangeThread current(thread);
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
     memory->mmap(thread, stackTop - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(thread, maskAddress, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -389,11 +388,10 @@ void testSignalMaskInheritanceAndExec() {
     constexpr U32 data = TEST_HEAP_ADDRESS;
     constexpr U64 initial = (1ULL << (K_SIGPIPE - 1)) | (1ULL << 63);
     constexpr U64 added = 1ULL << (K_SIGUSR2 - 1);
-    KProcessPtr process = KProcess::create();
-    process->memory = KMemory::create(process.get());
-    KThread* parent = process->createThread();
-    ChangeThread current(parent);
-    KMemory* memory = process->memory;
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KThread* parent = fixture.thread;
+    KMemory* memory = fixture.memory;
     memory->mmap(parent, stackTop - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(parent, data, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(parent, TEST_CODE_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE | K_PROT_EXEC, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -420,6 +418,11 @@ void testSignalMaskInheritanceAndExec() {
         parent->inSignal = 0;
         if (depth >= 1) parent->runSignal(K_SIGUSR1, 0, 0);
         if (depth >= 2) parent->runSignal(K_SIGALRM, 0, 0);
+#ifndef BOXEDWINE_MULTI_THREADED
+        // These handlers are inspected and returned from by the host test.
+        // Only the real clone child below should execute guest instructions.
+        unscheduleThread(parent);
+#endif
         memory->writeq(data, added);
         parent->sigprocmask(K_SIG_BLOCK, data, 0, 8);
         const U64 active = initial | added | (depth >= 1 ? 1ULL << (K_SIGUSR1 - 1) : 0)
@@ -475,7 +478,6 @@ void testSignalMaskInheritanceAndExec() {
         }
         for (U32 i = 0; i < depth; ++i) returnFromHandler(parent);
     }
-    KSystem::eraseProcess(process->id);
 }
 
 void testBlockedThreadSignalStartsHandler() {

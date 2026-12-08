@@ -31,6 +31,23 @@ struct TestContext {
     std::vector<std::string> failures;
 };
 
+// Own an isolated guest through teardown, including any scheduler registration
+// caused by direct signal delivery. The process owns its memory wrapper.
+class ScopedTestProcess {
+public:
+    ScopedTestProcess();
+    ~ScopedTestProcess();
+    ScopedTestProcess(const ScopedTestProcess&) = delete;
+    ScopedTestProcess& operator=(const ScopedTestProcess&) = delete;
+
+    KProcessPtr process;
+    KMemory* memory;
+    KThread* thread;
+
+private:
+    KThread* hostThread;
+};
+
 struct TestEntry {
     void (*function)();
     const char* name;

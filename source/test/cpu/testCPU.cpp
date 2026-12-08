@@ -174,6 +174,20 @@ TestContext& testContext() {
     return *currentContext;
 }
 
+ScopedTestProcess::ScopedTestProcess()
+    : process(KProcess::create()), hostThread(KThread::currentThread()) {
+    memory = KMemory::create(process.get());
+    process->memory = memory;
+    thread = process->createThread();
+    KThread::setCurrentThread(thread);
+}
+
+ScopedTestProcess::~ScopedTestProcess() {
+    KThread::setCurrentThread(hostThread);
+    process->deleteThread(thread);
+    KSystem::eraseProcess(process->id);
+}
+
 U32 testSignalInfo(const KSigAction& action, U32 word) {
     TestContext& context = testContext();
     if (!context.thread->inSignal) return 0;
@@ -209,6 +223,12 @@ void bindParallelContext(U32 index) {
 
 void resetEntryContext(TestContext& context) {
     KThread::setCurrentThread(context.thread);
+#ifndef BOXEDWINE_MULTI_THREADED
+    // Signal tests enter and return from handlers directly. runSignal() queues
+    // their fixture thread, which must not execute in a later scheduler test.
+    unscheduleThread(context.thread);
+    context.cpu->yield = false;
+#endif
     setupSegments(context);
     context.thread->inSignal = 0;
     context.thread->inSigMask = 0;
@@ -6080,10 +6100,10 @@ void testRunParallel(const TestEntry* entries, size_t entryCount, U32 workerCoun
 }
 
 void testDefaultUserSegmentsUseGdtSelectors() {
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
 
     if (cpu->seg[CS].value != BOXEDWINE_INTERNAL_USER_CODE_SELECTOR) {
@@ -6114,12 +6134,11 @@ void testSignalHandlerSegmentsUseGdtSelectors() {
     constexpr U32 SIGNAL_STACK_TOP = 0x70000000;
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, SIGNAL_STACK_TOP - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     cpu->reg[4].u32 = SIGNAL_STACK_TOP;
@@ -6153,12 +6172,11 @@ void testSignalReturnRefreshesCodeSegmentSize() {
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
     constexpr U32 CODE_SELECTOR = 0x557;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     struct user_desc* code = thread->getLDT(CODE_SELECTOR >> 3);
     code->entry_number = CODE_SELECTOR >> 3;
@@ -6290,12 +6308,11 @@ void testSignalAlternateStackDeliverySemantics() {
     constexpr U32 SIGNAL_CONTEXT_SIZE = 768;
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, ALT_STACK_BASE, ALT_STACK_SIZE, K_PROT_READ | K_PROT_WRITE,
         K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -6337,12 +6354,11 @@ void testSignalOnStackWithoutConfiguredAlternateStack() {
     constexpr U32 SIGNAL_CONTEXT_SIZE = 768;
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, SIGNAL_STACK_TOP - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
         K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -6370,12 +6386,11 @@ void testSigaltstackReportsActualStackState() {
     constexpr U32 NEW_STACK = STRUCT_PAGE;
     constexpr U32 OLD_STACK = STRUCT_PAGE + 16;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, ALT_STACK_BASE, ALT_STACK_SIZE, K_PROT_READ | K_PROT_WRITE,
         K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -6419,12 +6434,11 @@ void testSignalReturnPreservesLoadedInvalidTlsSelector() {
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
     constexpr U32 GS_SELECTOR = (TLS_ENTRY_START_INDEX << 3) | 3;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, SIGNAL_STACK_TOP - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(thread, TEST_CODE_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE | K_PROT_EXEC, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -6476,12 +6490,11 @@ void testSignalReturnDiscardsHandlerLazyFlags() {
     constexpr U32 SIGNAL_STACK_TOP = 0x70000000;
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, SIGNAL_STACK_TOP - K_PAGE_SIZE, K_PAGE_SIZE,
         K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
@@ -6648,12 +6661,11 @@ void testSignalHandlerClearsTraceFlagUntilReturn() {
     constexpr U32 SIGNAL_STACK_TOP = 0x70000000;
     constexpr U32 SIGNAL_HANDLER = 0x12345000;
 
-    KProcessPtr process = KProcess::create();
-    std::unique_ptr<KMemory> memory(KMemory::create(process.get()));
-    process->memory = memory.get();
-    KThread* thread = process->createThread();
+    ScopedTestProcess fixture;
+    const KProcessPtr& process = fixture.process;
+    KMemory* memory = fixture.memory;
+    KThread* thread = fixture.thread;
     CPU* cpu = thread->cpu;
-    KThread::setCurrentThread(thread);
 
     memory->mmap(thread, SIGNAL_STACK_TOP - K_PAGE_SIZE, K_PAGE_SIZE,
         K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
