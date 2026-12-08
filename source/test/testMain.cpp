@@ -102,6 +102,7 @@ void testSDLGlThreadExitReleasesBinding();
 void testWaitPidPublicationLockOrder();
 void testProcessSignalWakesSigwaitMask();
 void testSigsuspendRestoresMaskAndReturnsEintr();
+void testSignalMaskInheritanceAndExec();
 void testBlockedThreadSignalStartsHandler();
 void testBlockedThreadSigquitStartsHandlerImmediately();
 void testMemoryThreadCleanupUsesMemoryMutex();
@@ -115,6 +116,7 @@ void testNativeThreadAffinity();
 void testOpenHandlePublicationLifetime();
 void testResolvedFileOpenAfterUnlink();
 void testCreateFileResolutionAndIdentity();
+void testCreateFileWinnerInitializesMode();
 void testHardLinksShareIdentityDataAndXattrs();
 void testStatxEmptyPathUsesOpenFile();
 void testReadOnlyCreatePreservesZipFile();
@@ -1189,6 +1191,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testWaitPidPublicationLockOrder, "Test waitpid process publication lock order", TEST_ENTRY_SERIAL},
     {testProcessSignalWakesSigwaitMask, "Test process signal wakes sigwait mask"},
     {testSigsuspendRestoresMaskAndReturnsEintr, "Test sigsuspend restores full masks and returns EINTR"},
+    {testSignalMaskInheritanceAndExec, "Test signal masks survive fork, thread creation and exec", TEST_ENTRY_SERIAL},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testBlockedThreadSignalStartsHandler, "Test blocked thread signal starts handler"},
     {testBlockedThreadSigquitStartsHandlerImmediately, "Test blocked thread SIGQUIT starts handler immediately"},
@@ -1204,6 +1207,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testOpenHandlePublicationLifetime, "Test open handle publication and destruction lifetime", TEST_ENTRY_SERIAL},
     {testResolvedFileOpenAfterUnlink, "Test resolved file open after unlink rejects replacement", TEST_ENTRY_SERIAL},
     {testCreateFileResolutionAndIdentity, "Test file creation preserves pathname identity and resolution", TEST_ENTRY_SERIAL},
+    {testCreateFileWinnerInitializesMode, "Test file creation winner initializes permissions", TEST_ENTRY_SERIAL},
     {testHardLinksShareIdentityDataAndXattrs, "Test hard links share identity, data, and xattrs", TEST_ENTRY_SERIAL},
     {testFileCacheIdentitySurvivesRenameAndHardLink, "Test mapped-file cache identity survives rename and hard link", TEST_ENTRY_SERIAL},
     {testHostFolderSyncUpdatesLoadedChildren, "Test host folder sync updates loaded children", TEST_ENTRY_SERIAL},

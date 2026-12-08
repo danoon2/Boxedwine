@@ -522,12 +522,17 @@ KFileLock* FsNode::internalGetLock(KFileLock* lock, bool otherProcess) {
     return nullptr;
  }
 
-FsOpenNode* FsNode::open(U32 flags) {
+FsOpenNode* FsNode::open(U32 flags, U32 mode) {
     // Publish only fully constructed handles, and keep their backing path
     // stable until host open and registration both finish.
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->openNodesMutex);
     FsOpenNode* result = openImpl(flags);
     if (result) {
+        // Initialize permissions before another opener can use this node.
+        // Publishing the cached filename does not determine who creates it.
+        if (result->createdFile && mode != 0xFFFFFFFF) {
+            setMode(mode);
+        }
         addOpenNode(result);
     }
     return result;

@@ -1,10 +1,19 @@
 # Wine 11 DirectX-to-WebGL patch series
 
 The current filesystem release source series is pinned by
-[`webgl-test-divergences-v61.json`](../testing/wine/webgl-test-divergences-v61.json).
-It contains 83 production patches and one separate Wine graphics-test adaptation.
-The [v61 inventory](../testing/wine/webgl-patch-inventory-v61.json) records the ordered
+[`webgl-test-divergences-v63.json`](../testing/wine/webgl-test-divergences-v63.json).
+It contains 85 production patches and one separate Wine graphics-test adaptation.
+The [v63 inventory](../testing/wine/webgl-patch-inventory-v63.json) records the ordered
 patches and hashes. Existing Wine test expectations are unchanged.
+
+Filesystem revision 56 adds [D3D7 vertex storage selection](webgl-ddraw-vertex-storage-against-wine-11.0.patch)
+after the v62 active-light reset fix. It supersedes the earlier all-CPU VB policy:
+software-processed and pretransformed vertices use CPU submission, while hardware
+T&L vertices retain GPU buffers and indexed-draw caching. Managed storage keeps
+their lock allocation alive without uploading every draw. Existing screen-extents
+handling is preserved. Both packaged variants pass the 3,641-check lifetime matrix
+in ST, JIT, MT and MT JIT, plus native Win32/x64 using regular Wine. See the
+[native comparison and regression](../testing/wine/GRAPHICS_README.md#directdraw-vertex-buffer-lifetime-regression).
 
 Published source series [v61](../testing/wine/webgl-test-divergences-v61.json)
 and its [inventory](../testing/wine/webgl-patch-inventory-v61.json) add

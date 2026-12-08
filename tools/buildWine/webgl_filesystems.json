@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v54-device-enumeration-material-20261204",
+  "manifest_id": "wine11-webgl-filesystems-v56-vertex-storage-20261207",
   "wine_version": "11.0",
-  "build_date": "2026-12-04",
+  "build_date": "2026-12-07",
   "source_date_epoch": 1768319767,
   "wine_source_commit": "db11d0fe6a169c457e23d007e20404643d067aa8",
   "patch_manifest": {
-    "path": "tools/testing/wine/webgl-test-divergences-v61.json",
-    "sha256": "88bade0fdb780604b4a27dc08a90aad31a28a37a475df5d1665230e2fce89bac"
+    "path": "tools/testing/wine/webgl-test-divergences-v63.json",
+    "sha256": "dbfb4181cfa68825caca6ef2baed0b1ac40fb51d96cd78c800b2a99b8f7219f5"
   },
   "webgl_directory": "home/username/.wine/drive_c/webgl",
   "dlls": {
@@ -49,7 +49,7 @@
     },
     "ddraw.dll": {
       "size": 855365,
-      "sha256": "3f1523db8e05efa16457b208b3109b7881ca069d62e937d0785c897a96cdeac5",
+      "sha256": "3c09a426127afb053eedc9662987325d3113ad13cdfc57e4f7093c0e11a85091",
       "required_imports": [
         "wined3d.dll"
       ]
@@ -63,7 +63,7 @@
     },
     "wined3d.dll": {
       "size": 3999667,
-      "sha256": "9a95c3a3d94c120158b3ebf4fd17674215d22534e46c5b40856019e79e1c363a",
+      "sha256": "0a496e3a2fe26a39852a1ac205a245a955f25f06e42fc6593339a493615c13e9",
       "required_imports": [
         "opengl32.dll"
       ]
@@ -118,21 +118,21 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v54": {
+    "full-v56": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "54",
+      "filesystem_version": "56",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216609557,
-      "sha256": "7c091f2dfcd2f6a0280d6d18c23fc0d5b34609704501a5ba20b85ae7672a41f7"
+      "size": 216608747,
+      "sha256": "575edbbb2aeac6c6914177421b63a394f274b4213c77aedcc28039a9d48d49dc"
     },
-    "web-v54": {
+    "web-v56": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "54",
+      "filesystem_version": "56",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96681126,
-      "sha256": "16c87d0de3ff70be0c0cd4d4b196d4bc93ffaedc030aa573415d63cc84a1124c"
+      "size": 96680311,
+      "sha256": "ec1705f6f937a1bec095258b33a72bd4398127767b4e6ebb39da0fb7f985531b"
     }
   }
 }

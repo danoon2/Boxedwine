@@ -75,7 +75,7 @@ public:
     virtual U64 lastStatusChanged() { return lastModified(); }
     virtual U32 lastStatusChangedNano() { return lastModifiedNano(); }
     virtual U64 length()=0;
-    FsOpenNode* open(U32 flags);
+    FsOpenNode* open(U32 flags, U32 mode = 0xFFFFFFFF);
     virtual U32 getType(bool checkForLink)=0;
     virtual U32 getMode()=0;
     virtual U32 setMode(U32 mode) { return 0; }

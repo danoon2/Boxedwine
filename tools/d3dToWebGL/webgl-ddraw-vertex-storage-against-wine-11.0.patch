@@ -1,0 +1,85 @@
+ddraw: Retain lock storage without forcing every WebGL VB draw through the CPU.
+
+Supersede the earlier all-CPU allocation policy. Retain managed lock storage,
+submit software-processed/pretransformed vertices from CPU data, and preserve
+GPU buffers and uploaded-data caching for hardware transform and lighting.
+Preserve the existing CPU path when legacy screen extents need vertex access.
+
+This is the same storage/submission policy as the regular Wine patch. Native
+Windows comparisons and regression coverage are in GRAPHICS_README.md and
+ddraw_vertex_buffer_lifetime_probe.c (--matrix). Retained writes after Unlock
+are compatibility observations, not a DirectX pointer-validity guarantee.
+
+diff --git a/dlls/ddraw/vertexbuffer.c b/dlls/ddraw/vertexbuffer.c
+--- a/dlls/ddraw/vertexbuffer.c
++++ b/dlls/ddraw/vertexbuffer.c
+@@ -116,7 +116,9 @@
+     struct wined3d_buffer_desc desc;
+
+     desc.byte_width = buffer->size;
+-    desc.usage = WINED3DUSAGE_STATICDECL | WINED3DUSAGE_VIDMEM_ACCOUNTING;
++    /* Keep lock storage after upload without treating unlocked writes as a
++     * new upload. Hardware vertex processing still uses the GPU buffer. */
++    desc.usage = WINED3DUSAGE_STATICDECL | WINED3DUSAGE_VIDMEM_ACCOUNTING | WINED3DUSAGE_MANAGED;
+     if (dynamic)
+         desc.usage |= WINED3DUSAGE_DYNAMIC;
+     desc.bind_flags = WINED3D_BIND_VERTEX_BUFFER;
+@@ -476,11 +478,9 @@
+      * be better to use sysmem.
+      *
+      * This improves performance in Prince of Persia 3D. */
+-    /* WebGL uploads evict unlocked GPU buffers' CPU shadows. Legacy D3D7
+-     * applications also update retained lock pointers between draws; use the
+-     * CPU path so those pointers remain valid and each draw sees their writes. */
++    /* Pretransformed vertices bypass hardware transform and lighting. */
+     buffer->sysmem = ((buffer->Caps & D3DVBCAPS_SYSTEMMEMORY) || buffer->version < 7
+-            || ddraw_webgl_enabled());
++            || (buffer->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW);
+
+     wined3d_mutex_lock();
+
+diff --git a/dlls/ddraw/device.c b/dlls/ddraw/device.c
+--- a/dlls/ddraw/device.c
++++ b/dlls/ddraw/device.c
+@@ -4299,7 +4299,8 @@
+     wined3d_mutex_lock();
+
+     /* Untransformed extent queries need CPU access to the submitted positions. */
+-    if (vb_impl->sysmem || (device->stateblock_state->rs[WINED3D_RS_EXTENTS]
++    if (vb_impl->sysmem || !device->hardware_vertex_processing
++            || (device->stateblock_state->rs[WINED3D_RS_EXTENTS]
+             && (vb_impl->fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW))
+     {
+         TRACE("Drawing through the CPU vertex buffer path, forwarding to DrawPrimitive().\n");
+@@ -4419,7 +4420,8 @@
+     wined3d_mutex_lock();
+
+     /* Untransformed extent queries need CPU access to the submitted positions. */
+-    if (vb_impl->sysmem || (device->stateblock_state->rs[WINED3D_RS_EXTENTS]
++    if (vb_impl->sysmem || !device->hardware_vertex_processing
++            || (device->stateblock_state->rs[WINED3D_RS_EXTENTS]
+             && (vb_impl->fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW))
+     {
+         TRACE("Drawing through the CPU vertex buffer path, forwarding to DrawIndexedPrimitive().\n");
+@@ -7030,7 +7032,9 @@
+     device->ref = 1;
+     device->version = version;
+     device->clip_status.minx = device->clip_status.miny = 2048.0f;
+-    device->hardware_device = IsEqualGUID(&IID_IDirect3DTnLHalDevice, guid)
++    /* Hardware rasterization does not imply hardware vertex processing. */
++    device->hardware_vertex_processing = IsEqualGUID(&IID_IDirect3DTnLHalDevice, guid);
++    device->hardware_device = device->hardware_vertex_processing
+             || IsEqualGUID(&IID_IDirect3DHALDevice, guid);
+
+     if (device->hardware_device && !(target->surface_desc.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+diff --git a/dlls/ddraw/ddraw_private.h b/dlls/ddraw/ddraw_private.h
+--- a/dlls/ddraw/ddraw_private.h
++++ b/dlls/ddraw/ddraw_private.h
+@@ -336,6 +336,7 @@
+     LONG ref;
+     UINT version;
+     BOOL hardware_device;
++    BOOL hardware_vertex_processing;
+     BOOL have_draw_textures;
+
+     IUnknown *outer_unknown;

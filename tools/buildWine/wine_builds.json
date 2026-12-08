@@ -159,7 +159,7 @@
         "max": "11.0"
       },
       "apply_patch": "wine11_ddraw_vertexbuffer_lifetime.patch",
-      "reason": "Keep legacy Direct3D vertex-buffer storage valid between draws and upload retained-pointer writes, preventing Links 2003's native course-loading fault"
+      "reason": "Retain Direct3D vertex lock storage and distinguish software submission from hardware transform and lighting, preserving GPU buffers and indexed-draw caching"
     },
     {
       "when": {

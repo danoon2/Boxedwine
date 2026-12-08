@@ -555,6 +555,11 @@ void testReadOnlyCreatePreservesZipFile() {
                 }
                 // Wine uses this for GENERIC_READ + OPEN_ALWAYS, as Halo does
                 // for its maps. O_CREAT must preserve existing ZIP contents.
+                errno = 0;
+                {
+                    FsOpenNodePtr exclusive(node->open(K_O_CREAT | K_O_EXCL | K_O_RDONLY));
+                    if (exclusive || errno != EEXIST) testFail("exclusive create accepted an existing ZIP entry");
+                }
                 for (U32 flags : {K_O_RDONLY | K_O_CREAT, K_O_RDONLY}) {
                     FsOpenNodePtr file(node->open(flags));
                     if (!file) {
@@ -1125,6 +1130,60 @@ void testCreateFileResolutionAndIdentity() {
     }
     expectU32("create with missing intermediate directory",
         process->open(B("/tmp/missing/child"), K_O_CREAT | K_O_RDWR, 0600), (U32)-K_ENOENT);
+    cleanupRoot(root);
+}
+
+void testCreateFileWinnerInitializesMode() {
+    KProcessPtr process = testContext().process;
+    const BString root = B("tmp/test-create-file-mode-root");
+    cleanupRoot(root);
+    initTestFileSystem(root);
+    Fs::makeLocalDirs(B("/tmp"));
+    auto parent = Fs::getNodeFromLocalPath(B(""), B("/tmp"), true);
+
+    for (U32 flags : {K_O_RDWR, K_O_RDONLY}) {
+        // Pause caller A after namespace publication and before host open.
+        // Caller B wins actual creation with a different requested mode.
+        const BString name = flags == K_O_RDWR ? B("race-rw") : B("race-ro");
+        const BString path = B("/tmp/") + name;
+        bool published = false;
+        auto node = parent->getOrCreateFileChild(name, published);
+        if (!published) testFail("mode race did not publish a fresh filename");
+        U32 winner = process->open(path, K_O_CREAT | K_O_EXCL | flags, 0600);
+        if ((S32)winner < 0) {
+            testFail("mode race winner failed: %d", (S32)winner);
+            continue;
+        }
+        expectU32("actual creator's mode", node->getMode() & 0777, 0600);
+        expectU32("exclusive late creator", process->open(path, K_O_CREAT | K_O_EXCL | flags, 0777), -K_EEXIST);
+        // Resume caller A through the same node it published. A successful
+        // nonexclusive open must not replace B's permissions either.
+        {
+            FsOpenNodePtr late(node->open(K_O_CREAT | flags, 0777));
+            if (!late) testFail("late nonexclusive open failed");
+            expectU32("late creator preserves mode", node->getMode() & 0777, 0600);
+        }
+        node->setMode(0400);
+        U32 existing = process->open(path, K_O_CREAT | K_O_RDONLY, 0666);
+        if ((S32)existing < 0) testFail("open existing readonly file failed");
+        else process->close(existing);
+        expectU32("O_CREAT preserves chmod", node->getMode() & 0777, 0400);
+        process->close(winner);
+    }
+    U32 savedUmask = process->umask(0027);
+    for (U32 mode : {06767U, 0xFFFFFFFFU}) {
+        U32 mask = mode == 06767 ? 0027 : 0;
+        process->umask(mask);
+        const BString path = mode == 06767 ? B("/tmp/masked-special") : B("/tmp/masked-high-bits");
+        U32 fd = process->open(path, K_O_CREAT | K_O_EXCL | K_O_RDWR, mode);
+        if ((S32)fd < 0) testFail("masked create failed");
+        else {
+            auto node = Fs::getNodeFromLocalPath(B(""), path, true);
+            expectU32("creation masks only rwx bits", node->getMode() & 07777, (mode & 07777) & ~mask);
+            process->close(fd);
+        }
+    }
+    process->umask(savedUmask);
     cleanupRoot(root);
 }
 

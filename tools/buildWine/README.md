@@ -15,8 +15,22 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 54 is published at `/v2/54/`. The native UI catalog, web build defaults
-and automation select it. It serializes setupapi's device-instance table access
+Revision 56 selects the D3D7 vertex-storage policy in regular Wine and WebGL
+source series v63. Software vertex processing and pretransformed buffers use
+CPU submission; untransformed hardware T&L buffers retain GPU storage and
+indexed-draw caching, with a retained CPU shadow. Existing screen-extents
+handling is preserved. There are no application-name or Windows-version gates.
+It also includes revision 55's active-light reset fix. Relative to that qualified
+LAN candidate, only regular Wine `ddraw.dll.so`, WebGL `ddraw.dll`, `version.txt`
+and `changes.txt` change; all other member bytes and ZIP metadata are preserved.
+
+Both final variants pass the 48-case, 288-draw, 3,641-check lifetime matrix in
+all four browser modes and on native Win32/x64. Filesystem smoke and 136 builder
+checks pass. Release artifacts and validation records are retained in
+`tmp/filesystem-v56-release`. The native catalogs, web build defaults, automation
+and `/v2/latest` select `/v2/56/`; broad Jenkins qualification follows these pins.
+
+Revision 54 remains available at `/v2/54/`. It serializes setupapi's device-instance table access
 and gives the fixed-function GLSL material structure a name, preserving emissive
 and shininess uniforms on the affected Intel OpenGL driver. Both regular Wine
 variants rebuild `setupapi.dll.so` and `wined3d.dll.so`; all other revision 53
@@ -26,9 +40,7 @@ Focused validation includes fresh 3DMark2001 native and four-target browser runs
 both filesystem variants of 3DMark06 and Vantage on native Windows, material
 probes, filesystem smoke tests, 62 native UI checks and 136 builder tests.
 Source, build and validation records are retained in
-`tmp/filesystem-v54-material95`. Broad Jenkins qualification follows these pins;
-the public `/v2/latest` alias and hosted legacy catalog remain on revision 53
-until it completes. Prior intermittent installer and Vantage failures remain
+`tmp/filesystem-v54-material95`. Prior intermittent installer and Vantage failures remain
 recorded; later passing controls do not establish that those issues are fixed.
 
 Revision 53 remains available at `/v2/53/`. Its WebGL shaders emit
@@ -364,13 +376,13 @@ then run under Wine with `WINE_D3D_CONFIG=renderer=gdi`. It must print
 `DDRAW_FLIP_PASS`; the unpatched Wine 11 build faults during the first iteration.
 The separate PE32 WineD3D in `C:/webgl` includes the same lifetime fix, pinned by
 [`webgl_filesystems.json`](webgl_filesystems.json) and the
-[v61 patch manifest](../testing/wine/webgl-test-divergences-v61.json). To test that
+[v63 patch manifest](../testing/wine/webgl-test-divergences-v63.json). To test that
 copy, place the probe in `C:/webgl` and set `WINEDLLOVERRIDES=ddraw,wined3d=n`.
 Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v54` and `web-v54` profiles. The complete filesystem is
+archives in its `full-v56` and `web-v56` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

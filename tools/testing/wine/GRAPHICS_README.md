@@ -64,14 +64,15 @@ Links 2003 Quick Start faults at `LinksMMIII.exe + 0x66c4c` after loading
 Skeleton Coast to 100%. The game writes diffuse colors through a retained
 vertex-buffer Lock pointer after Unlock and DrawIndexedPrimitiveVB. WebGL's
 static-buffer upload evicts the unlocked CPU shadow, invalidating that pointer.
-Keeping the shadow alone would also leave the GPU copy stale after these writes.
+The original CPU-only workaround also made all such writes visible on the next
+draw. Native comparisons below distinguish pointer lifetime from GPU coherence.
 
-The [v56 source series](webgl-test-divergences-v56.json) selects
+The historical [v56 source series](webgl-test-divergences-v56.json) selected
 [`webgl-ddraw-vertex-buffer-sysmem-against-wine-11.0.patch`](../../d3dToWebGL/webgl-ddraw-vertex-buffer-sysmem-against-wine-11.0.patch).
 It uses DirectDraw's existing CPU vertex-buffer path when WebGL is enabled;
 each draw uploads current data. Reported application caps and non-WebGL buffer
-selection are unchanged. `webgl_filesystems.json` selects this series for the
-published revision 43 full and web archives. Fresh versioned and latest-alias
+selection were unchanged. It shipped in revision 43 full and web archives,
+and is superseded by source series v63 in filesystem revision 56. Fresh versioned and latest-alias
 downloads matched the tested archives and passed profile validation.
 
 The CPU allocation remains owned by the WineD3D buffer and is freed through the
@@ -92,9 +93,9 @@ Run with a Windows Python installation and an existing candidate filesystem:
 
 ```powershell
 python tools/testing/wine/runGraphicsProbe.py `
-  --probe vertex-buffer-lifetime `
+  --probe vertex-buffer-lifetime --lifetime-matrix `
   --executable tmp/links2003-quickstart/DDrawVertexBufferLifetimeProbe.exe `
-  --filesystem tmp/filesystem-v43-release/TinyCore15Wine11.0-web.zip `
+  --filesystem tmp/filesystem-v56-release/TinyCore15Wine11.0-web.zip `
   --build-dir project/emscripten/Deploy/Web/SingleThreadedJit `
   --mode single-threaded-jit --headless `
   --output tmp/links2003-quickstart/lifetime-rerun
@@ -103,7 +104,7 @@ python tools/testing/wine/runGraphicsProbe.py `
 Use a new output directory for each run. The probe checks reported caps and
 size, then red, green and blue pixels across initial upload, retained-pointer
 writes and a normal relock, for both requested video-memory and system-memory
-buffers. It must report six draws, 71 checks, zero failures and exit status 0.
+buffers. The current default must report six draws, 72 checks, zero failures and exit status 0.
 The v42 control faults on the first retained-pointer write after 26 checks.
 The candidate passed in ST JIT and MT JIT; Wine's `ddraw` groups `d3d` (2,499
 checks, 11 TODOs) and `visual` (279 checks, one TODO) also passed in ST JIT with
@@ -127,9 +128,89 @@ on Win32 and x64. The regular DirectDraw `d3d`, `visual`, and `refcount` groups
 also retain the same counts and TODOs as revision 48 on Win32, with no failures
 or skips. Inputs and results are retained in `tmp/filesystem-v49-release`.
 
-The lifetime probe did not provide a passing host-Windows baseline on this
-machine: its first `DrawIndexedPrimitiveVB` faulted before the retained-pointer
-write. That separate failure does not establish a defect in the original game.
+The earlier host-Windows baseline faulted because the probe enabled clipping
+while declaring `D3DVBCAPS_DONOTCLIP`. The current probe disables clipping,
+matching its buffer caps. It now passes on native Windows, including retained
+pointer writes for XYZRHW buffers on both HAL and T&L devices.
+
+The current regular-Wine and [WebGL v63](webgl-test-divergences-v63.json) patches distinguish hardware rasterization
+from hardware vertex processing. Ordinary HAL VB draws read current CPU data;
+the T&L HAL retains GPU buffers and draws for untransformed video-memory VBs.
+XYZRHW (pretransformed) buffers use CPU storage on either device. WineD3D managed
+storage retains a CPU shadow for GPU buffers, preventing their lock allocation
+from being evicted after upload. This retains extra CPU memory, but hardware
+buffers still use GPU storage and do not upload on every draw. Explicit
+SYSTEMMEMORY and pre-D3D7 buffers retain their previous routing, as does the
+CPU path needed by untransformed screen-extents queries. Filesystem revision 56
+ships both implementations. Its final full/web ZIPs each pass the 48-case,
+288-draw, 3,641-check matrix on Win32/x64 and ST, JIT, MT and MT JIT browsers,
+with no TODOs, failures or skips. Native traces show 240 CPU-forwarded draws and
+48 GPU draws per matrix. Exact inputs and logs are retained in
+`tmp/filesystem-v56-release`. The earlier all-CPU control fails the hardware
+indexed-caching checks; unpatched Wine faults on retained-pointer writes.
+
+The native comparison distinguishes storage behavior from a supported API
+contract. With XYZ or legacy D3DFVF_LVERTEX video-memory buffers on a T&L
+device with DrawIndexedPrimitiveVB, retained writes leave the triangle red; a proper relock
+updates it to blue. On the ordinary HAL, both layouts consume retained writes.
+With XYZRHW or explicit SYSTEMMEMORY, retained writes are visible as green
+on both devices. The probe's
+`--observe-retained` option reports that result without requiring undefined
+writes to be coherent. NVIDIA's [DX7 vertex-buffer guide, pages 5–6](https://developer.download.nvidia.cn/assets/gamedev/docs/VBs.pdf)
+describes AGP storage that both CPU and GPU can access, but explicitly limits
+the returned pointer's validity to the lock. Its [GeForce 256 guide](https://developer.download.nvidia.com/assets/gamedev/docs/GeForce_Optimization2.pdf)
+also distinguishes pretransformed vertices from hardware transform and lighting.
+These are allocation and device distinctions, not evidence for a Win9x-only
+rule. The native comparison here runs on Windows 11; no Windows 9x VM result
+has been assumed.
+
+Read-only disassembly of the original Links executable identifies the affected
+buffer as `D3DFVF_LVERTEX` (`0x1e2`, 32-byte stride, diffuse color at offset 16).
+It uses a normal WRITEONLY lock, not DISCARD. Restricting the fix to XYZRHW
+alone would miss that buffer. Its T&L device selection enables nominal
+video-memory allocations; its software-processing selection uses SYSTEMMEMORY.
+The T&L indexed draw must keep its uploaded copy while retaining writable lock
+storage. The ordinary HAL submission path instead consumes current CPU data.
+The native driver also consumes retained writes for nonindexed T&L draws; that
+undocumented coherence is recorded without forcing those draws through CPU
+submission. The API requires a fresh Lock before writing on every device.
+
+Run these combinations on native Windows and the candidate regular Wine:
+
+```text
+probe.exe
+probe.exe --tnl
+probe.exe --discard --draw-primitive
+probe.exe --tnl --discard --draw-primitive
+probe.exe --xyz
+probe.exe --lvertex
+probe.exe --lvertex --draw-primitive
+probe.exe --lvertex --discard --legal-only
+probe.exe --tnl --xyz --legal-only
+probe.exe --tnl --lvertex --legal-only
+probe.exe --tnl --lvertex --expect-stale
+probe.exe --tnl --xyz --discard --draw-primitive --legal-only
+probe.exe --matrix
+```
+
+Cover both draw methods and discard settings for each device/format pair.
+The matrix runs 48 combinations / 288 draws, covering legal relocks and retained
+writes with both lock modes and draw APIs. Indexed T&L retained-write cases
+require the old uploaded color; nonindexed T&L cases only record that undefined
+coherence and verify pointer access and the subsequent legal relock. All other
+cases require current colors. All DISCARD relocks rewrite positions as well as
+colors. Use `WINEDEBUG=+ddraw` to verify that the matrix forwards 240 draws through
+CPU submission and keeps 48 untransformed video-memory draws on the T&L GPU
+path. Explicit SYSTEMMEMORY and ordinary HAL draws must forward. Redirect guest
+stdout and stderr separately so Wine console escape sequences and trace output
+cannot corrupt the numeric summary.
+
+The component comparison passes 3,641 checks / 288 draws on native Windows 11 (NVIDIA
+RTX 4070 SUPER), Boxedwine x64, and Boxedwine Win32. The candidate Wine 11.0
+OpenGL DLL is built from the source patch above; traces confirm the 240 CPU /
+48 GPU draw split. These component results supplement the packaged revision 56
+checks above; gameplay qualification is recorded separately. Local results are retained in
+`tmp/branch-review/native-matrix-final.log` and `single-matrix-{x64,win32}.json`.
 
 ## Run a Wine graphics group
 

@@ -29,6 +29,8 @@ def main(default_probe=None):
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--repeat", type=int, default=1,
         help="Repeat launches in one browser session; retain and validate every cycle")
+    parser.add_argument("--lifetime-matrix", action="store_true",
+        help="Run all device, layout, draw and lock combinations of the vertex-buffer lifetime probe")
     parser.add_argument("--cleanup-wait-seconds", type=int,
         help="Require Wine cleanup, then observe this many seconds for late browser errors")
     parser.add_argument("--ffp-injection", choices=("none", "compile", "early", "late"), default="none",
@@ -38,6 +40,8 @@ def main(default_probe=None):
     parser.add_argument("--blitter-injection", choices=("none", "compile", "link"), default="none",
         help="Blitter probe only: require real driver faults from the separate test-only Wine injection")
     args = parser.parse_args()
+    if args.lifetime_matrix and args.probe != "vertex-buffer-lifetime":
+        parser.error("--lifetime-matrix requires --probe vertex-buffer-lifetime")
     if args.ffp_injection != "none" and args.probe != "ffp-failure":
         parser.error("--ffp-injection requires --probe ffp-failure")
     if args.glsl_injection != "none" and args.probe != "glsl-failure":
@@ -103,7 +107,8 @@ def main(default_probe=None):
         "colorkey": graphics.GraphicsSuite("ddraw-colorkey", "DDrawColorKeyProbe.exe", ("colorkey",), redirect_output=True),
         "viewport-depth": graphics.GraphicsSuite("ddraw-depth", "DDrawDepthFollowup.exe", ("depth",), redirect_output=True),
         "clip-state": graphics.GraphicsSuite("ddraw-clip-state", "DDrawClipStateProbe.exe", ("clipstate",), redirect_output=True),
-        "vertex-buffer-lifetime": graphics.GraphicsSuite("ddraw-vertex-buffer-lifetime", "DDrawVertexBufferLifetimeProbe.exe", ("vblifetime",), redirect_output=True),
+        "vertex-buffer-lifetime": graphics.GraphicsSuite("ddraw-vertex-buffer-lifetime", "DDrawVertexBufferLifetimeProbe.exe", ("vblifetime",),
+            group_arguments=("--matrix",) if args.lifetime_matrix else (), redirect_output=True),
     }[args.probe]
     suite = replace(suite, exit_status_policy="zero")
     if not 1 <= args.repeat <= 100:

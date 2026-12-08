@@ -345,6 +345,13 @@ FsOpenNode* FsFileNode::openImpl(U32 flags) {
     if (this->isDirectory()) {
         return new FsDirOpenNode(shared_from_this(), flags);
     }
+#ifdef BOXEDWINE_ZLIB
+    // A ZIP entry already exists even before it has a host backing file.
+    if (this->zipNode && (flags & K_O_CREAT) && (flags & K_O_EXCL)) {
+        errno = EEXIST;
+        return nullptr;
+    }
+#endif
     if ((flags & K_O_ACCMODE)==K_O_RDONLY) {
         U32 overrideMode = this->hardLinkState ? this->hardLinkState->modeOverride : this->modeOverride;
         if (overrideMode && (overrideMode & K__S_IREAD)==0) {
@@ -399,7 +406,25 @@ FsOpenNode* FsFileNode::openImpl(U32 flags) {
     if (flags & K_O_APPEND) {
         openFlags|=O_APPEND;
     }
+    bool createdFile = false;
     auto openHostFile = [&]() -> U32 {
+        while (flags & K_O_CREAT) {
+            // Use the host's atomic create result, not a separate existence
+            // check or the caller that happened to cache this pathname first.
+            U32 result = Platform::open(dataNativePath.c_str(), openFlags | O_EXCL, 0666);
+            if (result != 0xFFFFFFFF) {
+                createdFile = true;
+                return result;
+            }
+            if ((flags & K_O_EXCL) || errno != EEXIST) {
+                return result;
+            }
+            result = Platform::open(dataNativePath.c_str(), openFlags & ~O_CREAT, 0666);
+            if (result != 0xFFFFFFFF || errno != ENOENT) {
+                return result;
+            }
+            // A host-mounted file can disappear between the two opens.
+        }
         return Platform::open(dataNativePath.c_str(), openFlags, 0666);
     };
     U32 f;
@@ -432,7 +457,9 @@ FsOpenNode* FsFileNode::openImpl(U32 flags) {
 #endif
         return nullptr;
     }
-    return new FsFileOpenNode(std::dynamic_pointer_cast<FsFileNode>(shared_from_this()), flags, f);
+    FsOpenNode* result = new FsFileOpenNode(std::dynamic_pointer_cast<FsFileNode>(shared_from_this()), flags, f);
+    result->createdFile = createdFile;
+    return result;
 }
 
 U32 FsFileNode::getType(bool checkForLink) {	

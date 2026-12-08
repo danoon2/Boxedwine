@@ -69,6 +69,7 @@ public:
 
     std::shared_ptr<FsNode> const node;
     const U32 flags;     
+    bool createdFile = false; // this open created the backing file
     BString openedPath; // when call fchdir, we should set the current directory to what was passed in, not what was linked to
 #ifdef __TEST
     bool testForceWriteNativeAtUnavailable = false;

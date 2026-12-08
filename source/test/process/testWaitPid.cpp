@@ -384,6 +384,100 @@ void testSigsuspendRestoresMaskAndReturnsEintr() {
     }
 }
 
+void testSignalMaskInheritanceAndExec() {
+    constexpr U32 stackTop = 0x70000000;
+    constexpr U32 data = TEST_HEAP_ADDRESS;
+    constexpr U64 initial = (1ULL << (K_SIGPIPE - 1)) | (1ULL << 63);
+    constexpr U64 added = 1ULL << (K_SIGUSR2 - 1);
+    KProcessPtr process = KProcess::create();
+    process->memory = KMemory::create(process.get());
+    KThread* parent = process->createThread();
+    ChangeThread current(parent);
+    KMemory* memory = process->memory;
+    memory->mmap(parent, stackTop - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->mmap(parent, data, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->mmap(parent, TEST_CODE_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE | K_PROT_EXEC, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->memset(TEST_CODE_ADDRESS, 0x90, K_PAGE_SIZE);
+    process->sigActions[K_SIGUSR1].handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+    process->sigActions[K_SIGALRM].handlerAndSigAction = TEST_CODE_ADDRESS + 0x200;
+    auto checkMask = [&](KThread* thread, U64 expected) {
+        thread->sigprocmask(K_SIG_SETMASK, 0, data, 8);
+        if (thread->memory->readq(data) != expected) {
+            testFail("inherited signal mask expected %llx, got %llx", expected, thread->memory->readq(data));
+        }
+    };
+    auto returnFromHandler = [&](KThread* thread) {
+        ChangeThread childCurrent(thread);
+        expectWaitResult("cloned signal return address", thread->cpu->pop32(), SIG_RETURN_ADDRESS);
+        onExitSignal(thread->cpu, nullptr);
+        thread->cpu->nextOp = nullptr;
+    };
+    for (U32 depth = 0; depth <= 2; ++depth) {
+        parent->cpu->reg[4].u32 = stackTop;
+        parent->cpu->eip.u32 = TEST_CODE_ADDRESS;
+        parent->sigMask = initial;
+        parent->inSigMask = 0;
+        parent->inSignal = 0;
+        if (depth >= 1) parent->runSignal(K_SIGUSR1, 0, 0);
+        if (depth >= 2) parent->runSignal(K_SIGALRM, 0, 0);
+        memory->writeq(data, added);
+        parent->sigprocmask(K_SIG_BLOCK, data, 0, 8);
+        const U64 active = initial | added | (depth >= 1 ? 1ULL << (K_SIGUSR1 - 1) : 0)
+            | (depth >= 2 ? 1ULL << (K_SIGALRM - 1) : 0);
+
+        // fork must preserve the active mask AND be able to return through
+        // the copied signal frames. A fresh-stack thread must only inherit
+        // the active mask; exercise the actual clone syscall path below.
+        KThread* child = process->createThread();
+        child->clone(parent);
+        checkMask(child, active);
+        expectWaitResult("fork preserves signal nesting", child->inSignal, depth);
+        for (U32 i = 0; i < depth; ++i) returnFromHandler(child);
+        checkMask(child, depth ? initial : active);
+        expectWaitResult("fork signal nesting restored", child->inSignal, 0);
+        child->clone(parent, false);
+        checkMask(child, active);
+        expectWaitResult("new stack has no signal frames", child->inSignal, 0);
+        child->clone(parent);
+        child->reset();
+        checkMask(child, active);
+        expectWaitResult("exec discards signal frames", child->inSignal, 0);
+        process->deleteThread(child);
+
+        // Child queries its mask and exits. No libc or Wine startup can
+        // correct the inherited value before this observation.
+        U32 code = TEST_CODE_ADDRESS + 0x300;
+        auto byte = [&](U8 value) { memory->writeb(code++, value); };
+        auto imm = [&](U8 opcode, U32 value) { byte(opcode); memory->writed(code, value); code += 4; };
+        imm(0xb8, 175); // rt_sigprocmask
+        imm(0xbb, K_SIG_SETMASK);
+        imm(0xb9, 0);
+        imm(0xba, data + 16);
+        imm(0xbe, 8);
+        byte(0xcd); byte(0x80);
+        imm(0xb8, 1); imm(0xbb, 0); byte(0xcd); byte(0x80); // exit
+        memory->writeq(data + 16, 0);
+        memory->memset(data + 32, 0, 16); // no TLS descriptor
+        memory->writed(data + 0x800 + 8, TEST_CODE_ADDRESS + 0x300);
+        U32 tid = process->clone(parent, 0x3d0f00, data + 0x800, data + 64, data + 32, data + 64);
+        for (U32 wait = 0; process->getThreadCount() > 1 && wait < 5000; ++wait) {
+#ifdef BOXEDWINE_MULTI_THREADED
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#else
+            runSlice();
+#endif
+        }
+        if (process->getThreadCount() != 1) {
+            testFail("signal-mask child did not exit");
+            terminateOtherThread(process, tid);
+        } else if (memory->readq(data + 16) != active) {
+            testFail("clone syscall lost active signal mask: expected %llx, got %llx", active, memory->readq(data + 16));
+        }
+        for (U32 i = 0; i < depth; ++i) returnFromHandler(parent);
+    }
+    KSystem::eraseProcess(process->id);
+}
+
 void testBlockedThreadSignalStartsHandler() {
 #ifdef BOXEDWINE_MULTI_THREADED
     TestContext& context = testContext();

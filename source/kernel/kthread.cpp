@@ -109,6 +109,11 @@ void KThread::internalCleanup() {
 }
 
 void KThread::reset() {
+    // exec discards signal frames, but preserves the calling thread's active
+    // mask, including changes made inside a handler.
+    this->sigMask = this->inSignal ? this->inSigMask : this->sigMask;
+    this->inSignal = 0;
+    this->inSigMask = 0;
     this->sigsuspendActive = false;
     this->lastPageFaultAddress = 0;
     memory->threadCleanup(id);
@@ -1706,12 +1711,16 @@ void KThread::seg_instructionFetch(U32 address, bool throwException) {
     }
 }
 
-void KThread::clone(KThread* from) {
+void KThread::clone(KThread* from, bool copySignalFrames) {
     this->lastPageFaultAddress = from->lastPageFaultAddress;
-    this->sigMask = from->sigMask;
+    this->sigMask = !copySignalFrames && from->inSignal ? from->inSigMask : from->sigMask;
+    // fork copies the guest stack, including any nested signal frames. Keep
+    // both the active handler mask and the state needed by sigreturn.
+    this->inSigMask = copySignalFrames ? from->inSigMask : 0;
+    this->inSignal = copySignalFrames ? from->inSignal : 0;
     this->sigsuspendSavedMask = from->sigsuspendSavedMask;
     this->sigsuspendReturnEip = from->sigsuspendReturnEip;
-    this->sigsuspendActive = from->sigsuspendActive;
+    this->sigsuspendActive = copySignalFrames && from->sigsuspendActive;
     this->cpu->clone(from->cpu);
     this->cpu->thread = this;
 }

@@ -48,7 +48,7 @@ recordings realign the relative cursor before leaving the mission. Descent3's
 Metal recording retries its final quit key; vkQuake's Mesa and Metal portal
 comparisons exclude the unstable right edge. WinTrek recovers the briefing dismissal.
 All original demo files are retained.
-Jenkins downloads Wine filesystem revision 55 from the LAN independently of this asset bundle.
+Jenkins downloads Wine filesystem revision 56 from boxedwine.org independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 

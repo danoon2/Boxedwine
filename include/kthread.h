@@ -97,7 +97,7 @@ public:
     void setPtraceStop(U32 signal);
     void resumeFromPtraceStop();
     void waitForPtraceResume();
-    void clone(KThread* from);
+    void clone(KThread* from, bool copySignalFrames = true);
     void setupStack();
     void setTLS(struct user_desc* desc);
 

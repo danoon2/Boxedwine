@@ -1083,7 +1083,10 @@ U32 KProcess::openFileDescriptor(BString currentDirectory, BString localPath, U3
         if (nodeObject) {
             kobject = nodeObject;
         } else {
-            FsOpenNode* openNode = node->open(accessFlags);
+            // Only permission bits reach the filesystem's optional mode;
+            // umask removes rwx bits, not set-id or sticky bits.
+            U32 creationMode = (mode & 07777) & ~(this->umaskValue & 0777);
+            FsOpenNode* openNode = node->open(accessFlags, creationMode);
             if (!openNode) {
                 U32 error = translateOpenError();
                 if (error == (U32)-K_ENOENT && (accessFlags & K_O_CREAT) &&
@@ -1095,10 +1098,11 @@ U32 KProcess::openFileDescriptor(BString currentDirectory, BString localPath, U3
                 return error;
             }
             openNode->openedPath = Fs::getFullPath(currentDirectory, localPath);
+            // A different opener may have created the backing file after
+            // this caller published the name. Only the actual creator emits
+            // IN_CREATE (and FsNode::open initializes its permissions).
+            createdNode = openNode->createdFile;
             kobject = std::make_shared<KFile>(openNode);
-        }
-        if (createdNode) {
-            node->setMode(mode);
         }
         result = this->allocFileDescriptor(kobject, accessFlags, descriptorFlags, handle, afterHandle);
         if (createdNode) {
@@ -2469,7 +2473,7 @@ U32 KProcess::clone(KThread* thread, U32 flags, U32 child_stack, U32 ptid, U32 t
             newProcess->cloneMemoryAndProcess(shared_from_this(), vm);
 
             newThread = newProcess->createThread();
-            newThread->clone(thread);
+            newThread->clone(thread, !child_stack || child_stack == thread->cpu->reg[4].u32);
 
             if ((flags & K_CLONE_CHILD_SETTID)!=0 && ctid!=0) {
                 ChangeThread c(newThread); // so that writed will go to the new memory space
@@ -2541,6 +2545,10 @@ U32 KProcess::clone(KThread* thread, U32 flags, U32 child_stack, U32 ptid, U32 t
     } else if ((flags & 0xFFFFFF00) == (K_CLONE_THREAD | K_CLONE_VM | K_CLONE_FS | K_CLONE_FILES | K_CLONE_SIGHAND | K_CLONE_SETTLS | K_CLONE_PARENT_SETTID | K_CLONE_CHILD_CLEARTID | K_CLONE_SYSVSEM)) {
         KThread* newThread = this->createThread();
         struct user_desc desc;
+
+        // A new thread starts on a fresh stack, without its creator's signal
+        // frames, but inherits the mask in effect at clone, even in a handler.
+        newThread->sigMask = thread->inSignal ? thread->inSigMask : thread->sigMask;
 
         // Linux threads inherit the creator's floating-point environment.
         // In particular, GStreamer workers need its exception masks and rounding
