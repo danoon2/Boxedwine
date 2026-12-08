@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation93.zip`: 57 native app recordings plus the
+The current bundle is `automation94.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -47,7 +47,9 @@ MechWarrior3 waits for the pilot-entry dialog, and its Adreno and Asahi
 recordings realign the relative cursor before leaving the mission. Descent3's
 Metal recording retries its final quit key; vkQuake's Mesa and Metal portal
 comparisons exclude the unstable right edge. WinTrek recovers the briefing dismissal.
-All original demo files are retained.
+Steel Soldiers' Windows browser recording checks both the paused and resumed
+states and holds its unpause key for two seconds. All original demo files are
+retained.
 Jenkins downloads Wine filesystem revision 56 from boxedwine.org independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).

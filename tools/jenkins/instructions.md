@@ -145,15 +145,33 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation93.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation93.zip` from `/automation` on that
+The current app archive is `automation94.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation94.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-filesystem55 at `http://192.168.48.93/automation/fs55/TinyCore15Wine11.0.zip`.
-Its exact manifest, source bundle, build records and qualification receipts are
-in the same LAN directory. This CI candidate includes the general Wine light
-state cleanup fix used after a Direct3D device reset. Public filesystem defaults
-and UI catalogs remain on filesystem54 until a separate public release.
+filesystem56 from boxedwine.org, pinned in `filesystem.properties`. Public
+filesystem defaults and UI catalogs also use revision56.
+
+Automation94 changes only Steel Soldiers' Windows browser (`webgl-default`)
+play recording. After the existing base comparison it verifies the Pause label,
+holds the second P press for 2000 ms, restores the normal 500 ms press duration,
+and verifies that play has resumed before pressing Escape. The paused game's
+resume handler polls the current key state, so a short press can fall entirely
+between polls even when both buffered key events were delivered. The separate
+state comparisons detect a missed transition at its source.
+The new pause reference covers a stable 36x10 region through the Pause lettering.
+The resumed-state check reuses the original game HUD reference, since pausing
+hides the HUD. The existing base comparison continues to check the 3D scene.
+
+The original scene/menu/exit comparisons, comparison threshold, timeouts,
+whole-case retry policy, other profiles, and game files are unchanged.
+Three fresh, single-attempt Windows/NVIDIA multithreaded runs passed all ten
+play checkpoints and exited successfully using CI85's original runtime and
+filesystem56. A control omitting the unpause press failed at the new HUD check,
+before Escape, as expected. Saved opposite-state, blank and shifted-image
+controls also fail with the recorder's unchanged pixel matcher. Six earlier
+candidate passes and the final marker refinement are retained with the complete
+qualification evidence in `automation/provenance/release94.json`.
 
 Automation93 narrows vkQuake's native Mesa portal comparison from 230x220 to
 180x220, excluding the animated torch edge that caused build 80's Linux x64
