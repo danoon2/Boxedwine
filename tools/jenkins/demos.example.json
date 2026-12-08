@@ -1,231 +1,706 @@
 {
   "demos": {
-    "3dmark2001se.zip": {
-      "title": "3DMark2001 SE (2002 D3D 8.1)",
-      "exe": "c:/3dmark2001se.bat",
-      "urlParams": {
-        "resolution": "1024x768",
-        "bpp": "32"
-      },
-      "description": "3DMark2001 SE build 330 benchmark and demo, running from an installed Wine drive overlay."
-    },
-    "abiword.zip": {
-      "title": "AbiWord",
-      "exe": "ABIWORD.EXE",
-      "description": "A lightweight word processor demo."
-    },
     "aoe-overlay.zip": {
       "title": "Age of Empires Trial (1997 DirectDraw)",
       "exe": "c:/aoe.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "registry": "gdi,winxp",
-        "resolution": "1024x768",
-        "bpp": "32"
+        "auto": "true",
+        "wine-override": "nomono",
+        "resolution": "1024x768"
       },
-      "description": "Gather resources and build a civilization in the original Age of Empires trial."
-    },
-    "c3.zip": {
-      "title": "Caesar III Demo (1998 DirectDraw)",
-      "exe": "c:/c3.bat",
-      "directDrawRenderer": "gdi",
-      "description": "City-building strategy demo running from a Wine drive overlay."
-    },
-    "drowned.zip": {
-      "title": "Drowed God Demo (1996)",
-      "exe": "drowngod.bat",
-      "urlParams": {
-        "bpp": "16"
-      },
-      "description": "Drowned God is surreal point-and-click adventure game built around occult symbolism, conspiracy lore, and strange puzzle-driven exploration."
-    },
-    "javasolitaire.zip": {
-      "title": "Java Solitaire (2007)",
-      "exe": "java8jre/bin/java.exe",
-      "urlParams": {
-        "args": "-Dsun.java2d.d3d=false -jar JavaSolitaire.jar"
-      },
-      "description": "Java 1.8 demo from https://sourceforge.net/projects/javaklondike/"
+      "description": "Gather resources and build a civilization in the original strategy demo."
     },
     "MaxPayneDemo.zip": {
       "title": "Max Payne Demo (2001 D3D 8)",
       "exe": "MaxPayneDemo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
       "urlParams": {
         "resolution": "1024x768",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Try Max Payne's third-person action and Bullet Time. Choose Play in the game launcher."
-    },
-    "mdkperf.zip": {
-      "title": "MDK Performance Test (1999 DirectDraw)",
-      "exe": "PERF_W95.EXE",
-      "directDrawRenderer": "gdi",
-      "urlParams": {
-        "bpp": "8",
-        "resolution": "640x480"
-      },
-      "description": "A Performance test that shipped with the game."
-    },
-    "mw3.zip": {
-      "title": "Mech Warrior 3 Demo (1999 D3D 6)",
-      "exe": "mech3demo.exe",
-      "description": "MechWarrior 3 is a tactical mech combat game where players pilot customizable BattleMechs."
-    },
-    "pinball.zip": {
-      "title": "Full Tilt! Pinball Demo (1995)",
-      "exe": "DEMO.EXE",
-      "description": "Full Tilt! Pinball is a 1995 arcade-style pinball game featuring fast physics and detailed themed tables."
-    },
-    "pharaoh-demo-overlay.zip": {
-      "title": "Pharaoh Demo (1999 DirectDraw)",
-      "exe": "c:/pharaoh-demo.bat",
-      "urlParams": {
-        "registry": "gdi,win98",
-        "resolution": "800x600",
-        "bpp": "32"
-      },
-      "description": "Build a city in ancient Egypt across three demo missions. Choose Play Demo, then Pre-dynastic Period to start the tutorial."
-    },
-    "Simcity3000Demo.zip": {
-      "title": "SimCity 3000 Demo (1999 DirectDraw)",
-      "exe": "SC3/sc3demo.exe",
-      "urlParams": {
-        "registry": "gdi",
-        "resolution": "1024x768",
-        "bpp": "32"
-      },
-      "description": "Build and manage a city in the interactive SimCity 3000 demo. Follow the tutorial or explore on your own."
-    },
-    "TombRaider3.zip": {
-      "title": "Tomb Raider III Demo (1998 D3D 6)",
-      "exe": "tomb3.exe",
-      "windowsVersion": "win98",
-      "description": "Classic 3D action-adventure demo."
-    },
-    "videodd1.zip": {
-      "title": "VideoDD Benchmark (2003 DirectDraw)",
-      "exe": "onedd.exe",
-      "directDrawRenderer": "gdi",
-      "description": "Benchmark measures graphics speeds via DirectDraw functions."
+      "description": "Try Max Payne's third-person action and Bullet Time."
     },
     "simtower-demo-overlay.zip": {
       "title": "SimTower Demo (1994 WinG)",
       "exe": "c:/simtower-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Build a tower in the interactive SimTower demo. Follow the on-screen tutorial; this is a time-limited tour."
+      "description": "Build a tower in the interactive SimTower demo. This is a time-limited tour."
     },
-    "SystemShock2Demo-r2.zip": {
+    "Simcity3000Demo.zip": {
+      "title": "SimCity 3000 Demo (1999 DirectDraw)",
+      "exe": "SC3/sc3demo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "registry": "gdi",
+        "resolution": "1024x768",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Build and manage a city in the interactive SimCity 3000 demo."
+    },
+    "SystemShock2Demo-r3.zip": {
       "title": "System Shock 2 Demo (1999 D3D 6)",
-      "exe": "shock2.exe",
+      "exe": "c:/system-shock2-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "640x480",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Explore the starship Von Braun in this science-fiction action RPG. Choose New Game to enter training."
+      "description": "Explore the starship Von Braun in this science-fiction action RPG."
+    },
+    "pinball.zip": {
+      "title": "Full Tilt! Pinball Demo (1995)",
+      "exe": "DEMO.EXE",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Try the Space Cadet table in this classic pinball demo."
+    },
+    "c3.zip": {
+      "title": "Caesar III Demo (1998 DirectDraw)",
+      "exe": "c:/c3.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi"
+      },
+      "description": "Build a Roman city and keep its citizens happy."
+    },
+    "TombRaider3.zip": {
+      "title": "Tomb Raider III Demo (1998 D3D 6)",
+      "exe": "cmd",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "args": "/c reg add \"HKCU\\Software\\Wine\\AppDefaults\\tomb3.exe\" /v Version /t REG_SZ /d win98 /f && \"tomb3.exe\"",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Explore, climb, and solve puzzles with Lara Croft."
+    },
+    "mw3.zip": {
+      "title": "Mech Warrior 3 Demo (1999 D3D 6)",
+      "exe": "mech3demo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Take the controls of a BattleMech in this combat demo."
+    },
+    "drowned.zip": {
+      "title": "Drowed God Demo (1996)",
+      "exe": "drowngod.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "bpp": "16",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Explore a strange world of conspiracies and puzzles."
+    },
+    "javasolitaire.zip": {
+      "title": "Java Solitaire (2007)",
+      "exe": "java8jre/bin/java.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "args": "-Dsun.java2d.d3d=false -jar JavaSolitaire.jar",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Settle in for a game of Klondike solitaire."
+    },
+    "abiword.zip": {
+      "title": "AbiWord",
+      "exe": "ABIWORD.EXE",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Try a lightweight desktop word processor."
+    },
+    "3dmark2001se.zip": {
+      "title": "3DMark2001 SE (2002 D3D 8.1)",
+      "exe": "c:/3dmark2001se.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "resolution": "1024x768",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Watch the graphics tests from this early 2000s benchmark."
+    },
+    "3dmark03.zip": {
+      "title": "3DMark03 (2003 D3D 9)",
+      "exe": "c:/3dmark03.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "resolution": "1024x768",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono",
+        "extract": "1"
+      },
+      "description": "Explore the Wings of Fury, Battle of Proxycon, Troll's Lair and Mother Nature graphics tests."
+    },
+    "mdkperf.zip": {
+      "title": "MDK Performance Test (1999 DirectDraw)",
+      "exe": "PERF_W95.EXE",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "bpp": "8",
+        "resolution": "640x480",
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi"
+      },
+      "description": "Run the performance test distributed with MDK."
+    },
+    "videodd1.zip": {
+      "title": "VideoDD Benchmark (2003 DirectDraw)",
+      "exe": "onedd.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi"
+      },
+      "description": "Try a small benchmark for 2D graphics performance."
+    },
+    "pharaoh-demo-overlay.zip": {
+      "title": "Pharaoh Demo (1999 DirectDraw)",
+      "exe": "c:/pharaoh-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "registry": "gdi,win98",
+        "resolution": "800x600",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Build a city in ancient Egypt across three demo missions."
     },
     "EvenMoreContraptionsDemo.zip": {
       "title": "The Incredible Machine: Even More Contraptions Demo (2001 DirectDraw)",
       "exe": "EvenMore Demo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
       "urlParams": {
         "registry": "gdi",
         "resolution": "800x600",
-        "bpp": "16"
+        "bpp": "16",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Build playful machines and solve puzzles. Click through the opening demo screens, then choose Play Contraptions."
+      "description": "Build playful machines and solve puzzles."
     },
     "force-commander-demo-overlay.zip": {
       "title": "Star Wars: Force Commander Demo (2000 Direct3D)",
       "exe": "c:/force-commander-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Command Imperial troops and vehicles in a 3D Star Wars real-time strategy game. Choose Single Player to begin."
+      "description": "Command Imperial troops and vehicles in a 3D Star Wars real-time strategy game."
     },
     "steel-soldiers-demo-overlay.zip": {
       "title": "Z: Steel Soldiers Demo (2001 Direct3D)",
       "exe": "c:/steel-soldiers-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Command robot infantry and armored vehicles in a 3D strategy game. Choose Single Player, then A Surprise Party, to begin."
+      "description": "Command robot infantry and armored vehicles in a 3D strategy game."
     },
     "world-of-goo-demo-overlay.zip": {
       "title": "World of Goo Demo (2008 Direct3D)",
       "exe": "c:/world-of-goo-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
       "description": "Build bridges and towers from living goo balls in the first chapter of this physics puzzle game."
     },
     "settlers4-demo-overlay.zip": {
       "title": "The Settlers IV Demo (2001 Direct3D)",
       "exe": "c:/settlers4-demo.bat",
-      "urlParams": {
-        "resolution": "800x600",
-        "bpp": "32"
-      },
-      "description": "Build a settlement and manage its resources. Choose Tutorial, then Tutorial 1, to learn the basics."
-    },
-    "the-movies-demo-overlay.zip": {
-      "title": "The Movies Demo (2006 Direct3D)",
-      "exe": "c:/the-movies-demo.bat",
-      "urlParams": {
-        "resolution": "800x600",
-        "bpp": "32"
-      },
-      "description": "Build and run a Hollywood studio. Choose Game, then Tutorial. Capture the mouse to use the game controls."
-    },
-    "mechcommander2-demo-overlay.zip": {
-      "title": "MechCommander 2 Demo (2001 Direct3D)",
-      "exe": "c:/mechcommander2-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
         "bpp": "32",
-        "em-env": "\"BOXEDWINE_WEBGL_THREAD_CANVAS:0\""
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Command a mercenary company of BattleMechs in real-time tactical combat."
+      "description": "Build a settlement and manage its resources."
     },
     "tropico-demo-overlay.zip": {
       "title": "Tropico Demo (2001)",
       "exe": "c:/tropico-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
-        "resolution": "1024x768",
-        "bpp": "32"
+        "resolution": "800x600",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
-      "description": "Build and govern a Caribbean island. Choose Tutorial to learn the basics, then continue ruling for up to 50 years."
+      "description": "Build and govern a Caribbean island for up to 50 years."
+    },
+    "the-movies-demo-overlay.zip": {
+      "title": "The Movies Demo (2006 Direct3D)",
+      "exe": "c:/the-movies-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "resolution": "800x600",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Build and run a Hollywood studio."
+    },
+    "mechcommander2-demo-overlay.zip": {
+      "title": "MechCommander 2 Demo (2001 Direct3D)",
+      "exe": "c:/mechcommander2-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "resolution": "800x600",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Command a mercenary company of BattleMechs in real-time tactical combat."
     },
     "monkey-island-demo-overlay.zip": {
       "title": "Escape from Monkey Island Demo (2000 Direct3D)",
       "exe": "c:/monkey-island-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
       "description": "Join Guybrush Threepwood for a comic pirate adventure on Melee Island."
     },
     "links2003-demo-overlay.zip": {
       "title": "Links 2003 Demo (2002 Direct3D)",
       "exe": "c:/links2003-demo.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
         "resolution": "800x600",
-        "bpp": "32"
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
       },
       "description": "Play nine holes at Skeleton Coast with Sergio Garcia."
     },
-    "3dmark03.zip": {
-      "title": "3DMark03 (2003 D3D 9)",
-      "exe": "c:/3dmark03.bat",
+    "galactic-battlegrounds-trial-overlay.zip": {
+      "title": "Star Wars: Galactic Battlegrounds Trial (2001 DirectDraw)",
+      "exe": "c:/galactic-battlegrounds-trial.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
       "urlParams": {
+        "registry": "gdi",
+        "resolution": "1024x768",
+        "bpp": "32",
+        "auto": "true",
+        "wine-override": "nomono"
+      },
+      "description": "Lead Darth Vader and Imperial troops into battle on Yavin IV."
+    },
+    "web-3dmark05-v56-r2.zip": {
+      "title": "3DMark05",
+      "exe": "c:/web-3dmark05.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
         "resolution": "1024x768",
         "bpp": "32",
         "extract": "1"
       },
-      "description": "Explore the Wings of Fury, Battle of Proxycon, Troll's Lair and Mother Nature graphics tests."
+      "description": "Watch detailed 3D scenes from this mid-2000s graphics benchmark."
+    },
+    "web-bang-v56-r2.zip": {
+      "title": "Bang! Bang!",
+      "exe": "c:/web-bang.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Aim a cannon across the landscape in this classic artillery game."
+    },
+    "web-basstour-v56-r2.zip": {
+      "title": "BassTour Professional",
+      "exe": "c:/web-basstour.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Head out on the lake and try your hand at bass fishing."
+    },
+    "web-brokensword-v56-r2.zip": {
+      "title": "Broken Sword",
+      "exe": "c:/web-brokensword.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "640x480",
+        "bpp": "32"
+      },
+      "description": "Explore Paris and unravel a mystery in this point-and-click adventure."
+    },
+    "web-castle-v56-r2.zip": {
+      "title": "Castle of the Winds",
+      "exe": "c:/web-castle.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Explore dungeons, collect treasure, and face monsters in a Norse-inspired adventure."
+    },
+    "web-daytona-v56-r2.zip": {
+      "title": "Daytona USA",
+      "exe": "c:/web-daytona.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "640x480"
+      },
+      "description": "Take a stock car onto the track in Sega's arcade racing demo."
+    },
+    "web-deadlock-v56-r2.zip": {
+      "title": "Deadlock",
+      "exe": "c:/web-deadlock.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Build a colony and compete for control of an alien world."
+    },
+    "web-descent3-v56-r3.zip": {
+      "title": "Descent 3",
+      "exe": "c:/web-descent3.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "640x480",
+        "bpp": "32"
+      },
+      "description": "Pilot a combat ship through twisting passages and open terrain."
+    },
+    "web-diablo2-v56-r2.zip": {
+      "title": "Diablo II Shareware",
+      "exe": "c:/web-diablo2.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Battle monsters and collect equipment in Diablo II's shareware adventure."
+    },
+    "web-f16-v56-r2.zip": {
+      "title": "F-16 Multirole Fighter",
+      "exe": "c:/web-f16.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768",
+        "env": "WINEDLLOVERRIDES=glide2x,glide3x="
+      },
+      "description": "Fly an F-16 and take on a combat mission."
+    },
+    "web-f22-v56-r2.zip": {
+      "title": "F-22 Raptor",
+      "exe": "c:/web-f22.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Take the controls of an F-22 in a combat flight demo."
+    },
+    "web-firefight-v56-r2.zip": {
+      "title": "Fire Fight",
+      "exe": "c:/web-firefight.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768",
+        "bpp": "16"
+      },
+      "description": "Pilot a futuristic craft across an overhead battlefield."
+    },
+    "web-halflife-v56-r3.zip": {
+      "title": "Half-Life: Uplink",
+      "exe": "c:/web-halflife.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Play a standalone Half-Life mission as Gordon Freeman."
+    },
+    "web-motorhead-v56-r2.zip": {
+      "title": "Motorhead",
+      "exe": "c:/web-motorhead.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "640x480",
+        "bpp": "32"
+      },
+      "description": "Race through futuristic streets in this high-speed driving demo."
+    },
+    "web-netsurf-v56-r3.zip": {
+      "title": "NetSurf",
+      "exe": "c:/web-netsurf.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Explore a lightweight desktop web browser."
+    },
+    "web-nfshp2-v56-r3.zip": {
+      "title": "Need for Speed: Hot Pursuit 2",
+      "exe": "c:/web-nfshp2.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Race exotic cars and evade the police in this driving demo."
+    },
+    "web-nitemare-v56-r2.zip": {
+      "title": "Nitemare 3D",
+      "exe": "c:/web-nitemare.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Explore monster-filled corridors in a spooky first-person adventure."
+    },
+    "web-norse-v56-r2.zip": {
+      "title": "Norse by Norse West",
+      "exe": "c:/web-norse.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "16"
+      },
+      "description": "Combine the abilities of a band of heroes to solve platforming puzzles."
+    },
+    "web-opentdd-v56-r3.zip": {
+      "title": "OpenTTD",
+      "exe": "c:/web-opentdd.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Build a transport network with trains, roads, ships, and aircraft."
+    },
+    "web-rct1-v56-r2.zip": {
+      "title": "RollerCoaster Tycoon",
+      "exe": "c:/web-rct1.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Build rides, welcome visitors, and manage your own theme park."
+    },
+    "web-realdeal-v56-r2.zip": {
+      "title": "The Real Deal",
+      "exe": "c:/web-realdeal.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "1024x768"
+      },
+      "description": "Sit down for a game of cards in this classic desktop collection."
+    },
+    "web-spherejongg-v56-r2.zip": {
+      "title": "Spherejongg",
+      "exe": "c:/web-spherejongg.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Match pairs of patterned spheres to clear the board."
+    },
+    "web-thief-v56-r3.zip": {
+      "title": "Thief",
+      "exe": "c:/web-thief.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gl",
+        "resolution": "640x480",
+        "bpp": "32"
+      },
+      "description": "Move through the shadows and put your stealth skills to the test."
+    },
+    "web-winroids-v56-r2.zip": {
+      "title": "WinRoids",
+      "exe": "c:/web-winroids.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Steer a spaceship and blast drifting asteroids."
+    },
+    "web-wintrek-v56-r2.zip": {
+      "title": "WinTrek",
+      "exe": "c:/web-wintrek.bat",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "overlay",
+      "urlParams": {
+        "auto": "true",
+        "wine-override": "nomono",
+        "registry": "gdi",
+        "resolution": "800x600",
+        "bpp": "32"
+      },
+      "description": "Command a starship from the bridge and explore the galaxy."
     }
   }
 }

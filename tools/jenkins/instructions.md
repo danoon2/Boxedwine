@@ -1535,6 +1535,16 @@ archives must be validated when published and kept unchanged at their versioned
 URLs. Locally supplied runtime files are hashed and their copies are checked.
 
 `demos/apps/demos.json` selects the demos shown by Jenkins and local builds.
+The shared catalog now contains the same 53 demos as `boxedwine.org/test/`.
+The 25 added browser overlays and screenshots are byte-identical copies of the
+test site's published assets. `demos.example.json` records all 53 launch recipes,
+including the test site's program, arguments, renderer, resolution, color depth,
+environment and Wine override settings. Asset base URLs point to the Jenkins
+shared directory, and newly generated pages use the pinned web filesystem 58.
+Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archives
+are extracted before Wine starts instead of repeatedly decompressing large DAT
+files during random reads. Preserve these flags when refreshing the catalog.
+
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened
 when a manifest is present; an empty manifest selects no demos. Local folders
