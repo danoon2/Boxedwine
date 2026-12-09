@@ -3,11 +3,19 @@ import groovy.transform.Field
 // CPS checkpoints persist these small records across controller restarts.
 // Parallel branches own distinct keys and only replace whole completed records.
 @Field Map automationRetries = [native: [:], browser: [:], browserPlan: null, errors: [:]]
+@Field def automationRetryReporter
+@Field def emscriptenScheduler
+
+// Jenkins's CPS execution keeps loaded scripts in a LinkedHashMap. Load both
+// helpers before any parallel branches, so a JUnit save cannot race a load.
+void initializeAutomationHelpers() {
+    automationRetryReporter = load 'tools/jenkins/automation_retry_report.groovy'
+    emscriptenScheduler = load 'tools/jenkins/emscripten_automation_scheduler.groovy'
+}
 
 void recordNativeRetries(String source, String root, int expectedInvocations = 2) {
     try {
-        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
-        automationRetries.native[source] = reporter.nativeReport(source, root, env.BUILD_TAG, env.NODE_NAME, expectedInvocations)
+        automationRetries.native[source] = automationRetryReporter.nativeReport(source, root, env.BUILD_TAG, env.NODE_NAME, expectedInvocations)
     } catch (InterruptedException stopped) { throw stopped }
     catch (Exception failure) {
         automationRetries.errors[source] = failure.message
@@ -17,8 +25,7 @@ void recordNativeRetries(String source, String root, int expectedInvocations = 2
 
 void recordBrowserRetries(Map task, String worker, String root) {
     try {
-        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
-        automationRetries.browser[task.id] = reporter.browserReport(task, worker, root)
+        automationRetries.browser[task.id] = automationRetryReporter.browserReport(task, worker, root)
     } catch (InterruptedException stopped) { throw stopped }
     catch (Exception failure) {
         automationRetries.errors["browser/${task.id}".toString()] = failure.message
@@ -28,9 +35,13 @@ void recordBrowserRetries(Map task, String worker, String root) {
 
 void publishAutomationRetries() {
     try {
-        if (!fileExists('tools/jenkins/automation_retry_report.groovy')) gitCheckout()
-        def reporter = load 'tools/jenkins/automation_retry_report.groovy'
-        reporter.publish(automationRetries, ['Linux x64', 'Linux ARM64', 'macOS ARM64',
+        // Initialization can fail before the first stage completes. The post
+        // block runs after parallel stages, so this recovery load cannot race them.
+        if (automationRetryReporter == null) {
+            if (!fileExists('tools/jenkins/automation_retry_report.groovy')) gitCheckout()
+            automationRetryReporter = load 'tools/jenkins/automation_retry_report.groovy'
+        }
+        automationRetryReporter.publish(automationRetries, ['Linux x64', 'Linux ARM64', 'macOS ARM64',
                                             'Windows Win32', 'Windows Win64', 'Windows Cinebench', 'Windows ARM64'])
     } catch (InterruptedException stopped) { throw stopped }
     catch (Exception failure) {
@@ -300,7 +311,7 @@ def runEmscriptenWorker(String action) {
 void runDistributedEmscriptenAutomation() {
     def targets = [st: 'Automation', mt: 'AutomationMultiThreaded',
                    jit: 'AutomationJit', mtjit: 'AutomationMultiThreadedJit']
-    def scheduler
+    def scheduler = emscriptenScheduler
     def queue
     def workerNames = []
     def workerLabel = 'emscripten || emscriptenAutomation'
@@ -322,7 +333,6 @@ void runDistributedEmscriptenAutomation() {
                     make automationMultiThreadedJit
                 '''
                 def manifest = readJSON(file: 'tools/jenkins/emscripten-automation.json', returnPojo: true)
-                scheduler = load 'tools/jenkins/emscripten_automation_scheduler.groovy'
                 workerNames = nodesByLabel(label: workerLabel, offline: false).toList().sort()
                 def byLabel = [(workerLabel): workerNames]
                 def eligible = [:]
@@ -340,7 +350,6 @@ void runDistributedEmscriptenAutomation() {
                     'tools/jenkins/emscripten_worker_resources.py',
                     'tools/jenkins/run-emscripten-worker.ps1',
                     'tools/jenkins/windows_process_job.py',
-                    'tools/jenkins/automation_retry_report.groovy',
                     'tools/jenkins/emscripten-automation-client.js',
                     'tools/jenkins/emscripten-automation.json',
                     'tools/jenkins/opengl-automation-env.sh',
@@ -607,6 +616,7 @@ pipeline {
             steps {
                 script {
                     gitCheckout()
+                    initializeAutomationHelpers()
                     publishGithubBuildStatus('pending', 'Boxedwine build running')
                 }
             }

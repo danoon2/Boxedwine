@@ -128,6 +128,7 @@ println 'PASS: unsupported architecture rejected before reserving workspace or l
     ])
     def pipeline = new GroovyShell(loader, binding).parse(jenkinsfile)
     pipeline.run()
+    pipeline.@automationRetryReporter = binding.getVariable('load')('tools/jenkins/automation_retry_report.groovy')
     assert stages.keySet() == ['Windows Win32 Automation', 'Windows Win64 Automation'] as Set
     def failures = []
     ['Win32', 'Win64'].eachWithIndex { target, index ->

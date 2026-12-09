@@ -42,6 +42,18 @@ try {
 def targets = ['st', 'mt', 'jit', 'mtjit']
 def declaration = jenkinsfile.text.split("stage \\('Emscripten App Automation'\\)")[1].split("stage \\('Linux ")[0]
 assert declaration.contains('agent none')
+// All dynamic Groovy loads precede every parallel stage: Jenkins serializes
+// its loadedScripts map on JUnit saves, which can race a later load.
+def firstStage = jenkinsfile.text.split("stage \\('GitHub Status'\\)")[1].split("stage \\('Test'\\)")[0]
+assert firstStage.contains('initializeAutomationHelpers()')
+assert (jenkinsfile.text =~ /\bload\s*\(?\s*['"]/).count == 3
+def initializer = jenkinsfile.text.split('void initializeAutomationHelpers\\(\\)')[1].split('void recordNativeRetries')[0]
+assert (initializer =~ /\bload\s*\(?\s*['"]/).count == 2
+def postPublisher = jenkinsfile.text.split('void publishAutomationRetries\\(\\)')[1].split('// Notes:')[0]
+assert (postPublisher =~ /\bload\s*\(?\s*['"]/).count == 1
+def runningBranches = jenkinsfile.text.split('void recordNativeRetries')[1].split('void publishAutomationRetries')[0] +
+    jenkinsfile.text.split('void publishAutomationRetries')[1].split('// Notes:')[1]
+assert !(runningBranches =~ /\bload\s*\(?\s*['"]/).find()
 
 // A short case must free its slot while a longer case remains active.
 def sample = [apps: ['slow', 'medium', 'fast', 'heavy'], app_settings: [:]]
@@ -174,7 +186,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
     def environment = [WORKSPACE: '/workspace with spaces', BUILD_NUMBER: '42']
     def stashes = [:], runs = [], archives = [], reports = [], cleared = [], caseWorkers = [:], allocations = []
     def stageName = '', directory = ''
-    int nodeDepth = 0, compileCount = 0, failures = 0, preparations = 0
+    int nodeDepth = 0, compileCount = 0, failures = 0, preparations = 0, helperLoads = 0
     boolean dispatched = false, prepared = false
     def restoredStashes = []
     def binding = new Binding([
@@ -200,6 +212,8 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             return scenario == 'no eligible worker' ? [] : ['Linux x64', 'Mac M4']
         },
         load: { name ->
+            assert !dispatched && compileCount == 0: 'Helpers must be loaded before parallel work'
+            helperLoads++
             if (name == 'tools/jenkins/automation_retry_report.groovy') return [browserReport: { task, worker, root ->
                 assert runs.contains(task.id) && caseWorkers[task.id] == worker
                 assert root == "project/emscripten/automation-results/42/${task.id}"
@@ -317,6 +331,8 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         binding.getVariable('mockCommand').call(equivalent)
     })
     def pipeline = new GroovyShell(loader, binding).parse(jenkinsfile)
+    pipeline.initializeAutomationHelpers()
+    assert helperLoads == 2
     boolean aborted = false, rejected = false
     try { pipeline.runDistributedEmscriptenAutomation() }
     catch (InterruptedException error) {
@@ -336,7 +352,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
     assert pipeline.automationRetries.browser.keySet() == runs as Set
     if (!invalid && scenario != 'no eligible worker') {
         assert pipeline.automationRetries.browserPlan.collect { it.id }.toSet() == expected
-        assert stashes['emscripten-app-harness'].contains('automation_retry_report.groovy')
+        assert !stashes['emscripten-app-harness'].contains('automation_retry_report.groovy')
     }
     if (invalid || scenario == 'no eligible worker') {
         assert rejected && !dispatched && allocations.isEmpty() && stashes.isEmpty() && runs.isEmpty()
@@ -359,6 +375,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         caseWorkers.each { key, worker -> if (config.agent_labels.containsKey(key.split('/')[1])) assert worker != unrestrictedWorker }
     }
     println "PASS: ${windowsMode ? 'Windows pool' : 'Unix pool'} / ${scenario}"
+    assert helperLoads == 2: 'No branch may reload a helper'
 }
 }
 } finally {

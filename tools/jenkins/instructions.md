@@ -78,6 +78,13 @@ job entries for processes that have already terminated.
 
 # Automation retry visibility
 
+The retry reporter and browser scheduler are loaded once in the initial
+`GitHub Status` stage before parallel stages start. Keep dynamic `load` calls
+out of parallel work: Jenkins build 89 failed while a JUnit save serialized
+the CPS `loadedScripts` map concurrently with a reporter load. The retry
+publisher may load the reporter in the final post block if initialization
+failed before the parallel stages ran.
+
 The pipeline publishes an **Automation / Automation retries** Plot graph after
 all stages, including failed and aborted builds. Complete coverage contributes
 three series: **Total**, **Native**, and **Browser**. Native includes Cinebench.

@@ -175,9 +175,13 @@ println 'PASS: clean zero, publication, escaped HTML, artifact URLs, independent
 // The Jenkins entry points preserve test outcomes when reporting breaks.
 def warnings = []
 def pipelineBinding = new Binding([env: [:], currentBuild: [currentResult: 'FAILURE'],
-    fileExists: { path -> true }, load: { path -> throw new IOException('worker disconnected') },
     echo: { message -> warnings.add(message.toString()) }])
 def pipeline = new GroovyShell(loader, pipelineBinding).parse(new File('Jenkinsfile'))
+pipeline.@automationRetryReporter = [
+    nativeReport: { a, b, c, d, e -> throw new IOException('worker disconnected') },
+    browserReport: { a, b, c -> throw new IOException('worker disconnected') },
+    publish: { a, b -> throw new IOException('worker disconnected') }
+]
 pipeline.recordNativeRetries('Windows apps', 'automation')
 pipeline.recordBrowserRetries([id: 'st/app'], 'node', 'results')
 pipeline.publishAutomationRetries()
@@ -185,8 +189,13 @@ assert pipeline.automationRetries.errors.size() == 2
 assert pipelineBinding.currentBuild.currentResult == 'FAILURE'
 assert pipelineBinding.currentBuild.description == 'FAILURE - retry report unavailable'
 assert warnings.size() == 3
+pipeline.@automationRetryReporter = null
+pipelineBinding.setVariable('fileExists', { path -> true })
 pipelineBinding.setVariable('load', { path -> throw new InterruptedException('stop') })
 try { pipeline.publishAutomationRetries(); assert false } catch (InterruptedException expected) { assert expected.message == 'stop' }
+pipelineBinding.setVariable('load', { path -> throw new IOException('worker disconnected') })
+pipeline.publishAutomationRetries()
+assert pipelineBinding.currentBuild.currentResult == 'FAILURE'
 println 'PASS: metrics failures preserve build results and user interruptions'
 
 def completeCsvForPlugin = reporter.csv(summary)
