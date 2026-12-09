@@ -23,6 +23,13 @@
 #include "kstat.h"
 #include "ksignal.h"
 
+#ifdef __TEST
+static std::function<void()> testAfterUnixConnectEnqueuedHook;
+void setTestAfterUnixConnectEnqueuedHook(const std::function<void()>& hook) {
+    testAfterUnixConnectEnqueuedHook = hook;
+}
+#endif
+
 KUnixSocketObject::KUnixSocketObject(U32 domain, U32 type, U32 protocol) : KSocketObject(KTYPE_UNIX_SOCKET, domain, type, protocol), 
     lockCond(std::make_shared<BoxedWineCondition>(B("KUnixSocketObject::lockCond"))), recvBuffer(128)
 {
@@ -513,71 +520,64 @@ U32 KUnixSocketObject::connect(KThread* thread, const KFileDescriptorPtr& fd, U3
                 this->destAddress.family = 0;
                 return -K_ECONNREFUSED;
             }     
-            std::shared_ptr<KUnixSocketObject> con = this->connection.lock();
-            if (con) {
-                this->connected = true;
-                return 0;
-            }     
-            con = nullptr; // don't hold a strong reference to this, if we are blocking then it would prevent the con object from being destroyed when its process is closed
-            if (!this->connecting.expired()) {
-                if (this->blocking) {
-                    BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->lockCond);
-                    while (!this->connecting.expired()) {
-                        BOXEDWINE_CONDITION_WAIT(this->lockCond);
-#ifdef BOXEDWINE_MULTI_THREADED
-						if (thread->terminating) {
-							return -K_EINTR;
-						}
-                        if (thread->startSignal) {
-                            thread->startSignal = false;
-                            return -K_CONTINUE;
-                        }
-#endif
-                    }
-                    if (this->connection.expired()) {
-                        return -K_ECONNREFUSED;
-                    }
+            auto destination = std::dynamic_pointer_cast<KUnixSocketObject>(kobject);
+            bool enqueue = false;
+            {
+                // accept() and listener destruction publish the outcome while
+                // holding this condition. Check and update the predicate under
+                // the same lock so a completion cannot be missed.
+                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->lockCond);
+                if (!this->connection.expired()) {
                     this->connected = true;
                     return 0;
-                } else {
-                    return -K_EINPROGRESS;
                 }
-            } else {
-                std::shared_ptr<KUnixSocketObject> destination = std::dynamic_pointer_cast<KUnixSocketObject>(node->kobject.lock());
-
-                this->connecting = destination;
-                {
-                    BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(destination->lockCond);
-                    std::shared_ptr< KUnixSocketObject> t = std::dynamic_pointer_cast<KUnixSocketObject>(shared_from_this());
-                    destination->pendingConnections.push_back(t);
-                    destination->pendingConnectionCount.fetch_add(1, std::memory_order_release);
-                    BOXEDWINE_CONDITION_SIGNAL_ALL(destination->lockCond);
-                }
-
-                if (!this->blocking) {
-                    return -K_EINPROGRESS;
-                }
-                // :TODO: what about a time out
-                
-                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->lockCond);
                 if (!this->connecting.expired()) {
-                    BOXEDWINE_CONDITION_WAIT(this->lockCond);
-#ifdef BOXEDWINE_MULTI_THREADED
-					if (thread->terminating) {
-						return -K_EINTR;
-					}
-                    if (thread->startSignal) {
-                        thread->startSignal = false;
-                        return -K_CONTINUE;
+                    if (!this->blocking) {
+                        return -K_EINPROGRESS;
                     }
-#endif
+                } else {
+                    this->connecting = destination;
+                    enqueue = true;
                 }
-                if (this->connection.expired()) {
-                    return -K_ECONNREFUSED;
-                }
-                this->connected = true;
-                return 0;
             }
+            if (enqueue) {
+                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(destination->lockCond);
+                std::shared_ptr< KUnixSocketObject> t = std::dynamic_pointer_cast<KUnixSocketObject>(shared_from_this());
+                destination->pendingConnections.push_back(t);
+                destination->pendingConnectionCount.fetch_add(1, std::memory_order_release);
+                BOXEDWINE_CONDITION_SIGNAL_ALL(destination->lockCond);
+            }
+#ifdef __TEST
+            if (enqueue && testAfterUnixConnectEnqueuedHook) {
+                testAfterUnixConnectEnqueuedHook();
+            }
+#endif
+            // Keeping a strong listener reference across the wait prevents its
+            // destructor from reporting a refused connection to the client.
+            destination.reset();
+            kobject.reset();
+
+            if (!this->blocking) {
+                return -K_EINPROGRESS;
+            }
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->lockCond);
+            while (!this->connecting.expired()) {
+                BOXEDWINE_CONDITION_WAIT(this->lockCond);
+#ifdef BOXEDWINE_MULTI_THREADED
+                if (thread->terminating) {
+                    return -K_EINTR;
+                }
+                if (thread->startSignal) {
+                    thread->startSignal = false;
+                    return -K_CONTINUE;
+                }
+#endif
+            }
+            if (this->connection.expired()) {
+                return -K_ECONNREFUSED;
+            }
+            this->connected = true;
+            return 0;
         } else {
             kpanic_fmt("connect not implemented for domain %d", this->domain);
         }
@@ -640,6 +640,7 @@ U32 KUnixSocketObject::accept(KThread* thread, const KFileDescriptorPtr& fd, U32
     }
 
     pendingConnection->connection = resultSocket;
+    pendingConnection->connecting.reset();
     //pendingConnection->connected = true; this will be handled when the connecting thread is unblocked    
 
     resultSocket->connected = true;

@@ -244,12 +244,16 @@ void testStartupArgsLocalServerOption();
 void testTerminatingThreadDoesNotEnterFutexWait();
 void testSharedFutexUnmappedAddressReturnsEFAULT();
 void testUnixSocketPollOutClearsPeerCondition();
+void testUnixSocketAcceptCompletesPendingConnect();
+void testUnixSocketConnectAfterEarlyAccept();
+void testUnixSocketConnectAfterListenerClose();
 void testUnixSocketSendmsgStreamPayloadCanBeRead();
 void testUnixSocketWritevInvalidSecondIovAfterZeroLengthFirstReturnsEfault();
 void testUnixSocketWritevInvalidSecondIovDoesNotPartiallyWriteFirst();
 void testUnixSocketPendingConnectionsOnlyReadableForListeners();
 void testSoftRingBufferConcurrentWritersPreserveData();
 void testPollRegistrationCanSignalParentCondition();
+void testProcessCleanupReleasesDescriptorsOutsideFdLock();
 void testNativeSocketSetOobInlineCanBeReadBack();
 void testNativeSocketBindUnavailableAddressReturnsEaddrnotavail();
 void testNativeSocketRecvmsgReceivesOobData();
@@ -1345,6 +1349,9 @@ const TestEntry TEST_ENTRIES[] = {
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},
 #endif
     {testUnixSocketPollOutClearsPeerCondition, "Test Unix socket POLLOUT poll cleanup removes peer condition"},
+    {testUnixSocketAcceptCompletesPendingConnect, "Test Unix socket accept completes pending connect"},
+    {testUnixSocketConnectAfterEarlyAccept, "Test Unix socket connect after early accept", TEST_ENTRY_SERIAL},
+    {testUnixSocketConnectAfterListenerClose, "Test Unix socket connect after listener close", TEST_ENTRY_SERIAL},
     {testUnixSocketSendmsgStreamPayloadCanBeRead, "Test Unix socket stream sendmsg payload can be read"},
     {testUnixSocketWritevInvalidSecondIovAfterZeroLengthFirstReturnsEfault, "Test Unix socket writev invalid second iov after zero-length first returns EFAULT"},
     {testUnixSocketWritevInvalidSecondIovDoesNotPartiallyWriteFirst, "Test Unix socket writev invalid second iov does not partially write first"},
@@ -1352,6 +1359,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testSoftRingBufferConcurrentWritersPreserveData, "Test soft ring buffer concurrent writers preserve data"},
     {testPollRegistrationCanSignalParentCondition,
         "Test poll registration can signal parent condition", TEST_ENTRY_SERIAL},
+    {testProcessCleanupReleasesDescriptorsOutsideFdLock,
+        "Test process cleanup releases descriptors outside fd lock", TEST_ENTRY_SERIAL},
     {testNativeSocketSetOobInlineCanBeReadBack, "Test native socket SO_OOBINLINE can be read back", TEST_ENTRY_SERIAL},
     {testNativeSocketRecvmsgReceivesOobData, "Test native socket recvmsg receives OOB data", TEST_ENTRY_SERIAL},
     {testNativeSocketConnectCompletion, "Test native socket nonblocking connect completion", TEST_ENTRY_SERIAL},

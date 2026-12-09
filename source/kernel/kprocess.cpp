@@ -486,11 +486,16 @@ void KProcess::cleanupProcess() {
     removeTimer(&this->timer);
 
     {
-        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(fdsMutex);
-        BHashTable<U32, KFileDescriptorPtr> fdsToClose = this->fds; // make a copy since we can't remove from it while iterating
-        for( const auto& n : fdsToClose ) {
-            clearFdHandle(n.value->handle);
+        BHashTable<U32, KFileDescriptorPtr> fdsToClose;
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(fdsMutex);
+            fdsToClose = this->fds; // retain descriptors while removing them from the table
+            for (const auto& n : fdsToClose) {
+                clearFdHandle(n.value->handle);
+            }
         }
+        // Destructors may signal socket pollers, which can need fdsMutex.
+        // Release the retained references only after dropping that lock.
     }
     this->attachedShm.clear();
     this->privateShm.clear();

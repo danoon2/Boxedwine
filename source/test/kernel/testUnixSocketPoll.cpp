@@ -23,7 +23,12 @@
 #include "../cpu/testCPU.h"
 
 #include <chrono>
+#include <filesystem>
 #include <future>
+
+#ifdef BOXEDWINE_MULTI_THREADED
+void setTestAfterUnixConnectEnqueuedHook(const std::function<void()>& hook);
+#endif
 
 void testUnixSocketPollOutClearsPeerCondition() {
     std::shared_ptr<KUnixSocketObject> first = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
@@ -47,6 +52,121 @@ void testUnixSocketPollOutClearsPeerCondition() {
     if (second->lockCond->parentsCount() != 0) {
         testFail("POLLOUT cleanup left poll condition registered on peer socket");
     }
+}
+
+void testUnixSocketAcceptCompletesPendingConnect() {
+    TestContext& context = testContext();
+    auto listener = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
+    auto client = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
+    listener->pendingConnections.push_back(client);
+    listener->pendingConnectionCount++;
+    client->connecting = listener;
+
+    // Force accept to happen before connect checks its wait predicate. A
+    // notification alone is not retained for a client that isn't waiting yet.
+    KFileDescriptorPtr unused;
+    U32 accepted = listener->accept(context.thread, unused, 0, 0, 0);
+    if ((S32)accepted < 0) {
+        testFail("accepting pending Unix socket failed: %d", (S32)accepted);
+        return;
+    }
+    if (!client->connecting.expired() || client->connection.expired()) {
+        testFail("accept did not complete the pending connection before signaling");
+    }
+    context.process->close(accepted);
+}
+
+static void checkUnixSocketConnectAfterEnqueue(bool closeListener) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    TestContext& context = testContext();
+    std::filesystem::create_directories("tmp");
+    std::filesystem::path rootPath;
+    for (U32 attempt = 0; attempt < 1000; ++attempt) {
+        rootPath = std::filesystem::path("tmp") / ("test-unix-connect-race-" +
+            std::to_string(context.thread->id) + "-" + std::to_string(attempt));
+        if (std::filesystem::create_directory(rootPath)) break;
+        rootPath.clear();
+    }
+    if (rootPath.empty()) {
+        testFail("could not create isolated Unix connect test root");
+        return;
+    }
+    const BString root = BString::copy(rootPath.string().c_str());
+    KSystem::setProcNode(nullptr);
+    Fs::shutDown();
+    Fs::initFileSystem(root);
+    BString oldDirectory = context.process->currentDirectory;
+    context.process->currentDirectory = B("/");
+
+    constexpr U32 ADDRESS = TEST_HEAP_ADDRESS + 0xb00;
+    const char path[] = "/boxedwine-connect-race.sock";
+    context.memory->writew(ADDRESS, K_AF_UNIX);
+    context.memory->memcpy(ADDRESS + 2, path, sizeof(path));
+    auto listener = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
+    auto client = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
+    auto listenerFd = context.process->allocFileDescriptor(listener, K_O_RDWR, 0, -1, 0);
+    auto clientFd = context.process->allocFileDescriptor(client, K_O_RDWR, 0, -1, 0);
+    U32 listenerHandle = listenerFd->handle;
+    if (listener->bind(context.thread, listenerFd, ADDRESS, sizeof(path) + 2) != 0 ||
+        listener->listen(context.thread, listenerFd, 1) != 0) {
+        testFail("could not create Unix listener for early-accept test");
+    } else {
+        KThread* connector = context.process->createThread();
+        std::atomic<bool> done(false);
+        U32 accepted = (U32)-1, result = (U32)-1;
+        setTestAfterUnixConnectEnqueuedHook([&]() {
+            if (closeListener) {
+                context.process->close(listenerHandle);
+                listenerFd.reset();
+                listener.reset();
+            } else {
+                accepted = listener->accept(connector, listenerFd, 0, 0, 0);
+            }
+        });
+        std::thread worker([&]() {
+            KThread::setCurrentThread(connector);
+            result = client->connect(connector, clientFd, ADDRESS, sizeof(path) + 2);
+            done.store(true, std::memory_order_release);
+            KThread::setCurrentThread(nullptr);
+        });
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        bool finished = done.load(std::memory_order_acquire);
+        if (!finished) {
+            // Unblock the unfixed implementation so the regression can fail
+            // without leaving a stuck worker behind.
+            client->lockCond->lock();
+            client->connecting.reset();
+            client->lockCond->signalAll();
+            client->lockCond->unlock();
+        }
+        worker.join();
+        setTestAfterUnixConnectEnqueuedHook({});
+        U32 expected = closeListener ? (U32)-K_ECONNREFUSED : 0;
+        if (!finished || result != expected || (!closeListener && (S32)accepted < 0)) {
+            testFail("Unix connect after %s returned incorrectly (finished=%d, result=%d, accepted=%d)",
+                closeListener ? "listener close" : "early accept", finished, (S32)result, (S32)accepted);
+        }
+        if ((S32)accepted >= 0) context.process->close(accepted);
+        context.process->deleteThread(connector);
+    }
+    context.process->close(clientFd->handle);
+    if (listenerFd) context.process->close(listenerHandle);
+    clientFd.reset(); listenerFd.reset(); client.reset(); listener.reset();
+    context.process->currentDirectory = oldDirectory;
+    Fs::shutDown();
+    Fs::deleteNativeDirAndAllFilesInDir(root);
+#endif
+}
+
+void testUnixSocketConnectAfterEarlyAccept() {
+    checkUnixSocketConnectAfterEnqueue(false);
+}
+
+void testUnixSocketConnectAfterListenerClose() {
+    checkUnixSocketConnectAfterEnqueue(true);
 }
 
 void testUnixSocketSendmsgStreamPayloadCanBeRead() {
@@ -256,6 +376,54 @@ void testPollRegistrationCanSignalParentCondition() {
         testFail("poll registration signal expected POLLHUP, got result=%d revents=0x%X", result, pollData.revents);
     }
     context.process->close(descriptor->handle);
+#endif
+}
+
+#ifdef BOXEDWINE_MULTI_THREADED
+class CleanupLockProbeSocket : public KUnixSocketObject {
+public:
+    explicit CleanupLockProbeSocket(std::promise<void>& destroying)
+        : KUnixSocketObject(K_AF_UNIX, K_SOCK_STREAM, 0), destroying(destroying) {}
+
+    ~CleanupLockProbeSocket() override {
+        destroying.set_value();
+    }
+
+private:
+    std::promise<void>& destroying;
+};
+#endif
+
+void testProcessCleanupReleasesDescriptorsOutsideFdLock() {
+#ifdef BOXEDWINE_MULTI_THREADED
+    KProcessPtr process = KProcess::create();
+    std::promise<void> destroying;
+    std::future<void> destructionStarted = destroying.get_future();
+    auto socket = std::make_shared<CleanupLockProbeSocket>(destroying);
+    auto peer = std::make_shared<KUnixSocketObject>(K_AF_UNIX, K_SOCK_STREAM, 0);
+    BOXEDWINE_CONDITION pollCond = std::make_shared<BoxedWineCondition>(B("cleanup test poll condition"));
+    socket->connection = peer;
+    peer->lockCond->addParentCondition(pollCond);
+    auto descriptor = process->allocFileDescriptor(socket, K_O_RDWR, 0, -1, 0);
+    descriptor.reset();
+    socket.reset();
+
+    // A poller holds pollCond while checking the descriptor table. The socket
+    // destructor signals this condition through its peer. Do not block on the
+    // descriptor lock here: try_lock exposes the inversion without deadlocking
+    // the regression test itself.
+    pollCond->lock();
+    std::thread cleanup([process]() { process->cleanupProcess(); });
+    bool started = destructionStarted.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    bool lockAvailable = started && process->fdsMutex.try_lock();
+    if (lockAvailable) process->fdsMutex.unlock();
+    pollCond->unlock();
+    cleanup.join();
+    if (!started || !lockAvailable) {
+        testFail("socket destruction can deadlock a poller on the descriptor lock (started=%d, available=%d)", started, lockAvailable);
+    }
+    peer->lockCond->removeParentCondition(pollCond);
+    KSystem::eraseProcess(process->id);
 #endif
 }
 
