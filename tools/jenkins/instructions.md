@@ -1543,6 +1543,8 @@ URLs. Locally supplied runtime files are hashed and their copies are checked.
 
 `demos/apps/demos.json` selects the demos shown by Jenkins and local builds.
 The shared catalog now contains the same 53 demos as `boxedwine.org/test/`.
+The current and per-build demo pages sort by displayed title, ignoring case,
+regardless of archive filename or manifest order.
 The 25 added browser overlays and screenshots are byte-identical copies of the
 test site's published assets. `demos.example.json` records all 53 launch recipes,
 including the test site's program, arguments, renderer, resolution, color depth,

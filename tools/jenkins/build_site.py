@@ -828,7 +828,7 @@ def render_build_demo_html(build_dir, branch, build_number, demos, runners):
 
 def render_demo_cards(demos, url_builder, image_prefix, runners):
     cards = []
-    for demo in demos:
+    for demo in sorted(demos, key=lambda demo: demo["title"].casefold()):
         image_url = demo.get("imageUrl") or f"{image_prefix}/{demo['stem']}.png"
         if demo.get("imageVersion"):
             image_url += "?v=" + demo["imageVersion"]
