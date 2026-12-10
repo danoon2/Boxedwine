@@ -211,6 +211,8 @@ addToLibrary({
         drainTimer: null,
         // UDP sockets that outlived a lost gateway, re-registered when it comes back.
         resumeHandles: null,
+        // From the gateway's room message: reconnecting with it gets the same room address back.
+        resumeToken: "",
 
         watchDrain: function () {
           if (this.drainTimer !== null || !this.wsOpen) {
@@ -244,7 +246,11 @@ addToLibrary({
           }
           this.connecting = true;
           try {
-            var ws = new WebSocket(this.gatewayUrl);
+            var url = this.gatewayUrl;
+            if (this.resumeHandles && this.resumeToken) {
+              url += (url.indexOf("?") < 0 ? "?" : "&") + "resume=" + encodeURIComponent(this.resumeToken);
+            }
+            var ws = new WebSocket(url);
             ws.binaryType = "arraybuffer";
             this.ws = ws;
             ws.onopen = function () {
@@ -314,16 +320,37 @@ addToLibrary({
               transport.failSocket(socket, BoxedWineNetwork.ENETUNREACH);
             }
           });
-          if (!resume.length) {
-            this.virtualIp = "";
-            this.roomPeers = [];
-          }
           try {
             ws.close();
           } catch (error) {
           }
-          // Reconnect without waiting for the guest's next socket call.
-          this.ensureGateway();
+          if (resume.length) {
+            // Reconnect without waiting for the guest's next socket call.
+            this.ensureGateway();
+          } else {
+            this.stopResuming();
+          }
+        },
+
+        // Nothing left to resume: forget the room address and stop reconnecting by ourselves. The
+        // guest's next socket call connects again, as after any lost gateway.
+        stopResuming: function () {
+          this.resumeHandles = null;
+          this.virtualIp = "";
+          this.roomPeers = [];
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          if (this.ws && !this.wsOpen) {
+            var pending = this.ws;
+            this.ws = null;
+            this.connecting = false;
+            try {
+              pending.close();
+            } catch (error) {
+            }
+          }
         },
 
         // Re-registers the UDP sockets that outlived the previous gateway connection, ahead of
@@ -513,6 +540,7 @@ addToLibrary({
           if (message.type === "room") {
             this.virtualIp = message.ip || "";
             this.roomPeers = Array.isArray(message.peers) ? message.peers : [];
+            this.resumeToken = typeof message.resume === "string" ? message.resume : "";
             BoxedWineNetwork.debugLog("room ip=" + this.virtualIp + " peers=" + this.roomPeers.map(function (peer) { return peer.ip; }).join(","));
             this.sendTrace("room", "ip=" + this.virtualIp + " peers=" + this.roomPeers.map(function (peer) { return peer.ip; }).join(","));
             return;
@@ -707,6 +735,14 @@ addToLibrary({
           this.sendControl({ type: "close", id: handle });
           socket.state = "closed";
           delete this.sockets[handle];
+          if (this.resumeHandles && !this.wsOpen) {
+            var stillResuming = this.resumeHandles.some(function (id) {
+              return !!transport.sockets[id];
+            });
+            if (!stillResuming) {
+              this.stopResuming();
+            }
+          }
           if (Object.keys(this.sockets).length === 0 && this.drainTimer !== null) {
             clearTimeout(this.drainTimer);
             this.drainTimer = null;

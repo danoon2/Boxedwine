@@ -11,7 +11,10 @@ function setup() {
   class WebSocket {
     bufferedAmount = 0;
     sent = [];
+    closed = false;
+    constructor(url) { this.url = url; }
     send(frame) { this.sent.push(frame); }
+    close() { this.closed = true; }
   }
   const context = vm.createContext({
     addToLibrary(value) { library = value; },
@@ -60,8 +63,7 @@ test("gateway reconnect backoff clears pending drain notifications and stale fra
   t.controlQueue.push("old control");
   t.dataQueue.push("old data");
   oldWs.onclose();
-  assert.equal(timers.size, 1); // the drain watch is gone, the reconnect is scheduled
-  assert.equal(t.drainTimer, null);
+  assert.equal(timers.size, 0);
   assert.equal(t.getSocket(tcp).error, n.ENETUNREACH);
   assert.equal(t.controlQueue.length, 0);
   assert.equal(t.dataQueue.length, 0);
@@ -244,4 +246,51 @@ test("a gateway that stays away is retried on its own, at most 2 s apart", () =>
     t.ws.onclose();
   }
   assert.deepEqual([...t.resumeHandles], [udp]);
+});
+
+test("a reconnect asks the gateway for the same room address back", () => {
+  const { transport: t, advance, tick } = setup();
+  t.socket(2, 2, 17);
+  t.onControl({ type: "room", ip: "10.0.3.2", resume: "tok/en", peers: [] });
+  t.ws.onclose();
+  advance(500);
+  tick();
+  assert.equal(t.ws.url, "ws://test.invalid?resume=tok%2Fen");
+  t.ws.onopen();
+  t.onControl({ type: "room", ip: "10.0.3.2", resume: "tok/en", peers: [] });
+  t.ws.onclose();
+  t.stopResuming(); // nothing to resume: the next connection is a plain one
+  t.ensureGateway();
+  advance(1000);
+  tick();
+  assert.equal(t.ws.url, "ws://test.invalid");
+});
+
+test("without UDP sockets to resume, a lost gateway is not retried on its own", () => {
+  const { transport: t, timers } = setup(); // one TCP socket
+  t.ws.onclose();
+  assert.equal(timers.size, 0);
+  assert.equal(t.ws, null);
+  assert.equal(t.resumeHandles, null);
+});
+
+test("closing the last UDP socket being resumed stops the retries", () => {
+  const { transport: t, timers, advance, tick } = setup();
+  const a = t.socket(2, 2, 17);
+  const b = t.socket(2, 2, 17);
+  t.onControl({ type: "room", ip: "10.0.3.2", peers: [] });
+  t.ws.onclose();
+  assert.equal(timers.size, 1);
+  t.close(a);
+  assert.ok(t.resumeHandles); // b still needs the gateway
+  advance(500);
+  tick();
+  const attempt = t.ws;
+  assert.ok(attempt);
+  t.close(b); // while the reconnect is still connecting
+  assert.equal(attempt.closed, true);
+  assert.equal(t.ws, null);
+  assert.equal(t.resumeHandles, null);
+  assert.equal(t.virtualIp, "");
+  assert.equal(timers.size, 0);
 });
