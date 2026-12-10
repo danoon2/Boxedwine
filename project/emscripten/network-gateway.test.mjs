@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,8 +25,8 @@ async function gateway(t) {
   return { child, port };
 }
 
-async function client(g, expectRoom = true) {
-  const ws = new WebSocket(`ws://127.0.0.1:${g.port}/boxedwine-network`);
+async function client(g, expectRoom = true, query = "") {
+  const ws = new WebSocket(`ws://127.0.0.1:${g.port}/boxedwine-network${query}`);
   const messages = [];
   ws.binaryType = "arraybuffer";
   ws.addEventListener("message", e => messages.push(typeof e.data === "string" ? JSON.parse(e.data) : Buffer.from(e.data)));
@@ -101,6 +101,63 @@ test("UDP ephemeral ports route replies to the correct sender socket", async t =
     assert.equal(reply.readUInt32BE(1), id);
     assert.equal(reply.subarray(11).toString(), `reply${id}`);
   }
+});
+
+// A peer on a raw TCP socket, so its connection can drop without a WebSocket close. Resolves
+// with the socket and the first room message.
+async function droppablePeer(g) {
+  const socket = connect(g.port, "127.0.0.1");
+  await once(socket, "connect");
+  socket.write(["GET /boxedwine-network HTTP/1.1", "Host: 127.0.0.1", "Upgrade: websocket",
+    "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
+  let data = Buffer.alloc(0);
+  socket.on("data", b => data = Buffer.concat([data, b]));
+  const until = Date.now() + 3000;
+  while (Date.now() < until) {
+    const start = data.indexOf("\r\n\r\n");
+    if (start >= 0 && data.length > start + 4) {
+      const frame = data.subarray(start + 4);
+      const short = frame[1] & 0x7f;
+      const [offset, length] = short === 126 ? [4, frame.readUInt16BE(2)] : [2, short];
+      if (frame.length >= offset + length) {
+        return { socket, room: JSON.parse(frame.subarray(offset, offset + length).toString()) };
+      }
+    }
+    await delay(5);
+  }
+  throw new Error("Timed out waiting for the room message");
+}
+
+test("a dropped peer that resumes gets its room address back and receives unicast again", async t => {
+  const g = await gateway(t), b = await client(g);
+  const dropped = await droppablePeer(g);
+  assert.ok(dropped.room.resume);
+  dropped.socket.destroy(); // no WebSocket close: the connection was lost
+  await take(b, m => m.type === "room" && m.peers.length === 1);
+  const newcomer = await client(g);
+  assert.notEqual(newcomer.room.ip, dropped.room.ip); // held for the dropped peer
+  const resumed = await client(g, true, `?resume=${encodeURIComponent(dropped.room.resume)}`);
+  assert.equal(resumed.room.ip, dropped.room.ip);
+  resumed.send({ type: "udp-open", id: 1, port: 27910 });
+  await take(resumed, m => m.type === "udp-open");
+  b.send({ type: "udp-open", id: 2, port: 27911 });
+  await take(b, m => m.type === "udp-open");
+  b.ws.send(udp(2, dropped.room.ip, 27910, "still there"));
+  const received = await take(resumed, Buffer.isBuffer);
+  assert.equal(received.subarray(11).toString(), "still there");
+  // A token is good for one resume only.
+  const again = await client(g, true, `?resume=${encodeURIComponent(dropped.room.resume)}`);
+  assert.notEqual(again.room.ip, dropped.room.ip);
+});
+
+test("a cleanly closed peer's address is not held", async t => {
+  const g = await gateway(t);
+  const a = await client(g);
+  const closed = once(a.ws, "close");
+  a.ws.close();
+  await closed;
+  const back = await client(g, true, `?resume=${encodeURIComponent(a.room.resume)}`);
+  assert.notEqual(back.room.ip, a.room.ip);
 });
 
 test("room TCP half-close reports EOF and still permits a reply", async t => {

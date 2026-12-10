@@ -209,6 +209,10 @@ addToLibrary({
         reconnectAt: 0,
         reconnectTimer: null,
         drainTimer: null,
+        // UDP sockets that outlived a lost gateway, re-registered when it comes back.
+        resumeHandles: null,
+        // From the gateway's room message: reconnecting with it gets the same room address back.
+        resumeToken: "",
 
         watchDrain: function () {
           if (this.drainTimer !== null || !this.wsOpen) {
@@ -242,7 +246,11 @@ addToLibrary({
           }
           this.connecting = true;
           try {
-            var ws = new WebSocket(this.gatewayUrl);
+            var url = this.gatewayUrl;
+            if (this.resumeHandles && this.resumeToken) {
+              url += (url.indexOf("?") < 0 ? "?" : "&") + "resume=" + encodeURIComponent(this.resumeToken);
+            }
+            var ws = new WebSocket(url);
             ws.binaryType = "arraybuffer";
             this.ws = ws;
             ws.onopen = function () {
@@ -252,6 +260,7 @@ addToLibrary({
               transport.connecting = false;
               transport.wsOpen = true;
               transport.reconnectDelay = 0;
+              transport.resumeUdpSockets();
               transport.flushQueues();
               Object.keys(transport.sockets).forEach(function (handle) {
                 transport.setEvents(transport.sockets[handle]);
@@ -284,22 +293,93 @@ addToLibrary({
           this.ws = null;
           this.wsOpen = false;
           this.connecting = false;
-          // Queued frames belong to sockets that are about to fail, and the
-          // gateway hands out a fresh room address on the next connection.
+          // A UDP socket has no connection to lose: like on a network that drops out for a
+          // moment, datagrams sent until the gateway is back are lost, and the socket, its port
+          // and the room address stay. TCP connections fail. Queued frames are stale either way.
           this.controlQueue = [];
           this.dataQueue = [];
-          this.virtualIp = "";
-          this.roomPeers = [];
+          var resume = this.resumeHandles || [];
+          Object.keys(this.sockets).forEach(function (handle) {
+            var socket = transport.sockets[handle];
+            if (socket.kind === "udp" && !socket.error && resume.indexOf(socket.handle) < 0) {
+              resume.push(socket.handle);
+            }
+          });
+          this.resumeHandles = resume;
           this.scheduleReconnect();
-          this.failAll(BoxedWineNetwork.ENETUNREACH);
+          if (this.drainTimer !== null) {
+            clearTimeout(this.drainTimer);
+            this.drainTimer = null;
+          }
+          this.wsError = BoxedWineNetwork.ENETUNREACH;
+          Object.keys(this.sockets).forEach(function (handle) {
+            var socket = transport.sockets[handle];
+            if (socket.kind === "udp") {
+              transport.setEvents(socket);
+            } else {
+              transport.failSocket(socket, BoxedWineNetwork.ENETUNREACH);
+            }
+          });
           try {
             ws.close();
           } catch (error) {
           }
+          if (resume.length) {
+            // Reconnect without waiting for the guest's next socket call.
+            this.ensureGateway();
+          } else {
+            this.stopResuming();
+          }
+        },
+
+        // Nothing left to resume: forget the room address and stop reconnecting by ourselves. The
+        // guest's next socket call connects again, as after any lost gateway.
+        stopResuming: function () {
+          this.resumeHandles = null;
+          this.virtualIp = "";
+          this.roomPeers = [];
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          if (this.ws && !this.wsOpen) {
+            var pending = this.ws;
+            this.ws = null;
+            this.connecting = false;
+            try {
+              pending.close();
+            } catch (error) {
+            }
+          }
+        },
+
+        // Re-registers the UDP sockets that outlived the previous gateway connection, ahead of
+        // anything queued since, so their datagrams are delivered again.
+        resumeUdpSockets: function () {
+          var handles = this.resumeHandles;
+          this.resumeHandles = null;
+          if (!handles) {
+            return;
+          }
+          var messages = [];
+          handles.forEach(function (handle) {
+            var socket = transport.sockets[handle];
+            if (!socket || socket.kind !== "udp") {
+              return;
+            }
+            messages.push(JSON.stringify({ type: "udp-open", id: socket.handle, port: socket.localPort }));
+            if (socket.bindPort !== undefined) {
+              messages.push(JSON.stringify({ type: "udp-bind", id: socket.handle, host: socket.bindHost, port: socket.bindPort }));
+            }
+          });
+          BoxedWineNetwork.debugLog("gateway back, resuming " + handles.length + " UDP sockets");
+          this.controlQueue = messages.concat(this.controlQueue);
         },
 
         scheduleReconnect: function () {
-          this.reconnectDelay = this.reconnectDelay ? Math.min(this.reconnectDelay * 2, 10000) : 500;
+          // Capped at 2 s: UDP sockets outlive a lost gateway, so the guest should be back soon
+          // after the network is, before its peers give up on it.
+          this.reconnectDelay = this.reconnectDelay ? Math.min(this.reconnectDelay * 2, 2000) : 500;
           this.reconnectAt = Date.now() + this.reconnectDelay;
         },
 
@@ -366,6 +446,8 @@ addToLibrary({
           }
           if (socket.state === "open" && !socket.outClosed && this.wsOpen && this.ws && this.ws.bufferedAmount < this.highWaterMark) {
             events |= BoxedWineNetwork.POLLOUT;
+          } else if (socket.kind === "udp" && socket.state === "open" && !socket.outClosed && this.resumeHandles) {
+            events |= BoxedWineNetwork.POLLOUT; // sends are dropped until the gateway is back
           } else if (socket.state === "open" && !socket.outClosed && this.wsOpen) {
             this.watchDrain();
           }
@@ -458,6 +540,7 @@ addToLibrary({
           if (message.type === "room") {
             this.virtualIp = message.ip || "";
             this.roomPeers = Array.isArray(message.peers) ? message.peers : [];
+            this.resumeToken = typeof message.resume === "string" ? message.resume : "";
             BoxedWineNetwork.debugLog("room ip=" + this.virtualIp + " peers=" + this.roomPeers.map(function (peer) { return peer.ip; }).join(","));
             this.sendTrace("room", "ip=" + this.virtualIp + " peers=" + this.roomPeers.map(function (peer) { return peer.ip; }).join(","));
             return;
@@ -652,6 +735,14 @@ addToLibrary({
           this.sendControl({ type: "close", id: handle });
           socket.state = "closed";
           delete this.sockets[handle];
+          if (this.resumeHandles && !this.wsOpen) {
+            var stillResuming = this.resumeHandles.some(function (id) {
+              return !!transport.sockets[id];
+            });
+            if (!stillResuming) {
+              this.stopResuming();
+            }
+          }
           if (Object.keys(this.sockets).length === 0 && this.drainTimer !== null) {
             clearTimeout(this.drainTimer);
             this.drainTimer = null;
@@ -754,6 +845,11 @@ addToLibrary({
             this.watchDrain();
             BoxedWineNetwork.debugLog("udp send backpressure socket=" + socket.handle + " len=" + len);
             return -BoxedWineNetwork.EAGAIN;
+          }
+          if (this.resumeHandles && !this.wsOpen) {
+            // The gateway is away: the datagram is lost, as on a real network.
+            this.ensureGateway();
+            return len;
           }
           var payload = BoxedWineNetwork.copyFromHeap(buffer, len);
           BoxedWineNetwork.debugLog("udp send socket=" + socket.handle + " to=" + BoxedWineNetwork.ipv4ToString(ipv4) + ":" + port + " len=" + payload.length + " bytes=" + BoxedWineNetwork.previewBytes(payload));
