@@ -335,7 +335,7 @@ host directory. Downloads are restricted to checksum-pinned boxedwine.org URLs.
 Installed app cards accept files and folders for **Shared Files (Y:)**, including
 while running. **Shared Files…** opens the host folder or runs a copied EXE/MSI
 when the app is stopped. See
-[Shared Files](../../../docs/App-Imports-and-Collections.md#shared-files-for-an-installed-app).
+[Shared Files](../../../docs/Filesystem.md#shared-files-for-an-installed-app).
 The feature requires an engine rebuilt with the UI.
 
 Focused checks:

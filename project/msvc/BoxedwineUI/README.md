@@ -207,7 +207,7 @@ File Explorer, or the selected library folder when an override is used.
 | App library, recent apps, search | Library sidebar, searchable app cards, details pane |
 | Add app | Single installer, complete installer folder, or portable app folder; file drop supported |
 | Choose program after setup | Program picker, with setup/maintenance tools marked; queued if another operation is active |
-| Demos | Same pinned catalog, icons, 34 recipes, Wine versions, typed display/compatibility options |
+| Demos | Shared pinned catalog and icons, Wine versions, typed display/compatibility options |
 | Notepad and Minesweeper | Sidebar and Help menu; each has a private Windows environment |
 | App settings | Name, program, window size, full screen, Windows version, custom icon, renderer/backend and arguments |
 | Run another program | Wine Tools, installed executable or external EXE/MSI; external folder is mounted directly after confirmation |
@@ -277,7 +277,7 @@ and a proposed route to sharing actual implementation with macOS.
 Installed app cards accept files and folders for **Shared Files (Y:)**, including
 while the app is running. **Shared Files…** opens the host folder or, when stopped,
 runs a copied EXE/MSI in the same app environment. See
-[Shared Files](../../../docs/App-Imports-and-Collections.md#shared-files-for-an-installed-app)
+[Shared Files](../../../docs/Filesystem.md#shared-files-for-an-installed-app)
 for copy, refresh and backup behavior. Rebuild the native engine as well as the UI.
 
 Focused checks:

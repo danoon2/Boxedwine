@@ -1,7 +1,8 @@
-26R2
+26R2 (26.1.1)
 * Added a WASM JIT CPU core for single-threaded and multi-threaded browser builds, with optimizations for CPU performance and compiled module memory usage.
 * Added Direct3D-to-WebGL support through patched Wine, allowing Direct3D 9 or lower games to run in the browser.  Direct3D 10 or higher is not supported.
-* Added a native Mac UI.
+* Added native UIs for Windows, macOS, and Linux.
+* Added CD/DVD support for ISO and BIN/CUE images, including switching discs while an app is running.
 * Mac builds now use native hardware-accelerated OpenGL by default.
 * Improved native JIT performance, memory access and OpenGL call overhead.
 * Updated Vulkan support for Wine 11 and improved compatibility with DXVK 3.1.1.  Fixed Vulkan memory management, window handling and shutdown.

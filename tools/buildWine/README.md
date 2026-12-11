@@ -523,7 +523,7 @@ See the D3D10 regression probe below. Revision 20 remains available for rollback
 Revision 18 adds the Vantage stream-output overflow query, CPU-lockable format support,
 DXGI fullscreen activation, GetDIBits header/palette, and LFH publication fixes.
 The separate WebGL PE DLLs carry the applicable DXGI and WineD3D changes too.
-See [the Vantage regression notes](../../docs/3dmark-vantage.md).
+The ordered patches are recorded in [wine_builds.json](wine_builds.json).
 
 Revision 17 includes six compiler patches for 3DMark06: static HLSL helpers,
 constant disassembly/reassembly (including scientific notation), separated
@@ -532,27 +532,27 @@ The source series for regular Wine and the separate WebGL D3DX DLLs includes
 these fixes. The PE D3DX DLLs import Wine's shared builtin compiler modules.
 Revision 17 is published; subsequent filesystem changes require a new revision
 and URL. These patches change shader compilation, not
-the selected graphics renderer. See [the regression notes](../../docs/3dmark06-shaders.md)
-for the aggregate probe and the upstream/local patch origins.
+the selected graphics renderer. [wine_builds.json](wine_builds.json) records
+their application order; the [patch files](patches/) retain the source changes.
 
 Revision 19 includes `wine11_shader_disassembly_color.patch`.
 3DMark06's Perlin Noise feature test disassembles and reassembles a vertex
 shader; Wine 11 changes `dcl_color1` to the invalid `dcl_specular0` syntax.
-The patch retains the color semantic and its index. Compile
-[`probes/shader-color-roundtrip.c`](probes/shader-color-roundtrip.c) with an
-i686 Windows C compiler and run it under Wine; a fixed build must report
-`SHADER_COLOR_ROUNDTRIP_PASS cases=64 failures=0` and preserve identical
-bytecode. Both v19 variants include the patched shared compiler. The separate
+The [patch](patches/wine11_shader_disassembly_color.patch) retains the color
+semantic and its index. The original 64-case disassembly/reassembly probe
+required identical bytecode and the result
+`SHADER_COLOR_ROUNDTRIP_PASS cases=64 failures=0`; that standalone probe is not
+included in this checkout. Both v19 variants include the patched shared compiler. The separate
 WebGL D3DX DLLs use that compiler, so the v46 PE DLL hashes remain unchanged.
-The probe accepts `--all` to test the three builtin and two WebGL D3DX paths.
-Set `WINEDLLOVERRIDES=d3dx9_36,d3dx9_43=n,b` when checking the PE overrides.
+When repeating qualification, check the three builtin and two WebGL D3DX paths,
+using `WINEDLLOVERRIDES=d3dx9_36,d3dx9_43=n,b` for the PE overrides.
 Existing applications must select the new package to receive this fix.
 
 Revision 16 includes `wine11_surrogate_lifetime.patch`, which lets an idle
 COM surrogate exit after its hosted DLL releases its objects, factories and
 server locks. This fixes 3DMark03 shutdown with Futuremark SystemInfo enabled.
-See [the regression notes](../../docs/3dmark03-shutdown.md) for the lifetime
-probes and the application startup/close check to repeat when changing it.
+See the [surrogate lifetime patch](patches/wine11_surrogate_lifetime.patch).
+Repeat the application's startup and close checks when changing this behavior.
 
 Wine 11 builds also include `wine11_clipcursor_destroyed_popup.patch`. SimTower
 releases the cursor restriction and immediately destroys its floor-selection
@@ -752,7 +752,7 @@ The [v40 series](../testing/wine/webgl-test-divergences-v40.json) added full-sur
 clear, color readback loop, and lazy CPU depth synchronization improvements.
 Its DLLs passed 2,118 depth and 3,014 stencil checks with zero failures or skips,
 plus scheduler wake/idle checks in the
-[MechWarrior 3 investigation](../../docs/mechwarrior3-chrome-performance.md).
+[MechWarrior 3 performance summary](../d3dToWebGL/README.md#mechwarrior-3-performance-updates).
 The [September 15 packaging record](../testing/wine/graphics-performance-package-20260915.json)
 retains that earlier upload's identity and targeted qualification.
 

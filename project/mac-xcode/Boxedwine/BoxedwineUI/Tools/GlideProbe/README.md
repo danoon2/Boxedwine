@@ -30,7 +30,7 @@ i686-w64-mingw32-clang -O2 -static d3d9-probe.c -ld3d9 -o d3d9-probe.exe
 
 Run `d3d9-probe.exe` with the same Wine/backend configuration. The optional `state-block` mode captures and restores all D3D9 state each frame, reproducing the WineD3D bit-scan hang fixed in `Jit::bsStartFlags`. An optional second argument sets the duration in milliseconds, for example `d3d9-probe.exe state-block 45000`. `D3D9_API_PASS` means the calls succeeded; check the colored window as well. For the isolated Wine 11 Vulkan comparison, the guest environment was `WINEDLLOVERRIDES=d3d9=b WINE_D3D_CONFIG=renderer=vulkan`. Do not combine that with Boxedwine's `-dxvk` switch, which installs and selects a different D3D9 implementation.
 
-This tests neither triangle/texture correctness nor game compatibility. See [the prototype findings](../../GLIDE_SUPPORT.md) for observed results and the remaining runtime blockers. Never use the regular app library or overwrite a published Wine package for this diagnostic.
+This tests neither triangle/texture correctness nor game compatibility. For the maintained wrapper and its source pin, see the [psVoodoo build instructions](../PsVoodoo/README.md). Never use the regular app library or overwrite a published Wine package for this diagnostic.
 
 
 ## Framebuffer color regression

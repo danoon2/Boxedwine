@@ -1923,7 +1923,7 @@ The user confirmed the previously failing transition works with the directory.
 Catalog 44 replaces the native portable recipe with the original setup files in
 `SystemShock2DemoSetup.zip`; native UIs launch `setup.exe` with Windows 98 selected
 and select `shock2.exe` after installation. Browser overlays must not be reused
-as native installer packages. See the [source audit](../../docs/demo-installer-audit-20261114.md).
+as native installer packages. See the [native installer packaging rules](../../resources/DEMO_CATALOG.md#native-installer-packages).
 
 The local and published `system_shock2__demo/20261114` snapshots reuse the runtime
 and filesystem bytes from `links2003__demo/20261114`. Homepage ST JIT and the

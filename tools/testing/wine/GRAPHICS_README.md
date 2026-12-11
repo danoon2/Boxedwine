@@ -316,7 +316,8 @@ textures remain available; configure `WINE_D3D_CONFIG=DisableA8=1` externally
 or select XP or earlier with no explicit override. Native Windows passed
 207 checks; the original Wine 11 filesystem failed 64; patched WineD3D with
 the A8 override passed all 210. These are native OpenGL results, not WebGL
-qualification. See [the Sims 2 investigation](../../../docs/sims2-wined3d.md).
+qualification. The [SWVP constants probe](tests/d3d9_swvp_constants_probe.c)
+retains the regression checks.
 Run fullscreen probes separately from an active game, since display changes
 can interfere with the game under observation.
 
@@ -525,10 +526,9 @@ reliable.
 
 ## Exact result baseline
 
-The September 6 v11 refresh and exception audit are recorded in
-[WEBGL_REVIEW.md](WEBGL_REVIEW.md). The July baseline remains the accepted
-reference while newly exposed failures are investigated. That review also
-documents an independent clip-plane probe that detects a defect hidden by a
+The [July baseline](graphics-baseline-v1.json) remains the accepted reference
+while newly exposed failures are investigated. An independent
+[clip-plane probe](tests/d3d9_clip_planes_repro.c) detects a defect hidden by a
 whole-test WebGL skip.
 
 The optional clip-distance implementation in WebGL source series v60 has a

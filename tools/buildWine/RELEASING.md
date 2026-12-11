@@ -57,7 +57,7 @@ is a local workaround; release testing must use the candidate ZIP in a fresh roo
   `../testing/wine/webgl-test-divergences-v*.json`, the config's `patch_manifest`
   path/hash, and the rebuilt DLL sizes/hashes. Updating the main Wine ELF module
   alone does not update those PE DLLs. See the
-  [Daytona example](../../docs/daytona-wine11-gdi.md#separate-webgl-pe-dll).
+  [GDI buffer lifetime example](README.md#gdi-buffer-lifetime-v42-filesystem-version-13).
 - [ ] If addons, the TinyCore base, or web pruning change, update their source
   pins, patches, notices/source archives, and [`web_runtime_policy.json`](web_runtime_policy.json)
   as applicable. A cursor-only patch does not require changing these inputs.

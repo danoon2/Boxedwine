@@ -59,6 +59,41 @@ is different from a file stored in the app root: changes to the mount can affect
 the corresponding host files. The standalone options are documented in
 [commandLine.txt](../commandLine.txt).
 
+### Shared Files for an installed app
+
+Each native app has its own **Shared Files** folder, mounted as writable **Y:**
+when the app, an installer, or a Wine tool starts. Drop files or folders onto
+an installed app's library card to copy them there. Duplicate names get a
+numbered copy; dropping files does not run them. Dropping onto empty library
+space still adds a new app.
+
+Use **Shared Files… → Show Folder** to open the host folder, or browse **Y:**
+in Wine Explorer. Completed copies become visible while an app is running.
+When the app is stopped, **Shared Files… → Run…** can run an EXE or MSI in
+that app's existing Windows environment without replacing its usual program.
+
+Shared files live under `home/username/Shared` in the app's writable root and
+are included in its backups and Wine trial copies. Each app has a separate
+folder; keep **Y:** available for this mapping.
+
+### Collection recipes
+
+The native launchers accept a collection JSON through **Add to Library →
+Collection**, from a local file or URL. The [example collection](../resources/examples/collection.json)
+shows the format: `schemaVersion` is `1`, `folder` names the proposed library
+folder, and `apps` contains recipes with string-valued fields. Replace the
+example's placeholder URL, size, and checksum before installing anything.
+
+Recipes require a stable `ID`, `Name`, `FileURL`, `FileSizeBytes`, `FileSHA256`,
+`InstallType`, and `ShortcutExe`. `WineVersion` is optional; without it, a new
+installation chooses the highest Wine version in the launcher's catalog.
+Installed apps retain their selected package. Reimporting a collection merges
+listings by ID without changing an installed app's files or settings.
+
+Optional `AppArguments` supplies one literal Windows argument per line. Spaces
+are preserved; do not add shell quotes. See the [shared recipe format](../resources/DEMO_CATALOG.md)
+for argument limits and supported compatibility fields.
+
 ## Disc images
 
 Boxedwine can present an ISO or BIN/CUE disc image as a guest CD-ROM drive.

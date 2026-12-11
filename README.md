@@ -10,17 +10,17 @@ Boxedwine is open source and released under the terms of the GNU General Public 
 - Works on Windows, MacOSX, Linux, and Web
 - Apps and games using OpenGL, Direct3D and Vulkan are supported
 
-## New Version 26R2
+## New Version 26R2 (26.1.1)
 - About 2x faster than 26R1 for all platforms except Win32.
-- Added WASM Jit
-- Added Direct3D support for WASM/Web builds up to Direct3D 9.0c
-- New Native UI for Windows, MacOSX, and Linux.
-- Added CD/DVD support for ISO and bin/cue images.
+- Added a WASM JIT for single-threaded and multi-threaded browser builds.
+- Added Direct3D support for WASM/Web builds up to Direct3D 9.0c.
+- Added native UIs for Windows, macOS, and Linux.
+- Added CD/DVD support for ISO and BIN/CUE images.
 - Mac OpenGL now works with frame buffers and will use the native OpenGL driver instead of OSMesa.
- 
+
 ## New Version 26R1
 - 50% Faster for all platforms except WASM.  Uses 20% less memory for 64-bit builds.
-- Added Wine 11 suport
+- Added Wine 11 support
 - Added OpenGL on top of D3D12 for Windows ARM64 build
 - Improved audio for Web builds, still not perfect
 
@@ -32,7 +32,7 @@ Boxedwine is open source and released under the terms of the GNU General Public 
 - The Movies — Fixed installer media access and issues that prevented startup.
 - The Sims 3 — Improved startup and launcher loading, and fixed fullscreen gamma handling.
 - System Shock 2 — Added the display modes needed by the browser build and fixed AVI playback when an Indeo codec is installed.
-- Tropico — Fixed a missing mouse cursor. Commit.
+- Tropico — Fixed a missing mouse cursor.
 - Z: Steel Soldiers — Fixed missing intro and exit screens.
 - Robot City — Fixed a crash on exit and improved CD-ROM and 8-bit display handling.
 

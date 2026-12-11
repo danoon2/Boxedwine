@@ -4,7 +4,7 @@ These notes describe the pre-fork build. The current build uses the pinned GitHu
 
 # psVoodoo build experiment
 
-This builds the Windows Glide 2 wrapper for disposable Wine prefixes. It is not part of the app build, a release package, or a cleared third-party dependency. Compatibility results and the outstanding legacy SDK notices are recorded in [GLIDE_SUPPORT.md](../../GLIDE_SUPPORT.md).
+This historical experiment builds the Windows Glide 2 wrapper for disposable Wine prefixes. It is not part of the app build, a release package, or a cleared third-party dependency. See the [maintained fork instructions](README.md) for the current source pin and build workflow.
 
 The current target is **WineD3D OpenGL with filesystem version 11 and a matching Boxedwine runtime**. Use the default build first. The optional Vulkan experiments below are deferred.
 
@@ -56,7 +56,7 @@ Use the [owned diagnostic](../GlideProbe/README.md) before installing games. The
 
 ## Prepared Motorhead experiment
 
-After preparing the matching runtime and installing the demo as recorded in [GLIDE_SUPPORT.md](../../GLIDE_SUPPORT.md), run from the repository:
+After preparing the matching runtime and installing the demo in the isolated test prefix, run from the repository:
 
 ```sh
 python3 project/mac-xcode/Boxedwine/BoxedwineUI/Tools/PsVoodoo/run-motorhead.py --trace-exceptions

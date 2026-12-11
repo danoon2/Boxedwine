@@ -313,7 +313,8 @@ are retained separately in `wine11_shader_disassembly_constants_tests.patch`.
 The DLL and archive identities are pinned by
 `webgl_filesystems_v17.json` (in Git history).
 These compiler fixes apply independently of the rendering backend; they do not
-enable Vulkan. See [the regression notes](../../docs/3dmark06-shaders.md).
+enable Vulkan. The [Wine build configuration](../buildWine/wine_builds.json)
+records the ordered compiler patches.
 
 The RGB565 upload optimization is
 [`webgl-rgb565-upload-scaling-against-wine-11.0.patch`](webgl-rgb565-upload-scaling-against-wine-11.0.patch).
@@ -595,7 +596,7 @@ in v40 and the September 15 v11 upload package.
 Two alternating gameplay comparisons measured about 8.7% higher throughput,
 with one fewer readback per frame. The clean candidate passed 2,118 depth
 readback checks and 3,014 stencil checks, plus scheduler wake/idle checks.
-See [`docs/mechwarrior3-chrome-performance.md`](../../docs/mechwarrior3-chrome-performance.md)
-for the experiment identities, limitations, and subsequent search results.
+The [September 15 packaging record](../testing/wine/graphics-performance-package-20260915.json)
+retains the tested archive identity and targeted qualification.
 The full Wine graphics matrix remains qualified on v39; v40 adds the targeted
 checks above and packaging validation without changing Wine test policy.

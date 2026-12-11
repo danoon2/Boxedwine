@@ -366,7 +366,7 @@ existing app metadata and backup formats already preserve these arguments.
 Catalog updates do not change previously installed apps or their custom settings.
 
 Schema 9 adds optional `AppArguments`, using the same format and validation as
-[custom collections](../docs/App-Imports-and-Collections.md): one literal Windows
+[custom collections](../docs/Filesystem.md#collection-recipes): one literal Windows
 application argument per line, with no shell parsing or quote removal. Spaces,
 backslashes (including literal `\n`), and empty lines are preserved. Use actual LF
 or CRLF line breaks in XML, or `&#10;`; XML entities are decoded normally. Avoid
@@ -414,6 +414,19 @@ to Arial, Courier New and Times New Roman filenames in the new app's Windows
 Fonts directory, together with Wine's Symbol and Wingdings fonts. The font
 bytes are unchanged and no host OS fonts are used. These capabilities do not
 change the current catalogue or add a demo.
+
+## Native installer packages
+
+Native installer recipes must contain the original installer and its required
+media, then select the installed program after setup completes. Preserve the
+original file paths, empty directories, and file contents when extracting a
+self-extractor. A portable recipe should use an originally portable package.
+
+Browser overlays are prepared separately from installed files. They are not
+substitutes for native installer packages: copying one into the native catalog
+can bypass setup and omit directories, registry entries, or bundled components.
+For each catalog change, compare the package against its original source and
+verify the exact size and SHA-256 recorded by the recipe.
 
 ## Building and caching
 
@@ -586,8 +599,8 @@ setup to complete. Filesystem 37 adds the AVI parser needed for movie playback;
 the installed codec and parser were verified with the opening logos and Intro
 movie in an isolated installation. Native
 Mac/Linux installation and a new browser playthrough were not retested here.
-Published files were downloaded and SHA-256 verified. See the
-[native demo source audit](../docs/demo-installer-audit-20261114.md).
+Published files were downloaded and SHA-256 verified. Follow the
+[native installer packaging rules](#native-installer-packages) when updating a recipe.
 
 Catalog 45 adds Star Wars: Galactic Battlegrounds Trial (2001). The native UIs
 run the original `SWGB_Trial.exe` unchanged (73,387,227 bytes, SHA-256

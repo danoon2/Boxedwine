@@ -31,9 +31,18 @@ In Linux
 	  ` ... `
 > > * The package list can be copied from the url tinycorelinux.net/16.x/x86/tcz/
 	
-* Now your final file system should look something like this
+* Keep the metadata files at the root of the ZIP alongside the extracted Linux directories:
 
-![Screenshot of base file system.](tcl16.jpg)
+```text
+dist.txt
+name.txt
+packages.txt
+bin/
+etc/
+lib/
+root/
+usr/
+```
 
 * You can place this file system next to your Boxedwine executable and launch Boxedwine.
 * In the Boxedwine UI, go to the Install tab, select Install Type: "Create Blank Container", select File System: "Tiny Core Linux 16.0" and hit the "Install" button.
