@@ -35,11 +35,8 @@ for setting in "$@"; do
     esac
 done
 
-if [ ! -d "$project_dir/../../lib/mac/SDL2.framework" ]; then
-    echo "Install the Mac dependencies described in BUILD.md first." >&2
-    exit 1
-fi
-
+# The Boxedwine target prepares the pinned SDL and MoltenVK dependencies in
+# its Xcode build phase, including on a fresh checkout.
 xcodebuild build \
     -project "$project_dir/Boxedwine/Boxedwine.xcodeproj" \
     -scheme BoxedwineUI -configuration "$configuration" \

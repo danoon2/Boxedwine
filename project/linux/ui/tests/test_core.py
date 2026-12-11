@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from boxedwine.files import Work, Cancelled, atomic_json, beneath, copy_tree, digest, extract_zip, inventory
 from boxedwine.library import Library, DRIVE_C, new_app
 from boxedwine.packages import Resources, WineChecks, import_wine, validate_wine, download, trusted_url, ensure_current_wine
-from boxedwine.runtime import (Session, WindowMarker, build_arguments, configuration_script, read_configuration,
+from boxedwine.runtime import (OPTIONS_HELP, Session, WindowMarker, build_arguments, configuration_script, read_configuration,
                               run_configuration, validate_overrides, apply_configuration, WINE_TOOLS, refresh_configuration, read_graphics_settings)
 from boxedwine.demos import load_catalog, configure_cnc, install as install_demo, installer_path
 from boxedwine.icons import Reader
@@ -263,11 +263,14 @@ class CoreTests(unittest.TestCase):
 
     def test_argument_boundaries_and_managed_flags(self):
         app = self.portable()
-        app.update(arguments=['one value', '$(touch SHOULD_NOT_EXIST)', '--literal'], boxedwineArguments=['-env', 'NAME=a b', '-scale', '150', '-opengl', 'osmesa'])
+        app.update(arguments=['one value', '$(touch SHOULD_NOT_EXIST)', '--literal'], boxedwineArguments=['-env', 'NAME=a b', '-scale', '150', '-opengl', 'osmesa', '-pollRate', '40', '-skipFrameFPS', '30'])
         args = build_arguments(self.library, app, self.library.wine_path(app))
         self.assertEqual(args[-3:], app['arguments'])
         self.assertIn('NAME=a b', args)
         self.assertNotIn('-opengl', args)
+        self.assertNotIn('-pollRate', OPTIONS_HELP)
+        self.assertNotIn('-skipFrameFPS', OPTIONS_HELP)
+        self.assertEqual(args[args.index('-pollRate'):args.index('-pollRate') + 4], ['-pollRate', '40', '-skipFrameFPS', '30'])
         for invalid in [['-root', '/tmp/escape'], ['-mount', '/tmp'], ['-scale', '0'], ['-env', 'broken'], ['-nosound\n-root'], ['-scale', '01']]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 validate_overrides(invalid)

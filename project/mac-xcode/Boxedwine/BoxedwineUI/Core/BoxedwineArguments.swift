@@ -42,7 +42,7 @@ enum BoxedwineArguments {
     Flags: \(flags.sorted().joined(separator: ", "))
 
     Numeric options:
-    \(ranges.keys.sorted().map { "\($0): \(ranges[$0]!.lowerBound)…\(ranges[$0]!.upperBound)" }.joined(separator: "\n"))
+    \(ranges.keys.sorted().filter { $0 != "-pollRate" && $0 != "-skipFrameFPS" }.map { "\($0): \(ranges[$0]!.lowerBound)…\(ranges[$0]!.upperBound)" }.joined(separator: "\n"))
 
     Other values:
     \(choices.keys.sorted().map { "\($0): \(choices[$0]!.sorted().joined(separator: ", "))" }.joined(separator: "\n"))

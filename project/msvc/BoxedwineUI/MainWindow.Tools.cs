@@ -1,6 +1,7 @@
 // Copyright (C) 2026 The Boxedwine Team
 // SPDX-License-Identifier: GPL-2.0-or-later
 using System.Diagnostics;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -195,7 +196,12 @@ public partial class MainWindow
     }
     private void AboutClick(object sender, RoutedEventArgs e)
     {
-        var form = new FormWindow(this, "About Boxedwine", "Native Windows UI\n\nBoxedwine runs 16-bit and 32-bit Windows apps by emulating a Linux environment and running Wine.\n\nCopyright © 2026 The Boxedwine Team\nGNU General Public License version 2 or later.");
+        string version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var form = new FormWindow(this, "About Boxedwine", $"Version {version}\n\nBoxedwine runs 16-bit and 32-bit Windows apps by emulating a Linux environment and running Wine.\n\nCopyright © 2026 The Boxedwine Team\nGNU General Public License version 2 or later.");
+        var issueLink = new Hyperlink(new Run("Report an Issue on GitHub")) { NavigateUri = new Uri("https://github.com/danoon2/Boxedwine/issues") };
+        issueLink.RequestNavigate += (_, args) => { args.Handled = true; Safe(() => Process.Start(new ProcessStartInfo(args.Uri.AbsoluteUri) { UseShellExecute = true })); };
+        var support = FormWindow.Paragraph("Having trouble with an app or game?\n");
+        support.Inlines.Add(issueLink); form.Body.Children.Add(support);
         form.Button("License", () => Dialogs.Info(form, "GNU General Public License", File.ReadAllText(Path.Combine(resources, "license.txt"))));
         form.Button("Wine icon licenses", () => Dialogs.Info(form, "Wine icons", File.ReadAllText(Path.Combine(resources, "AppIcons/Wine-LICENSE.txt"))));
         form.Button("Close", () => form.DialogResult = true, true); form.ShowDialog();

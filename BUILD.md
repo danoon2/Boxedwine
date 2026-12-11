@@ -42,13 +42,13 @@ The native Mac UI needs Xcode with Swift 6 and a macOS 15 or newer SDK (validate
 
 https://developer.apple.com/xcode/
 
-To install the dependencies, open a terminal and got to where you installed the source code.  In the folder project/mac-xcode, you need to run: 
-
-sh fetchDepends.sh
-
-This only needs to be done once, after you download the source
-
-After that, in XCode you just need to open project/mac-xcode/Boxedwine.xcworkspace
+For the native UI, open `project/mac-xcode/Boxedwine.xcworkspace` in Xcode and
+build the `BoxedwineUI` scheme. Its engine target automatically prepares the
+pinned SDL and MoltenVK dependencies, downloading them if no verified copy is
+available. Alternatively, run `project/mac-xcode/buildNative.sh` from a
+terminal; it uses the same Xcode build phase. An uncached first build requires
+network access. Other Mac packaging scripts may prepare additional legacy
+dependencies themselves.
 
 For the experimental SwiftUI launcher, see [Native macOS preview](project/mac-xcode/Boxedwine/BoxedwineUI/README.md). Its `BoxedwineUI` scheme and build script build the native UI and the `Boxedwine` emulator with the old Mac UI disabled, currently targeting Apple Silicon and macOS 15+. All Mac targets use native OpenGL and omit software Mesa and its dependency libraries; the downloaded dependency archive may still contain these unused build inputs. Debug enables unsandboxed debugging; the `Boxedwine` scheme waits to attach to a launched emulator, and `BoxedwineUI-Sandbox` tests sandbox behavior. Debug, Sandbox, and Release builds include a bundle audit; [release preparation](project/mac-xcode/Boxedwine/BoxedwineUI/RELEASE.md) records the remaining distribution work.
 

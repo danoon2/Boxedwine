@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from boxedwine.version import from_header
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -42,6 +43,7 @@ def main():
     resources = output / 'ui/resources'
     shared = REPO / 'project/mac-xcode/Boxedwine/BoxedwineUI/Resources'
     (resources / 'WindowsSupport').mkdir(parents=True)
+    (resources / 'version.txt').write_text(from_header(REPO / 'include/boxedwine.h') + '\n')
     shutil.copy2(shared / 'WindowsSupport/packages.json', resources / 'WindowsSupport/packages.json')
     shutil.copytree(shared / 'AppIcons', resources / 'AppIcons')
     shutil.copy2(shared / 'troubleshooting.json', resources)

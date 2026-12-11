@@ -235,7 +235,13 @@ sealed partial class TestSuite
         {
             foreach (var args in new[] { new[] { "-root", "x" }, new[] { "-cpuAffinity", "65" }, new[] { "-nosound", "/bin/sh" }, new[] { "-env", "bad name=x" }, new[] { "-scale" }, new[] { "-scale", "1", "-w", "/" } }) await Throws(() => { LaunchArguments.ValidateOverrides(args); return Task.CompletedTask; }, string.Join(' ', args));
             Check(LaunchArguments.Overrides(["-opengl", "osmesa", "-nosound"]).SequenceEqual(["-nosound"]));
+            Check(!LaunchArguments.Help.Contains("-pollRate") && !LaunchArguments.Help.Contains("-skipFrameFPS"));
+            string[] oldOptions = ["-pollRate", "40", "-skipFrameFPS", "30"];
+            Check(LaunchArguments.Overrides(oldOptions).SequenceEqual(oldOptions), "Saved legacy options must remain readable");
             using var repository = Repository("arguments"); var app = repository.AddBuiltIn("notepad", wine); app.Arguments = ["one argument with spaces", "$(not-a-shell)"]; var launch = LaunchArguments.Build(repository, app, fixture); Check(launch.TakeLast(2).SequenceEqual(app.Arguments));
+            app.BoxedwineArguments = [.. oldOptions]; repository.Update(app);
+            Check(repository.Load().Apps.Single().BoxedwineArguments!.SequenceEqual(oldOptions));
+            Check(LaunchArguments.Build(repository, repository.Load().Apps.Single(), fixture).Contains("-pollRate"));
             app.WindowsVersionPending = true; await Throws(() => Task.FromResult(LaunchArguments.Build(repository, app, fixture)), "pending configuration");
         });
         await Test("Mouse sensitivity defaults, overrides, persistence and launch", async () =>

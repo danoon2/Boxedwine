@@ -20,7 +20,7 @@
 #define __BOXEDWINE_H__
 
 #define BOXEDWINE_VERSION_STR "26R2"
-#define BOXEDWINE_VERSION_DISPLAY "26.1.0"
+#define BOXEDWINE_VERSION_DISPLAY "26.1.1"
 
 #include <vector>
 #include <memory>

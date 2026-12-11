@@ -26,7 +26,11 @@ def display_version(header):
 
 
 def prepare(header, output, template=None):
-    version = display_version(header.read_text())
+    source = header.read_text()
+    version = display_version(source)
+    releases = re.findall(r'^\s*#\s*define[ \t]+BOXEDWINE_VERSION_STR[ \t]+"([^"\r\n]+)"', source, re.MULTILINE)
+    if len(releases) != 1:
+        raise ValueError("Expected one quoted BOXEDWINE_VERSION_STR definition in boxedwine.h")
     extra = plistlib.loads(template.read_bytes()) if template else {}
     if not isinstance(extra, dict):
         raise ValueError("Info.plist template must contain a dictionary")
@@ -43,6 +47,7 @@ def prepare(header, output, template=None):
     }
     info.update(extra)
     info["CFBundleShortVersionString"] = version
+    info["BoxedwineVersion"] = f"{releases[0]} ({version})"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(plistlib.dumps(info, sort_keys=False))
     return version

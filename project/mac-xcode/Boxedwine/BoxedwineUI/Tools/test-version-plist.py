@@ -25,13 +25,14 @@ class VersionPlistTests(unittest.TestCase):
             declarations = {"UTExportedTypeDeclarations": [{"UTTypeIdentifier": "org.boxedwine.app-backup"}]}
             template.write_bytes(plistlib.dumps(declarations))
             original = template.read_bytes()
-            for version in ("26.1.0", "27.2.3"):
-                header.write_text('#define BOXEDWINE_VERSION_STR "26R2"\r\n#define BOXEDWINE_VERSION_DISPLAY "' + version + '"\r\n')
+            for release, version in (("26R2", "26.1.1"), ("27R3", "27.2.3")):
+                header.write_text(f'#define BOXEDWINE_VERSION_STR "{release}"\r\n#define BOXEDWINE_VERSION_DISPLAY "{version}"\r\n')
                 for target, source in (("UI", template), ("Runtime", None)):
                     output = base / target / "Versioned-Info.plist"
                     module.prepare(header, output, source)
                     result = plistlib.loads(output.read_bytes())
                     self.assertEqual(result["CFBundleShortVersionString"], version)
+                    self.assertEqual(result["BoxedwineVersion"], f"{release} ({version})")
                     self.assertEqual(result["CFBundleVersion"], "$(CURRENT_PROJECT_VERSION)")
                     if source:
                         self.assertEqual(result["UTExportedTypeDeclarations"], declarations["UTExportedTypeDeclarations"])

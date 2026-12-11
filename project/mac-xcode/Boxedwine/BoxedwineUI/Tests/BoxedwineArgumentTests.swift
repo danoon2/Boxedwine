@@ -24,6 +24,19 @@ struct BoxedwineArgumentTests {
             #expect(throws:BoxedwineArgumentError.self) { try BoxedwineArguments.validate([option,"other"]) }
         }
     }
+    @Test func legacyTimingOptionsAreHiddenButRemainReadable() throws {
+        let root = try temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let repo = LibraryRepository(directory: root)
+        var app = LibraryApp(name: "Old options", isNotepad: true)
+        let oldOptions = ["-pollRate", "40", "-skipFrameFPS", "30"]
+        app.boxedwineArguments = oldOptions
+        try repo.save([app])
+        let saved = try #require(repo.load().first)
+        #expect(saved.boxedwineArguments == oldOptions)
+        #expect(try BoxedwineArguments.forLaunch(oldOptions) == oldOptions)
+        #expect(!BoxedwineArguments.help.contains("-pollRate"))
+        #expect(!BoxedwineArguments.help.contains("-skipFrameFPS"))
+    }
     @Test func oldMesaOptionsRemainReadableButLaunchWithNativeOpenGL() throws {
         let root = try temp(); defer { try? FileManager.default.removeItem(at: root) }
         let repo = LibraryRepository(directory: root)

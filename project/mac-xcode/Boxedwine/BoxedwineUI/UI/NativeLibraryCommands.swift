@@ -61,7 +61,7 @@ private struct NativeAboutView: View {
             Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 80, height: 80)
                 .accessibilityHidden(true)
             Text("Boxedwine").font(.title.bold())
-            Text("Version \(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))")
+            Text("Version \(info["BoxedwineVersion"] as? String ?? "")")
                 .foregroundStyle(.secondary)
             if let copyright = info["NSHumanReadableCopyright"] as? String {
                 Text(copyright).font(.footnote).foregroundStyle(.secondary)

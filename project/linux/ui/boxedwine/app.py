@@ -28,6 +28,7 @@ from .library import Library, DRIVE_C, WINDOWS, built_in, now, preference
 from .packages import Resources, WineChecks, catalog_files, ensure_wine, ensure_current_wine, import_wine
 from .runtime import Session, WINE_TOOLS, apply_configuration, build_arguments, default_emulator, refresh_configuration
 from . import shared_files
+from .version import application_version
 
 
 def idle(callback, *args):
@@ -1371,7 +1372,7 @@ class Window(Adw.ApplicationWindow):
         dialogs.text_dialog(self, 'Keyboard Shortcuts', 'Ctrl+N    Add to Library\nCtrl+F    Search\nCtrl+O    Open Selected App\nAlt+Return    App Settings\nShift+F10 / Menu    App Context Menu (focused card)\nDelete    Remove Selected App\nCtrl+,    Settings\nF1    Help\nCtrl+Q    Quit')
 
     def about(self):
-        dialog = Adw.AboutDialog(application_name='Boxedwine', application_icon='org.boxedwine.Boxedwine', version='Linux native UI',
+        dialog = Adw.AboutDialog(application_name='Boxedwine', application_icon='org.boxedwine.Boxedwine', version=application_version(self.resources.directory),
                                  developer_name='The Boxedwine Team', website='https://www.boxedwine.org/', issue_url='https://github.com/danoon2/Boxedwine/issues',
                                  license_type=Gtk.License.GPL_2_0, copyright='© 2016–2026 The Boxedwine Team',
                                  comments='Run Windows apps in a separate emulated environment.\nGTK 4 and libadwaita frontend for Linux.')

@@ -11,6 +11,11 @@
     <ApplicationIcon>..\BoxedWine\app.ico</ApplicationIcon>
     <AssemblyName>Boxedwine</AssemblyName>
     <RootNamespace>Boxedwine.UI</RootNamespace>
+    <_BoxedwineVersionHeader>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\..\include\boxedwine.h'))</_BoxedwineVersionHeader>
+    <_BoxedwineRelease>$([System.Text.RegularExpressions.Regex]::Match('$(_BoxedwineVersionHeader)', '#define BOXEDWINE_VERSION_STR &quot;([^&quot;]+)&quot;').Groups[1].Value)</_BoxedwineRelease>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match('$(_BoxedwineVersionHeader)', '#define BOXEDWINE_VERSION_DISPLAY &quot;([^&quot;]+)&quot;').Groups[1].Value)</Version>
+    <InformationalVersion>$(_BoxedwineRelease) ($(Version))</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="PackageReadme.txt" Link="README.txt" CopyToPublishDirectory="PreserveNewest" />

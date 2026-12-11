@@ -366,16 +366,6 @@ ContainersView::ContainersView(BString tab, BString app) : BaseView(B("Container
         this->currentAppChanged = true;
         };
 
-    appPollRateControl = appSection->addTextInputRow(Msg::CONTAINER_VIEW_POLL_RATE_LABEL, Msg::CONTAINER_VIEW_POLL_RATE_HELP);
-    appPollRateControl->onChange = [this]() {
-        this->currentApp->pollRate = atoi(appPollRateControl->getText().c_str());
-        this->currentAppChanged = true;
-    };
-    appSkipFramesControl = appSection->addTextInputRow(Msg::CONTAINER_VIEW_SKIP_FRAMES_LABEL, Msg::CONTAINER_VIEW_SKIP_FRAMES_HELP);
-    appSkipFramesControl->onChange = [this]() {
-        this->currentApp->skipFramesFPS = atoi(appSkipFramesControl->getText().c_str());
-        this->currentAppChanged = true;
-    };
 #ifdef BOXEDWINE_MULTI_THREADED
     std::vector<ComboboxItem> affinity;
     affinity.push_back(ComboboxItem(getTranslation(Msg::GENERIC_COMBOBOX_ALL), 0));
@@ -690,8 +680,6 @@ void ContainersView::setCurrentApp(BoxedApp* app) {
     appEnableDXVKControl->setCheck(app->enableDXVK);
     appDisableHideCursorControl->setCheck(app->disableHideCursor);
     appForceRelativeMouseControl->setCheck(app->forceRelativeMouse);
-    appPollRateControl->setText(BString::valueOf(app->pollRate));
-    appSkipFramesControl->setText(BString::valueOf(app->skipFramesFPS));
 #ifdef _DEBUG
     appDirectDrawAutoRefreshControl->setCheck(app->autoRefresh);
     std::shared_ptr<FileSystemZip> fileSystem = GlobalSettings::getInstalledFileSystemFromName(this->containerFileSystemControl->getSelectionStringValue());

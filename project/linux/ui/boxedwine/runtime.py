@@ -22,7 +22,7 @@ FLAGS = {'-nosound', '-p2', '-p3', '-dpiAware', '-disableHideCursor', '-forceRel
 RANGES = {'-vsync': (0, 2), '-scale': (1, 1000), '-cpuAffinity': (1, 64), '-pollRate': (0, 10000), '-skipFrameFPS': (0, 1000), '-rel_mouse_sensitivity': (0, 1000)}
 CHOICES = {'-bpp': ('8', '16', '32'), '-scale_quality': ('0', '1', '2', 'nearest', 'linear', 'best'), '-dxvk': ('0', '1', 'false', 'true', 'no', 'yes'), '-opengl': ('osmesa',)}
 OPTIONS_HELP = ('Put each option and each value on a separate line. Spaces inside a value are preserved; do not add shell quotes.\n\n' +
-                ', '.join(sorted(FLAGS)) + '\n\n' + '\n'.join(f'{k}: {a}–{b}' for k, (a, b) in RANGES.items() if k != MOUSE_SENSITIVITY) + '\n\n' +
+                ', '.join(sorted(FLAGS)) + '\n\n' + '\n'.join(f'{k}: {a}–{b}' for k, (a, b) in RANGES.items() if k not in (MOUSE_SENSITIVITY, '-pollRate', '-skipFrameFPS')) + '\n\n' +
                 '\n'.join(k + ': ' + ', '.join(v) for k, v in CHOICES.items() if k != '-opengl') +
                 '\n-env: NAME=value\n-glext: allowed OpenGL extensions\n\nMouse sensitivity is managed in General. Pasted -rel_mouse_sensitivity values transfer to that slider; 100 is normal, and legacy 0 also means normal.\n\nPaths, Wine packages, window size, and mounts are managed by Boxedwine.')
 

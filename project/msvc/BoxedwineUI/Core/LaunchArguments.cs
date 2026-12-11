@@ -25,7 +25,7 @@ public static class LaunchArguments
         ["-dxvk"] = ["0", "1", "false", "true", "no", "yes"], ["-opengl"] = ["osmesa"]
     };
     public static string Help => "Put each option and each value on a separate line. Spaces inside a value are preserved; do not add shell quotes.\n\n" +
-        string.Join(", ", Flags) + "\n\n" + string.Join("\n", Ranges.Where(p => p.Key != MouseSensitivityOption).Select(p => $"{p.Key}: {p.Value.Min}–{p.Value.Max}")) +
+        string.Join(", ", Flags) + "\n\n" + string.Join("\n", Ranges.Where(p => p.Key != MouseSensitivityOption && p.Key != "-pollRate" && p.Key != "-skipFrameFPS").Select(p => $"{p.Key}: {p.Value.Min}–{p.Value.Max}")) +
         "\n\n" + string.Join("\n", Choices.Select(p => p.Key + ": " + string.Join(", ", p.Value))) +
         "\n-env: NAME=value\n-glext: allowed OpenGL extensions\n\nMouse sensitivity is managed in General. Pasted -rel_mouse_sensitivity values transfer to that slider; 100 is normal, and legacy 0 also means normal.\n\nPaths, Wine packages, window size and mounts are managed by Boxedwine. The obsolete -opengl osmesa option is accepted when importing Mac metadata and omitted at launch.";
     public static int MouseSensitivity(IReadOnlyList<string> args)
