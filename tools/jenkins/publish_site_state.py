@@ -37,6 +37,9 @@ def safe_path(site, relative):
 
 def snapshot(site, demos=False):
     state = {'schemaVersion': 1, 'metadata': {}, 'buildDirs': [], 'branchDirs': []}
+    demo_index = site / 'demos/index.html'
+    if demo_index.is_file():
+        state['demoIndex'] = safe_path(site, 'demos/index.html').read_text(encoding='utf-8')
     for pattern in ('branches/*/branch.json', 'branches/*/builds/*/build.json'):
         for path in sorted(site.glob(pattern)):
             relative = path.relative_to(site).as_posix()
@@ -90,6 +93,10 @@ def prepare(state, site):
         path = safe_path(site, relative)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(content, indent=2) + '\n', encoding='utf-8')
+    if 'demoIndex' in state:
+        path = safe_path(site, 'demos/index.html')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(state['demoIndex'], encoding='utf-8')
 
 
 def retired_paths(state, site):

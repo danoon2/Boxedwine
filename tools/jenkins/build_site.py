@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -297,6 +298,35 @@ def get_remote_branch_slugs():
     return slugs
 
 
+def get_open_pr_slugs():
+    """Return open GitHub PR job names, or None when their state is unknown."""
+    repository = os.environ.get("BUILD_SITE_GITHUB_REPOSITORY", "danoon2/Boxedwine")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        print("Invalid BUILD_SITE_GITHUB_REPOSITORY; preserving PR builds", file=sys.stderr)
+        return None
+    slugs = set()
+    try:
+        page = 1
+        while True:
+            url = f"https://api.github.com/repos/{repository}/pulls?state=open&per_page=100&page={page}"
+            request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "boxedwine-build-publisher"})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                pulls = json.load(response)
+            if not isinstance(pulls, list):
+                raise ValueError("GitHub returned an invalid pull request list")
+            for pull in pulls:
+                number = pull.get("number") if isinstance(pull, dict) else None
+                if type(number) is not int or number < 1:
+                    raise ValueError("GitHub returned an invalid pull request number")
+                slugs.add(f"PR-{number}")
+            if len(pulls) < 100:
+                return slugs
+            page += 1
+    except (OSError, ValueError, TypeError) as error:
+        print(f"Unable to list open pull requests; preserving PR builds: {error}", file=sys.stderr)
+        return None
+
+
 def load_builds(site_dir):
     branches_dir = site_dir / "branches"
     branches = []
@@ -331,20 +361,48 @@ def prune_old_builds(branch_dir, keep):
 
 def prune_removed_demo_branches(site_dir):
     active_branch_slugs = get_remote_branch_slugs()
-    if not active_branch_slugs:
-        return
+    open_pr_slugs = get_open_pr_slugs()
+
+    def removed(slug):
+        if re.fullmatch(r"PR-[1-9][0-9]*", slug):
+            return open_pr_slugs is not None and slug not in open_pr_slugs and slug not in active_branch_slugs
+        return bool(active_branch_slugs) and slug not in active_branch_slugs
 
     branches_dir = site_dir / "branches"
     if branches_dir.exists():
         for branch_dir in branches_dir.iterdir():
-            if branch_dir.is_dir() and branch_dir.name not in active_branch_slugs:
+            if branch_dir.is_dir() and removed(branch_dir.name):
                 shutil.rmtree(branch_dir)
 
     demo_build_dir = site_dir / "demos" / "build"
     if demo_build_dir.exists():
         for branch_dir in demo_build_dir.iterdir():
-            if branch_dir.is_dir() and branch_dir.name not in active_branch_slugs:
+            if branch_dir.is_dir() and removed(branch_dir.name):
                 shutil.rmtree(branch_dir)
+
+
+def repair_pr_default_demos(site_dir):
+    """Restore the shared demo entry point if an older PR publish replaced it."""
+    index = site_dir / 'demos/index.html'
+    if not index.is_file() or not re.search(r'build/PR-[1-9][0-9]*/', index.read_text(encoding='utf-8')):
+        return
+    candidates = []
+    for branch in load_builds(site_dir):
+        slug = branch['slug']
+        if re.fullmatch(r'PR-[1-9][0-9]*', slug):
+            continue
+        for build in branch['builds']:
+            number = str(build.get('buildNumber', ''))
+            if build.get('result', '').upper() == 'SUCCESS' and (site_dir / 'demos/build' / slug / number).is_dir():
+                candidates.append((build.get('builtAt', ''), slug, number))
+    if candidates:
+        _, slug, number = max(candidates)
+        target = f"build/{quote(slug, safe='')}/{quote(number, safe='')}/"
+        escaped = html.escape(target, quote=True)
+        index.write_text(f'<!doctype html><html><head><meta charset="utf-8">'
+                         f'<meta http-equiv="refresh" content="0; url={escaped}">'
+                         f'<title>Boxedwine Demos</title></head><body>'
+                         f'<a href="{escaped}">Open Boxedwine demos</a></body></html>\n', encoding='utf-8')
 
 
 def prune_old_demo_builds(site_dir, branch_slug, keep):
@@ -785,6 +843,8 @@ def render_html(site_dir, branches, title, public_url):
 
 
 def render_demos_html(site_dir, branch, branch_slug, build_number, demos, runners):
+    if re.fullmatch(r'PR-[1-9][0-9]*', branch_slug):
+        return
     demos_dir = site_dir / "demos"
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     branch_html = html.escape(branch)
@@ -1495,7 +1555,19 @@ def main():
     )
     parser.add_argument("--keep", type=int, default=5)
     parser.add_argument("--skip-prune-removed-demo-branches", action="store_true")
+    parser.add_argument("--prune-only", action="store_true", help="refresh retention and the index without creating a build")
     args = parser.parse_args()
+
+    if args.prune_only:
+        site_dir = Path(args.site_dir)
+        site_dir.mkdir(parents=True, exist_ok=True)
+        prune_removed_demo_branches(site_dir)
+        repair_pr_default_demos(site_dir)
+        branches = load_builds(site_dir)
+        built_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        write_json(site_dir / "builds.json", {"generatedAt": built_at, "branches": branches})
+        render_html(site_dir, branches, args.title, args.public_url)
+        return
 
     successful = str(args.result).upper() == "SUCCESS"
     demo_runners = demo_runners_from_args(args) if successful else []
@@ -1596,6 +1668,7 @@ def main():
 
     if not args.skip_prune_removed_demo_branches:
         prune_removed_demo_branches(site_dir)
+    repair_pr_default_demos(site_dir)
     prune_old_builds(branch_dir, args.keep)
     branches = load_builds(site_dir)
     write_json(site_dir / "builds.json", {"generatedAt": built_at, "branches": branches})

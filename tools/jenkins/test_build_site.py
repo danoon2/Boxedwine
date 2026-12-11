@@ -1,4 +1,5 @@
 import json
+import io
 import re
 import shutil
 import subprocess
@@ -16,6 +17,87 @@ def create_zip(path, files=None):
     with zipfile.ZipFile(path, "w") as archive:
         for name, content in (files or {}).items():
             archive.writestr(name, content)
+
+
+class PullRequestRetentionTests(unittest.TestCase):
+    def test_open_pull_requests_are_paginated(self):
+        pages = [[{'number': i} for i in range(1, 101)], [{'number': 187}]]
+        responses = [io.BytesIO(json.dumps(page).encode()) for page in pages]
+        with mock.patch.object(build_site.urllib.request, 'urlopen', side_effect=responses) as request:
+            slugs = build_site.get_open_pr_slugs()
+        self.assertEqual(101, len(slugs))
+        self.assertIn('PR-187', slugs)
+        self.assertIn('page=2', request.call_args.args[0].full_url)
+
+    def test_closed_and_merged_prs_are_removed_from_builds_and_demos(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for kind in ('branches', 'demos/build'):
+                for slug in ('master', 'PR-187', 'PR-186', 'PR-185', 'old-branch'):
+                    (site / kind / slug / '1').mkdir(parents=True)
+            with mock.patch.object(build_site, 'get_remote_branch_slugs', return_value={'master'}), \
+                    mock.patch.object(build_site, 'get_open_pr_slugs', return_value={'PR-187'}):
+                build_site.prune_removed_demo_branches(site)
+            for kind in ('branches', 'demos/build'):
+                for slug in ('master', 'PR-187'):
+                    self.assertTrue((site / kind / slug).is_dir())
+                for slug in ('PR-186', 'PR-185', 'old-branch'):
+                    self.assertFalse((site / kind / slug).exists())
+
+    def test_api_failure_preserves_prs_but_still_prunes_stale_branches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for slug in ('master', 'old-branch', 'PR-187'):
+                (site / 'branches' / slug).mkdir(parents=True)
+            with mock.patch.object(build_site, 'get_remote_branch_slugs', return_value={'master'}), \
+                    mock.patch.object(build_site.urllib.request, 'urlopen', side_effect=OSError('unavailable')):
+                build_site.prune_removed_demo_branches(site)
+            self.assertTrue((site / 'branches/PR-187').exists())
+            self.assertFalse((site / 'branches/old-branch').exists())
+
+    def test_prune_only_rebuilds_index_without_inventing_a_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for slug in ('PR-187', 'PR-186'):
+                branch = site / 'branches' / slug
+                (branch / 'builds/1').mkdir(parents=True)
+                (branch / 'branch.json').write_text(json.dumps({'name': slug}))
+                (branch / 'builds/1/build.json').write_text('{"buildNumber": 1}')
+                (site / 'demos/build' / slug / '1').mkdir(parents=True)
+            with mock.patch('sys.argv', ['build_site.py', '--site-dir', str(site), '--prune-only']), \
+                    mock.patch.object(build_site, 'get_remote_branch_slugs', return_value={'master'}), \
+                    mock.patch.object(build_site, 'get_open_pr_slugs', return_value={'PR-187'}):
+                build_site.main()
+            branches = json.loads((site / 'builds.json').read_text())['branches']
+            self.assertEqual(['PR-187'], [branch['name'] for branch in branches])
+            self.assertFalse((site / 'demos/build/PR-186').exists())
+            self.assertTrue((site / 'demos/build/PR-187').exists())
+
+    def test_pr_demos_do_not_replace_the_shared_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            index = site / 'demos/index.html'
+            index.parent.mkdir()
+            index.write_text('shared demos')
+            build_site.render_demos_html(site, 'PR-187', 'PR-187', 1, [], [])
+            self.assertEqual('shared demos', index.read_text())
+
+    def test_legacy_pr_default_is_restored_to_latest_non_pr_demo(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            index = site / 'demos/index.html'
+            index.parent.mkdir()
+            index.write_text('<a href="build/PR-187/1/mt/boxedwine.html">demo</a>')
+            for slug, date in (('master', '2026-01-01'), ('feature', '2026-02-01'), ('PR-187', '2026-03-01')):
+                branch = site / 'branches' / slug
+                (branch / 'builds/1').mkdir(parents=True)
+                (branch / 'branch.json').write_text(json.dumps({'name': slug}))
+                (branch / 'builds/1/build.json').write_text(json.dumps(
+                    {'buildNumber': 1, 'result': 'SUCCESS', 'builtAt': date}))
+                (site / 'demos/build' / slug / '1').mkdir(parents=True)
+            build_site.repair_pr_default_demos(site)
+            self.assertIn('build/feature/1/', index.read_text())
+            self.assertNotIn('build/PR-187/', index.read_text())
 
 
 class BuildFailureTests(unittest.TestCase):

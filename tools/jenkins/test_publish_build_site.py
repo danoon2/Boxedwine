@@ -100,8 +100,8 @@ class PublishWorkflowTests(unittest.TestCase):
             TMPDIR=str(self.scratch), BUILD_SITE_REMOTE="fixture:" + str(self.remote),
             FIXTURE_LOG=str(self.log), FIXTURE_RSYNC=shutil.which("rsync"))
 
-    def run_script(self, expected_status=0):
-        completed = subprocess.run(["bash", str(self.script)], cwd=self.root,
+    def run_script(self, expected_status=0, args=()):
+        completed = subprocess.run(["bash", str(self.script), *args], cwd=self.root,
             env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, timeout=20)
         self.assertEqual(expected_status, completed.returncode, completed.stdout)
@@ -115,6 +115,14 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(["prepare", "acquire", "snapshot", "generate", "upload", "prune", "release"], phases)
         self.assertEqual("new build", (self.remote / "new.html").read_text())
         self.assertFalse(self.lock.exists())
+
+    def test_prune_only_uses_locked_metadata_snapshot_without_demos(self):
+        self.prepare_build_outputs()
+        phases, _ = self.run_script(args=('--prune-only',))
+        self.assertEqual(["prepare", "acquire", "snapshot", "generate", "upload", "prune", "release"], phases)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn('--prune-only', next(call['args'] for call in calls if call['phase'] == 'generate'))
+        self.assertNotIn('--demos', next(call['args'] for call in calls if call['phase'] == 'snapshot')[-1])
 
     def prepare_build_outputs(self):
         artifact = self.root / "build.zip"

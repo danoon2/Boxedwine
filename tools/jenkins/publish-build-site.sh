@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ "${1:-}" = "--prune-only" ]; then
+    PRUNE_ONLY=1
+elif [ "$#" = 0 ]; then
+    PRUNE_ONLY=0
+else
+    echo "Usage: $0 [--prune-only]" >&2
+    exit 2
+fi
+
 if [ -z "${BUILD_SITE_REMOTE:-}" ]; then
     echo "BUILD_SITE_REMOTE is not set; skipping static build site publish."
     exit 0
@@ -101,7 +110,7 @@ LOG_ARGS=()
 if [ -n "${BUILD_SITE_LOG:-}" ] && [ -f "$BUILD_SITE_LOG" ]; then
     LOG_ARGS+=(--log "$BUILD_SITE_LOG")
 fi
-if [ "$BUILD_RESULT" != SUCCESS ] && [ "${#LOG_ARGS[@]}" = 0 ]; then
+if [ "$PRUNE_ONLY" = 0 ] && [ "$BUILD_RESULT" != SUCCESS ] && [ "${#LOG_ARGS[@]}" = 0 ]; then
     echo "BUILD_SITE_LOG must name an existing log for a $BUILD_RESULT build." >&2
     exit 1
 fi
@@ -115,7 +124,9 @@ SINGLE_THREADED_DIR="${BUILD_SITE_SINGLE_THREADED_DIR:-$ROOT_DIR/project/linux/D
 MULTI_THREADED_DIR="${BUILD_SITE_MULTI_THREADED_DIR:-$ROOT_DIR/project/linux/Deploy/Web/MultiThreaded}"
 SINGLE_THREADED_JIT_DIR="${BUILD_SITE_SINGLE_THREADED_JIT_DIR:-$ROOT_DIR/project/linux/Deploy/Web/SingleThreadedJit}"
 MULTI_THREADED_JIT_DIR="${BUILD_SITE_MULTI_THREADED_JIT_DIR:-$ROOT_DIR/project/linux/Deploy/Web/MultiThreadedJit}"
-if [ "$BUILD_RESULT" != SUCCESS ]; then
+if [ "$PRUNE_ONLY" = 1 ]; then
+    : # Retention maintenance needs only the metadata snapshot.
+elif [ "$BUILD_RESULT" != SUCCESS ]; then
     # Old or partial outputs must not trigger downloads/validation or replace
     # the last successful demos when publishing a failed build's log.
     echo "Build result is $BUILD_RESULT; publishing the log without artifacts or demos."
@@ -149,6 +160,10 @@ else
 fi
 python3 "$STATE_TOOL" prepare --state "$STATE_FILE" --site "$SITE_DIR"
 
+PRUNE_ARGS=()
+if [ "$PRUNE_ONLY" = 1 ]; then
+    PRUNE_ARGS+=(--prune-only)
+fi
 "$ROOT_DIR/tools/jenkins/build_site.py" \
     --site-dir "$SITE_DIR" \
     --title "${BUILD_SITE_TITLE:-Boxedwine Builds}" \
@@ -161,7 +176,8 @@ python3 "$STATE_TOOL" prepare --state "$STATE_FILE" --site "$SITE_DIR"
     --keep "${BUILD_SITE_KEEP:-5}" \
     "${ARTIFACT_ARGS[@]}" \
     "${LOG_ARGS[@]}" \
-    "${DEMO_ARGS[@]}"
+    "${DEMO_ARGS[@]}" \
+    "${PRUNE_ARGS[@]}"
 
 # This is a partial site, so never use rsync --delete. Only directories explicitly
 # retired by the generator are removed, after a successful upload, under the lock.

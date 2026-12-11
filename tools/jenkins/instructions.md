@@ -1496,6 +1496,22 @@ Shared assets and retained historical builds are preserved. `BUILD_SITE_KEEP`
 defaults to five retained builds per branch. Existing per-build archive copies
 are not migrated; they disappear through normal build retention.
 
+Pull request builds use Jenkins' `PR-<number>` names. Retention keeps those
+builds and their demos while the PR is open and removes both after it closes or
+merges. Open PRs are queried from GitHub; an unavailable or invalid response
+preserves PR builds until a later successful query. The default repository is
+`danoon2/Boxedwine`; `BUILD_SITE_GITHUB_REPOSITORY` can override it.
+PR demos have their own build page and do not replace the shared default demo
+page. If an older PR publication replaced that page, maintenance redirects it
+to the newest retained successful non-PR demo build.
+
+Run `publish-build-site.sh --prune-only` periodically from a trusted checkout
+with the same `BUILD_SITE_REMOTE` and SSH configuration to refresh the index and
+remove closed PRs even when no build is publishing. It uses the same publication
+lock, snapshot and scoped deletion as a normal publish. A normal build publish
+also performs retention; old Jenkinsfile checkouts need the updated publisher to
+avoid removing PR pages.
+
 The root `Jenkinsfile` packages artifacts only after a successful build. Its
 `post/always` handler still publishes after an earlier test or compile failure,
 or a packaging failure, even when no build stashes exist. Failed, unstable, and

@@ -58,12 +58,15 @@ class SiteStateTests(unittest.TestCase):
             for branch in ('gone', 'kept'):
                 (remote / 'branches' / branch / 'branch.json').write_text(json.dumps({'name': branch}))
             (remote / 'branches/kept/builds/2/build.json').write_text('{"buildNumber": 2}')
+            (remote / 'demos/index.html').write_text('shared demos')
             state = state_tool.snapshot(remote)
             self.assertNotIn('archives', state)
             state_tool.prepare(state, stage)
+            self.assertEqual('shared demos', (stage / 'demos/index.html').read_text())
             self.assertFalse(list(stage.rglob('*.zip')))
             self.assertEqual({'buildNumber': 2}, json.loads((stage / 'branches/kept/builds/2/build.json').read_text()))
-            with mock.patch.object(build_site, 'get_remote_branch_slugs', return_value={'kept'}):
+            with mock.patch.object(build_site, 'get_remote_branch_slugs', return_value={'kept'}), \
+                    mock.patch.object(build_site, 'get_open_pr_slugs', return_value=set()):
                 build_site.prune_removed_demo_branches(stage)
             retired = state_tool.retired_paths(state, stage)
             self.assertEqual({'branches/gone', 'demos/build/gone'}, set(retired))
