@@ -227,6 +227,8 @@ private:
 	friend void testX11ImageReadback();
 #endif
 	void readImage(U8* dst, U32 dstPitch, S32 x, S32 y, U32 width, U32 height, U32 dstX, U32 dstY) override;
+	void readImageForDepth(U8* dst, U32 dstPitch, S32 x, S32 y, U32 width, U32 height, U32 dstX, U32 dstY, U32 targetDepth, U32 targetBits);
+	void initializeMappedContents(const XWindowPtr& source, S64 x, S64 y);
 
 	XWindowPtr parent;
 	S32 left;

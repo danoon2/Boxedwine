@@ -102,6 +102,16 @@ python3 tools/buildWine/build_filesystem.py \
   its separate `filesystem-build.json` release record. Confirm the new patch hash is recorded and the actual
   affected binary is present. Preserve explicit empty directories, especially
   the writable Wine Temp directories, and ensure ZIP CRC validation passes.
+- [ ] For compatible binary-only updates that reuse a qualified prefix, preserve
+  both `opt/wine/share/wine/wine.inf`'s ZIP timestamp (including extra fields) and
+  `home/username/.wine/.update-timestamp`. Wine compares the INF modification time
+  with the number inside that marker; rebuilt DLL timestamps do not trigger this
+  check. Confirm the pair still matches and normal startup skips prefix updating.
+  Do not write `disable` into the marker or suppress an update needed for changed
+  INF setup, builtin DLL installation, services, or registry migration. A fully
+  rebuilt prefix must be initialized against its packaged Wine files before its
+  marker is considered valid. Existing prefixes may still need an update, and an
+  explicit `wineboot -u` intentionally forces one.
 - [ ] Verify runtime ZIPs contain no build/source/license records using
   `runtime_documents.validate_runtime`. Retain those records separately in
   `*-records.zip` and the source bundle; never merge them back into runtime ZIPs.

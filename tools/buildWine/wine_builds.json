@@ -437,6 +437,22 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_x11_background_none.patch",
+      "reason": "Preserve screen contents until Win32 painting instead of clearing newly mapped X11 windows to black during dialog transitions"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_unpainted_surface_expose.patch",
+      "reason": "Restore only previously submitted surface regions on X11 exposure and request painting for the rest, preserving partial first paints without showing white allocation filler"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_paletted_cursor_save_under.patch",
       "reason": "Preserve the active device palette in 8-bit cursor save/restore bitmaps, retain reserved color mappings, and honor SYSPAL_NOSTATIC so Robot City's software cursor does not corrupt the background"
     },

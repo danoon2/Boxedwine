@@ -79,11 +79,12 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The native UI catalog selects Wine 11.0 V58 at `/v2/58/`. The tested artifacts
-and publication receipts are in `tmp/filesystem-v58-release`. This update fixes
-32-bit flood-fill color comparisons while preserving the existing runtime payloads
-and WebGL DLLs from V56. The package
-requires the X11 pointer-grab ownership fix in `51672e67e` or later. With a single catalog
+The native UI catalog selects published Wine 11.0 V59 at `/v2/59/`. Release archives,
+validation records and publication receipts are in `tmp/filesystem-v59-release`.
+This update fixes installer dialog flashes while preserving the flood-fill fix,
+initialized prefixes and separate WebGL DLLs. The package requires the accompanying
+Boxedwine Background=None mapping fix as well as the X11 pointer-grab ownership
+fix in `51672e67e` or later. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,
 and version selection, ZIP import and trial-copy controls and guidance are hidden.
 Settings still offers setup of the supported package when needed. Existing apps

@@ -15,10 +15,20 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 58 publishes the flood-fill color comparison fix from candidate 57,
+Revision 59 is published at `/v2/59/` with the installer dialog
+flash fixes. It rebuilds matching win32u, X11 and PostScript Unix modules for
+both variants and preserves revision 58's initialized prefixes, `wine.inf`
+timestamps, update markers, flood-fill fix and separate WebGL DLLs. The checked-in
+native catalog, automation pin and web defaults select `/v2/59/`. Use an engine
+with the accompanying Background=None mapping fix. The hosted legacy catalog
+and `/v2/latest` also select revision 59. Only the full and web ZIPs and hosted
+catalog were uploaded; source and build records remain local. Validation and
+publication receipts are in `tmp/filesystem-v59-release`.
+
+Revision 58 published the flood-fill color comparison fix from candidate 57,
 with source and build records kept outside the runtime archives. The native
-catalogs, automation96 and `/v2/latest` select `/v2/58/`; the staged `/test/`
-website uses its web variant. The unchanged patched binaries pass Bang! Bang!'s
+catalogs, automation96 and `/v2/latest` selected `/v2/58/`; the published `/test/`
+website still uses its web variant. Its patched binaries pass Bang! Bang!'s
 seven screenshot gates in all four browser modes and native playback, plus the
 12-case native color probe. Binary qualification is in `tmp/bang-sky-20261208`;
 final archive validation and publication records are in `tmp/filesystem-v58-release`.
@@ -389,7 +399,7 @@ Keep `webgl_filesystems.json` as the single current manifest and update it in
 place for each release. Older release and experimental manifests are available
 in Git history; paths recorded in old validation reports refer to those historical files.
 The current configuration pins the DLLs, source patches, and final
-archives in its `full-v58` and `web-v58` profiles. The complete filesystem is
+archives in its `full-v59` and `web-v59` profiles. The complete filesystem is
 assembled by `filesystem_wine11.json`. The [release checklist](RELEASING.md)
 covers validation and publication.
 The v37 prefix leaves the renderer registry values unset. The profile records

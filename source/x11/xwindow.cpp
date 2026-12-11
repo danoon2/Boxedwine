@@ -791,15 +791,47 @@ void XWindow::setWmState(U32 state, U32 icon) {
 	setProperty(WM_STATE, WM_STATE, 32, 8, (U8*)&wmState);
 }
 
+void XWindow::initializeMappedContents(const XWindowPtr& source, S64 x, S64 y) {
+	if (c_class != InputOutput) return;
+	auto background = shared_from_this();
+	while (!background->backgroundIsPixel && background->attributes.background_pixmap == 1 && background->parent) {
+		background = background->parent;
+	}
+	if (background->backgroundIsPixel || background->backgroundPixmap) {
+		clearArea(KThread::currentThread(), 0, 0, 0, 0, False);
+	} else if (source) {
+		// Background None leaves the previous screen pixels in place. Our
+		// per-window buffers must copy those pixels before this subtree is mapped;
+		// retaining this window's zeroes or an earlier map is not equivalent.
+		S64 left = std::max<S64>(0, x), top = std::max<S64>(0, y);
+		S64 right = std::min<S64>(source->width(), x + width());
+		S64 bottom = std::min<S64>(source->height(), y + height());
+		if (left < right && top < bottom) {
+			lockData();
+			if (data) source->readImageForDepth(data, bytes_per_line, (S32)left, (S32)top,
+				(U32)(right - left), (U32)(bottom - top), (U32)(left - x), (U32)(top - y), depth, getBitsPerPixel());
+			unlockData();
+		}
+	}
+	setDirty();
+	// Children can already be mapped while an ancestor is hidden. They become
+	// viewable together and must see the same pre-map screen, not the parent's
+	// freshly initialized background or their own stale backing buffers.
+	iterateMappedChildrenBackToFront([&](const XWindowPtr& child) {
+		child->initializeMappedContents(source, x + child->left + child->border_width,
+			y + child->top + child->border_width);
+		return true;
+	});
+}
+
 int XWindow::mapWindow() {
 	if (isMapped) {
 		return Success;
 	}
-	// We do not implement backing store. Initialize the background before the
-	// window becomes visible, rather than showing pixels from its previous map
-	// while the client handles Expose (e.g. InstallShield's reused page snapshot).
-	if (c_class == InputOutput) {
-		clearArea(KThread::currentThread(), 0, 0, 0, 0, False);
+	// We do not implement backing store. Initialize newly viewable contents
+	// before exposing this subtree to drawing or to a screen readback.
+	if (!parent || parent->isThisAndAncestorsMapped()) {
+		initializeMappedContents(parent, (S64)left + border_width, (S64)top + border_width);
 	}
 	isMapped = true;
 	setDirty();
@@ -1050,19 +1082,25 @@ int XWindow::copyImageData(KThread* thread, const std::shared_ptr<XGC>& gc, U32 
 }
 
 void XWindow::readImage(U8* dst, U32 dstPitch, S32 x, S32 y, U32 width, U32 height, U32 dstX, U32 dstY) {
-	XDrawable::readImage(dst, dstPitch, x, y, width, height, dstX, dstY);
+	readImageForDepth(dst, dstPitch, x, y, width, height, dstX, dstY, depth, getBitsPerPixel());
+}
+
+void XWindow::readImageForDepth(U8* dst, U32 dstPitch, S32 x, S32 y, U32 width, U32 height, U32 dstX, U32 dstY, U32 targetDepth, U32 targetBits) {
+	if (depth == targetDepth && (U32)getBitsPerPixel() == targetBits) {
+		XDrawable::readImage(dst, dstPitch, x, y, width, height, dstX, dstY);
+	}
 	// XGetImage on a window includes its visible inferiors. In particular,
 	// Wine saves the screen under a software cursor by reading the root
 	// window; its own backing pixels do not contain the application windows.
 	iterateMappedChildrenBackToFront([&](const XWindowPtr& child) {
-		if (child->c_class != InputOutput || child->getDepth() != getDepth()) return true;
+		if (child->c_class != InputOutput) return true;
 		S64 left = std::max<S64>(std::max<S64>(0, x), child->left);
 		S64 top = std::max<S64>(std::max<S64>(0, y), child->top);
 		S64 right = std::min<S64>(std::min<S64>(this->width(), (S64)x + width), (S64)child->left + child->width());
 		S64 bottom = std::min<S64>(std::min<S64>(this->height(), (S64)y + height), (S64)child->top + child->height());
 		if (left < right && top < bottom) {
-			child->readImage(dst, dstPitch, (S32)(left - child->left), (S32)(top - child->top),
-				(U32)(right - left), (U32)(bottom - top), dstX + (U32)(left - x), dstY + (U32)(top - y));
+			child->readImageForDepth(dst, dstPitch, (S32)(left - child->left), (S32)(top - child->top),
+				(U32)(right - left), (U32)(bottom - top), dstX + (U32)(left - x), dstY + (U32)(top - y), targetDepth, targetBits);
 		}
 		return true;
 	});

@@ -44,6 +44,25 @@ an unrelated earlier page before Wine repainted it. Initialize the configured
 background before making the window visible; normal repainting can still
 produce blank intermediate frames.
 
+`map-background-none.c` covers the complementary `Background=None` case.
+Compare against an X server without a compositor:
+
+```sh
+gcc -m32 -O2 -Wall -Wextra -Werror map-background-none.c -lX11 -o map-background-none
+xvfb-run -a -s '-screen 0 640x480x24' ./map-background-none
+xvfb-run -a -s '-screen 0 640x480x8' ./map-background-none
+```
+
+Run the same probe in Boxedwine with `-novideo` at `-bpp 32` and `-bpp 8`.
+Expect `MAP_BACKGROUND_NONE checks=15 failures=0`. It checks preservation of
+parent/sibling pixels, sibling descendants, remapping, parent-relative None,
+explicit black, InputOnly siblings, negative coordinates, exposures, clear
+requests, and children becoming viewable with a mapped ancestor. Existing
+screen contents must be copied before publishing the newly mapped subtree;
+retaining an old per-window buffer gives black on first map and stale pixels
+on remap. This also requires the Wine change removing `CWBackPixel` from
+`winex11.drv` to avoid the F-16 installer explicitly requesting black.
+
 The separate [Win32 comparison](../../../buildWine/probes/remap-window.c)
 checks background erasing and painting when showing a reused popup:
 

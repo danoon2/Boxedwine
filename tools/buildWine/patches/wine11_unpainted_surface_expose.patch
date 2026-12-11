@@ -1,0 +1,227 @@
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -218,7 +218,7 @@
+ };
+ 
+ /* increment this when you change the DC function table */
+-#define WINE_GDI_DRIVER_VERSION 108
++#define WINE_GDI_DRIVER_VERSION 109
+ 
+ #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
+ #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
+@@ -312,6 +312,8 @@
+     HRGN                               shape_region; /* shape of the window surface, unshaped if 0 */
+     HBITMAP                            shape_bitmap; /* bitmap for the surface shape (1bpp) */
+     HBITMAP                            color_bitmap; /* bitmap for the surface colors */
++    HRGN                               flushed_region; /* portions with cached output to restore */
++    BOOL                               fully_flushed; /* whole surface has cached output */
+     /* driver-specific fields here */
+ };
+ 
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -565,6 +565,7 @@
+     if (!ret)
+     {
+         if (surface != &dummy_surface) pthread_mutex_destroy( &surface->mutex );
++        if (surface->flushed_region) NtGdiDeleteObjectApp( surface->flushed_region );
+         if (surface->clip_region) NtGdiDeleteObjectApp( surface->clip_region );
+         if (surface->color_bitmap) NtGdiDeleteObjectApp( surface->color_bitmap );
+         if (surface->shape_bitmap) NtGdiDeleteObjectApp( surface->shape_bitmap );
+@@ -608,39 +609,123 @@
+     return gdi_bits.ptr;
+ }
+ 
+-W32KAPI void window_surface_flush( struct window_surface *surface )
++/* Flush one rectangle without changing the pending drawing bounds. The caller
++ * holds the surface lock. Exposure restores must not include gaps between
++ * disjoint rectangles of cached output.
++ */
++static BOOL flush_surface_rect( struct window_surface *surface, const RECT *bounds, RECT *flushed )
+ {
+     char color_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     char shape_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     BITMAPINFO *color_info = (BITMAPINFO *)color_buf;
+     BITMAPINFO *shape_info = (BITMAPINFO *)shape_buf;
+-    RECT dirty = surface->rect, bounds;
+-    void *color_bits;
+-
++    RECT dirty = surface->rect, aligned = *bounds;
++    void *color_bits, *shape_bits;
++    BOOL shape_changed;
++
++    aligned.left &= ~7;
++    aligned.right = (aligned.right + 7) & ~7;
++    OffsetRect( &dirty, -dirty.left, -dirty.top );
++    if (!intersect_rect( &dirty, &dirty, &aligned ) ||
++        !(color_bits = window_surface_get_color( surface, color_info ))) return FALSE;
++
++    shape_changed = update_surface_shape( surface, &surface->rect, &dirty, color_info, color_bits );
++    shape_bits = window_surface_get_shape( surface, shape_info );
++
++    TRACE( "Flushing hwnd %p, surface %p %s, bounds %s, dirty %s\n", surface->hwnd, surface,
++           wine_dbgstr_rect( &surface->rect ), wine_dbgstr_rect( bounds ), wine_dbgstr_rect( &dirty ) );
++    if (!surface->funcs->flush( surface, &surface->rect, &dirty, color_info, color_bits,
++                              shape_changed, shape_info, shape_bits )) return FALSE;
++    *flushed = dirty;
++    return TRUE;
++}
++
++static void flush_surface_drawing( struct window_surface *surface )
++{
++    RECT flushed, cached, full = surface->rect;
++    HRGN region;
++
++    if (!flush_surface_rect( surface, &surface->bounds, &flushed )) return;
++    OffsetRect( &full, -full.left, -full.top );
++    if (EqualRect( &flushed, &full ))
++    {
++        surface->fully_flushed = TRUE;
++        if (surface->flushed_region) NtGdiDeleteObjectApp( surface->flushed_region );
++        surface->flushed_region = 0;
++    }
++    else if (!surface->fully_flushed &&
++             (!surface->flushed_region ||
++              NtGdiGetRgnBox( surface->flushed_region, &cached ) != SIMPLEREGION ||
++              cached.left > flushed.left || cached.top > flushed.top ||
++              cached.right < flushed.right || cached.bottom < flushed.bottom) &&
++             (region = NtGdiCreateRectRgn( flushed.left, flushed.top, flushed.right, flushed.bottom )))
++    {
++        if (!surface->flushed_region) surface->flushed_region = region;
++        else
++        {
++            NtGdiCombineRgn( surface->flushed_region, surface->flushed_region, region, RGN_OR );
++            NtGdiDeleteObjectApp( region );
++        }
++    }
++    reset_bounds( &surface->bounds );
++}
++
++W32KAPI void window_surface_flush( struct window_surface *surface )
++{
+     window_surface_lock( surface );
+-
+-    /* align bounds / dirty rect to help with 1bpp shape bitmap updates */
+-    bounds.left = surface->bounds.left & ~7;
+-    bounds.top = surface->bounds.top;
+-    bounds.right = (surface->bounds.right + 7) & ~7;
+-    bounds.bottom = surface->bounds.bottom;
+-
+-    OffsetRect( &dirty, -dirty.left, -dirty.top );
+-
+-    if (intersect_rect( &dirty, &dirty, &bounds ) && (color_bits = window_surface_get_color( surface, color_info )))
+-    {
+-        BOOL shape_changed = update_surface_shape( surface, &surface->rect, &dirty, color_info, color_bits );
+-        void *shape_bits = window_surface_get_shape( surface, shape_info );
+-
+-        TRACE( "Flushing hwnd %p, surface %p %s, bounds %s, dirty %s\n", surface->hwnd, surface,
+-               wine_dbgstr_rect( &surface->rect ), wine_dbgstr_rect( &surface->bounds ), wine_dbgstr_rect( &dirty ) );
+-
+-        if (surface->funcs->flush( surface, &surface->rect, &dirty, color_info, color_bits,
+-                                   shape_changed, shape_info, shape_bits ))
+-            reset_bounds( &surface->bounds );
+-    }
+-
++    flush_surface_drawing( surface );
+     window_surface_unlock( surface );
++}
++
++/* Restore cached output only; return the remaining area for application
++ * painting. Both input and output regions use surface bitmap coordinates.
++ */
++HRGN window_surface_expose( struct window_surface *surface, const RECT *rect )
++{
++    HRGN repaint = NtGdiCreateRectRgn( rect->left, rect->top, rect->right, rect->bottom );
++    HRGN restore;
++    RGNDATA *data;
++    DWORD size;
++    RECT flushed;
++    UINT i;
++
++    if (!repaint) return 0;
++    window_surface_lock( surface );
++    /* Exposure must not expand pending drawing bounds or force an early
++     * drawing flush. Restore only output already submitted by normal GDI
++     * flushing; the application is asked to paint the remaining area. */
++    if (surface->fully_flushed)
++    {
++        if (flush_surface_rect( surface, rect, &flushed )) NtGdiSetRectRgn( repaint, 0, 0, 0, 0 );
++    }
++    else if (surface->flushed_region && (restore = NtGdiCreateRectRgn( 0, 0, 0, 0 )))
++    {
++        if (NtGdiCombineRgn( restore, repaint, surface->flushed_region, RGN_AND ) > NULLREGION &&
++            (size = NtGdiGetRegionData( restore, 0, NULL )) && (data = malloc( size )))
++        {
++            if (NtGdiGetRegionData( restore, size, data ))
++            {
++                RECT *rects = (RECT *)data->Buffer;
++                for (i = 0; i < data->rdh.nCount; i++)
++                {
++                    if (flush_surface_rect( surface, &rects[i], &flushed ))
++                    {
++                        HRGN region = NtGdiCreateRectRgn( rects[i].left, rects[i].top,
++                                                        rects[i].right, rects[i].bottom );
++                        if (region)
++                        {
++                            NtGdiCombineRgn( repaint, repaint, region, RGN_DIFF );
++                            NtGdiDeleteObjectApp( region );
++                        }
++                    }
++                }
++            }
++            free( data );
++        }
++        NtGdiDeleteObjectApp( restore );
++    }
++    window_surface_unlock( surface );
++    return repaint;
+ }
+ 
+ W32KAPI void window_surface_set_layered( struct window_surface *surface, COLORREF color_key, UINT alpha_bits, UINT alpha_mask )
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2380,6 +2380,34 @@
+         return TRUE;
+     }
+ 
++    if (flags & RDW_INVALIDATE)
++    {
++        RECT surface_rect = surface->rect;
++        HRGN repaint;
++        BOOL rtl = NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_LAYOUTRTL;
++
++        if (!rect) exposed_rect = surface_rect;
++        else OffsetRect( &exposed_rect, rects.client.left - rects.visible.left,
++                         rects.client.top - rects.visible.top );
++        intersect_rect( &exposed_rect, &exposed_rect, &surface_rect );
++        OffsetRect( &exposed_rect, -surface_rect.left, -surface_rect.top );
++        repaint = window_surface_expose( surface, &exposed_rect );
++        window_surface_release( surface );
++        if (repaint)
++        {
++            if (NtGdiGetRgnBox( repaint, &exposed_rect ) > NULLREGION)
++            {
++                NtGdiOffsetRgn( repaint, surface_rect.left + rects.visible.left - rects.client.left,
++                                surface_rect.top + rects.visible.top - rects.client.top );
++                if (rtl) mirror_region( repaint, repaint, rects.client.right - rects.client.left );
++                NtUserRedrawWindow( hwnd, NULL, repaint, flags );
++            }
++            NtGdiDeleteObjectApp( repaint );
++        }
++        else NtUserRedrawWindow( hwnd, NULL, NULL, flags );
++        return TRUE;
++    }
++
+     window_surface_lock( surface );
+     if (!rect) add_bounds_rect( &surface->bounds, &surface->rect );
+     else
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -54,6 +54,7 @@
+                                       const RECT *old_visible_rect, const RECT *valid_rects );
+ extern void register_window_surface( struct window_surface *old,
+                                      struct window_surface *new );
++extern HRGN window_surface_expose( struct window_surface *surface, const RECT *rect );
+ extern void *window_surface_get_color( struct window_surface *surface, BITMAPINFO *info );
+ 
+ /* defwnd.c */

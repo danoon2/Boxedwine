@@ -156,12 +156,15 @@ The current app archive is `automation96.zip`, served to Jenkins workers at
 `http://192.168.48.93/automation/automation96.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-filesystem58 at `https://boxedwine.org/v2/58/TinyCore15Wine11.0.zip`.
-The versioned public directory also contains its manifest, source bundles and
-build records. LAN copies are available under `/automation/fs58/`. Public
-filesystem defaults and UI catalogs use filesystem58; the staged website uses
-its web variant. Automation96 retains all automation95 recordings and updates
-the bundled runner and filesystem pin.
+the checked-in filesystem59 pin at `https://boxedwine.org/v2/59/TinyCore15Wine11.0.zip`.
+Revision 59's full and web archives are published and verified at `/v2/59/`;
+the hosted legacy catalog and `/v2/latest` select revision 59. Release records
+are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
+website remain on revision 58. The local website selects revision 59's web
+variant with the matching engine fix.
+Automation96 retains all automation95 recordings and its original bundled
+filesystem58 pin; Jenkins uses the checkout's newer pin independently of that
+unchanged asset bundle.
 
 Automation95 retains automation94's Steel Soldiers pause/resume recording and
 adds two independent 2x2 color gates to Bang! Bang!: cyan sky at (260,65) and
@@ -1074,7 +1077,7 @@ the last Jenkins Movies group; MT, ST JIT and MT JIT ran after that group finish
 
 Force Commander also runs its four targets sequentially on Linux ARM64. In
 build 43, its concurrent group caused five kernel out-of-memory kills of
-Chromium renderers, each using roughly 2.6–3.9 GiB of anonymous resident memory.
+Chromium renderers, each using roughly 2.6â€“3.9 GiB of anonymous resident memory.
 The JIT target exhausted all three attempts; ST and MT JIT passed after retries
 as the other browsers released memory. This scheduling change keeps its four
 targets parallel on Linux x64 and Mac and preserves its recordings, reference
@@ -1232,7 +1235,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v58 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip` and verified against the tested archive.
+   - The web v59 filesystem, `TinyCore15Wine11.0-web.zip` (size and SHA-256 pinned in the release manifest), is published at `https://boxedwine.org/v2/59/TinyCore15Wine11.0-web.zip`.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1429,14 +1432,17 @@ This command requires each referenced root filename to have an exact profile in
 `tools/buildWine/webgl_filesystems.json`. If the public downloads are older than the pinned
 profiles, upload the current roots first; do not bypass the validation.
 
-Revision 58 publishes both filesystem variants at `/v2/58/` and advances the
-public `/v2/latest` symlink and hosted legacy catalog. It fixes Wine's 32-bit
-flood-fill comparisons while retaining the revision 56 runtime and v63 WebGL
-DLLs. Source and build records are separate from the runtime archives.
-To test locally, serve `tmp/filesystem-v58-release` with a local HTTP server and set
+Revision 59 publishes both filesystem variants at `/v2/59/`. It fixes installer
+dialog flashes and requires the accompanying Boxedwine Background=None mapping
+fix. It retains initialized prefixes, Wine update timestamps, the flood-fill fix
+and v63 WebGL DLLs. Source and build records remain outside the runtime archives.
+Both archives, `/v2/latest` and the hosted catalog were verified after publication.
+Only the full and web ZIPs and hosted catalog were uploaded; source and build
+records remain local. The symlink now targets `59`.
+To test locally, serve `tmp/filesystem-v59-release` with a local HTTP server and set
 `BOXEDWINE_ZIP_URL=http://127.0.0.1:<port>/TinyCore15Wine11.0-web.zip` when running
 `local-build-site.sh`. The default manifest verifies the exact release
-hash. Newly generated build pages derive `/v2/58/` from that same manifest.
+hash. Newly generated build pages derive `/v2/59/` from that same manifest.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
 changing the filesystem alone does not update an older browser engine.
@@ -1471,13 +1477,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the version and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/59/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/58/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/59/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1527,7 +1533,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/58/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/59/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -1549,7 +1555,7 @@ The 25 added browser overlays and screenshots are byte-identical copies of the
 test site's published assets. `demos.example.json` records all 53 launch recipes,
 including the test site's program, arguments, renderer, resolution, color depth,
 environment and Wine override settings. Asset base URLs point to the Jenkins
-shared directory, and newly generated pages use the pinned web filesystem 58.
+shared directory, and newly generated pages use the pinned web filesystem 59.
 Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archives
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.
@@ -2360,8 +2366,8 @@ exactly zero while `inMovieMode` and `startEnding` remain true.
 
 The original executable confirms the cause. `Camera::updateLetterboxAndFade`
 at `0x0052b450` skips the ending transition when `letterBoxPos == 0`
-(`0x0052b4fe`–`0x0052b50f`), and clears cinematic mode only when the updated
-timer is **less than** zero (`0x0052b535`–`0x0052b555`). Reaching exactly zero
+(`0x0052b4fe`â€“`0x0052b50f`), and clears cinematic mode only when the updated
+timer is **less than** zero (`0x0052b535`â€“`0x0052b555`). Reaching exactly zero
 therefore leaves the game permanently in cinematic mode, with its HUD disabled.
 These values are exactly representable, so this sequence does not require an
 emulation rounding error. This is a demo logic bug, not a missing WebGL HUD draw.
@@ -3115,7 +3121,7 @@ of the original reference: 236x63 at (109,26) and 124x82 at (256,90). They retai
 match all nine failed Linux captures and reject blank and wrong-scene controls.
 The comparison tolerance and the menu, difficulty, pause and quit checks remain
 unchanged. Three fresh Linux x64 runs and fresh Intel Win32/Win64 runs passed
-with retries disabled; playback took 266–276 seconds.
+with retries disabled; playback took 266â€“276 seconds.
 
 The archive preserves the other 10,016 app/benchmark files, all game media,
 the native runner, the other Alice profiles and filesystem 49. The two Windows
@@ -3155,7 +3161,7 @@ with both the recorder and local-server support enabled. On MSVC, use the
 
 With the complete correction, three fresh Windows ARM64 setup/playback pairs
 passed without retries using the normal Release configuration and the original
-Monkey Island files, recording and images. Playback took 176–179 seconds and
+Monkey Island files, recording and images. Playback took 176â€“179 seconds and
 exited normally each time. Local Win32 also passed fresh setup and playback;
 x64 had already passed the width correction before the additional 16-bit fix.
 All four browser targets compile with the complete correction. No Wine or
@@ -3522,7 +3528,7 @@ Archive: `automation65.zip`, 2,513,988,077 bytes, SHA-256
 
 Run MechWarrior 3's four browser targets sequentially on `linuxArm64`, retaining
 one executor for the demo. Jenkins 37's concurrent ST, MT and MTJIT installers
-timed out while still copying files, at 22–40% progress in retained screenshots.
+timed out while still copying files, at 22â€“40% progress in retained screenshots.
 A worker snapshot showed about 330 MB available RAM and essentially all 8 GB of
 swap in use. This is separate from the Windows ARM recording's missed mission
 Launch click. Other browser workers keep parallel targets. All five pipeline
@@ -3562,7 +3568,7 @@ browser modes; its qualification is described below.
 Real MT/MTJIT builds passed the probe. Fresh Force Commander MT and Tomb Raider
 III MTJIT installer/playback runs also passed with unchanged filesystem 49 and
 recordings. A local RTX 4070 SUPER/ANGLE microbenchmark measured roughly
-0.20–0.25 ms extra per frame for the copy at 640x480 through 1024x768. This
+0.20â€“0.25 ms extra per frame for the copy at 640x480 through 1024x768. This
 measures canvas transfer/copy under concurrent load, not game frame rate or
 performance on the other workers.
 
