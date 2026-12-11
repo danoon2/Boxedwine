@@ -1,4 +1,4 @@
-import { createHash, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { createSocket as createDatagramSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -21,6 +21,11 @@ const maxSignalPayloadBytes = 64 * 1024;
 const roomPeers = new Set();
 const roomPeersByIp = new Map();
 const roomTcpListeners = new Map();
+// A peer whose connection drops (no WebSocket close) keeps its room address this long, so a
+// browser that reconnects with ?resume=<token from its room message> gets the same address and
+// the other peers can keep talking to it. A clean close frees the address at once.
+const roomResumeMs = 30 * 1000;
+const roomResumes = new Map(); // resume token -> { ip, timer }, oldest first
 const startedAt = Date.now();
 const maxActivityEntries = 200;
 const maxFrameBytes = 4 * 1024 * 1024;
@@ -352,20 +357,56 @@ function makeUdpFrame(socketId, host, port, payload) {
     return Buffer.concat([header, payload]);
 }
 
-function registerRoomPeer(peer) {
+function isRoomIpHeld(ip) {
+    for (const held of roomResumes.values()) {
+        if (held.ip === ip) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function takeRoomResume(token) {
+    const held = roomResumes.get(token);
+    if (!held) {
+        return null;
+    }
+    clearTimeout(held.timer);
+    roomResumes.delete(token);
+    return held.ip;
+}
+
+function addRoomPeer(peer, ip, token) {
+    peer.virtualIp = ip;
+    peer.resumeToken = token;
+    roomPeers.add(peer);
+    roomPeersByIp.set(ip, peer);
+    debugLog(`Room peer joined ip=${ip}`);
+    recordActivity("peer", `Peer joined ${ip}`, { ip });
+    broadcastRoomState();
+}
+
+function registerRoomPeer(peer, resumeToken) {
+    const resumedIp = resumeToken ? takeRoomResume(resumeToken) : null;
+    if (resumedIp) {
+        addRoomPeer(peer, resumedIp, resumeToken);
+        return;
+    }
+    const token = randomBytes(16).toString("base64url");
     for (let attempt = 0; attempt < 253; attempt += 1) {
         const hostId = nextRoomHost;
         nextRoomHost = nextRoomHost >= 254 ? 2 : nextRoomHost + 1;
         const ip = `${roomSubnet}${hostId}`;
-        if (!roomPeersByIp.has(ip)) {
-            peer.virtualIp = ip;
-            roomPeers.add(peer);
-            roomPeersByIp.set(ip, peer);
-            debugLog(`Room peer joined ip=${ip}`);
-            recordActivity("peer", `Peer joined ${ip}`, { ip });
-            broadcastRoomState();
+        if (!roomPeersByIp.has(ip) && !isRoomIpHeld(ip)) {
+            addRoomPeer(peer, ip, token);
             return;
         }
+    }
+    // Rather than turn a peer away, give it the address held the longest.
+    const oldest = roomResumes.keys().next();
+    if (!oldest.done) {
+        addRoomPeer(peer, takeRoomResume(oldest.value), token);
+        return;
     }
     console.warn("No room virtual IPs available");
     peer.socket.end(encodeWebSocketFrame(0x8, Buffer.from([0x03, 0xf5]))); // 1013: try again later
@@ -386,7 +427,7 @@ function dropPendingAcceptsFrom(openerPeer, openerSocketId) {
     }
 }
 
-function unregisterRoomPeer(peer) {
+function unregisterRoomPeer(peer, holdAddress) {
     if (!peer.virtualIp || !roomPeers.has(peer)) {
         return;
     }
@@ -394,6 +435,12 @@ function unregisterRoomPeer(peer) {
     recordActivity("peer", `Peer left ${peer.virtualIp}`, { ip: peer.virtualIp });
     roomPeers.delete(peer);
     roomPeersByIp.delete(peer.virtualIp);
+    if (holdAddress && peer.resumeToken) {
+        const token = peer.resumeToken;
+        const timer = setTimeout(() => roomResumes.delete(token), roomResumeMs);
+        timer.unref();
+        roomResumes.set(token, { ip: peer.virtualIp, timer });
+    }
     peer.virtualIp = null;
     broadcastRoomState();
 }
@@ -403,7 +450,7 @@ function broadcastRoomState() {
         .filter((peer) => peer.virtualIp)
         .map((peer) => ({ ip: peer.virtualIp }));
     for (const peer of roomPeers) {
-        peer.sendControl({ type: "room", ip: peer.virtualIp, peers });
+        peer.sendControl({ type: "room", ip: peer.virtualIp, resume: peer.resumeToken, peers });
     }
 }
 
@@ -469,6 +516,10 @@ function resetGateway(reason = "manual") {
     roomPeers.clear();
     roomPeersByIp.clear();
     roomTcpListeners.clear();
+    for (const held of roomResumes.values()) {
+        clearTimeout(held.timer);
+    }
+    roomResumes.clear();
     nextRoomHost = 2;
     resetStats();
     recordActivity("reset", "Gateway state cleared", { reason });
@@ -489,10 +540,11 @@ function readFrameSocketId(payload) {
 }
 
 class WebSocketPeer {
-    constructor(socket) {
+    constructor(socket, resumeToken) {
         this.socket = socket;
         this.buffer = Buffer.alloc(0);
         this.virtualIp = null;
+        this.resumeToken = null;
         this.closed = false;
         this.tcpSockets = new Map();
         this.virtualTcpLinks = new Map();
@@ -503,11 +555,17 @@ class WebSocketPeer {
         this.nextAcceptToken = 1;
 
         socket.on("data", (chunk) => this.onData(chunk));
-        socket.on("close", () => this.closeAll());
-        socket.on("error", () => this.closeAll());
+        // Without a WebSocket close the connection was lost, so the room address is held. The
+        // HTTP server leaves upgraded sockets half-open, so a peer that just hangs up only ends.
+        socket.on("end", () => {
+            socket.end();
+            this.closeAll(true);
+        });
+        socket.on("close", () => this.closeAll(true));
+        socket.on("error", () => this.closeAll(true));
         setImmediate(() => {
             if (!this.closed) {
-                registerRoomPeer(this);
+                registerRoomPeer(this, resumeToken);
             }
         });
     }
@@ -1170,13 +1228,13 @@ class WebSocketPeer {
         }
     }
 
-    closeAll() {
+    closeAll(holdAddress = false) {
         if (this.closed) {
             return;
         }
         this.closed = true;
         dropPendingAcceptsFrom(this);
-        unregisterRoomPeer(this);
+        unregisterRoomPeer(this, holdAddress);
         for (const tcpSocket of this.tcpSockets.values()) {
             tcpSocket.destroy();
         }
@@ -1287,7 +1345,7 @@ server.on("upgrade", (request, socket) => {
         "",
         "",
     ].join("\r\n"));
-    new WebSocketPeer(socket);
+    new WebSocketPeer(socket, new URL(request.url || "/", "http://localhost").searchParams.get("resume"));
 });
 
 server.listen(port, host, () => {

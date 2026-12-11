@@ -11,7 +11,10 @@ function setup() {
   class WebSocket {
     bufferedAmount = 0;
     sent = [];
+    closed = false;
+    constructor(url) { this.url = url; }
     send(frame) { this.sent.push(frame); }
+    close() { this.closed = true; }
   }
   const context = vm.createContext({
     addToLibrary(value) { library = value; },
@@ -195,4 +198,99 @@ test("refused connections retain POLLERR until observed by guest poll", () => {
   assert.equal(t.getError(fd), 111);
   assert.equal(library.bw_net_take_notification(fd), 1);
   assert.equal(library.bw_net_take_notification(fd), 0);
+});
+
+test("UDP sockets, their ports and the room address survive a lost gateway", () => {
+  const { network: n, transport: t, tcp, advance, tick } = setup();
+  const udp = t.socket(2, 2, 17);
+  const other = t.socket(2, 2, 17);
+  assert.equal(t.bind(udp, 0, 6995), 0);
+  t.onControl({ type: "room", ip: "10.77.0.3", peers: [{ ip: "10.77.0.2" }, { ip: "10.77.0.3" }] });
+  const ephemeral = t.getSocket(other).localPort;
+
+  t.ws.onclose();
+  assert.equal(t.getSocket(tcp).error, n.ENETUNREACH);
+  assert.equal(t.getSocket(udp).error, 0);
+  assert.equal(t.virtualIp, "10.77.0.3");
+  // Still writable; what is sent meanwhile is lost rather than queued.
+  assert.equal(t.getEvents(udp) & 4, 4);
+  assert.equal(t.send(udp, 0, 4, 0, 0x0a4d0002, 6995), 4);
+  assert.equal(t.dataQueue.length, 0);
+
+  // A socket opened while the gateway is away is registered once, after the resumed ones.
+  const late = t.socket(2, 2, 17);
+  advance(500);
+  tick();
+  const ws = t.ws;
+  ws.onopen();
+  const control = ws.sent.filter((f) => typeof f === "string").map((f) => JSON.parse(f));
+  assert.deepEqual(control.map((m) => [m.type, m.id, m.port]), [
+    ["udp-open", udp, 6995], ["udp-bind", udp, 6995],
+    ["udp-open", other, ephemeral],
+    ["udp-open", late, t.getSocket(late).localPort],
+  ]);
+  assert.equal(t.resumeHandles, null);
+  assert.equal(t.send(udp, 0, 4, 0, 0x0a4d0002, 6995), 4);
+  assert.equal(ws.sent.filter((f) => typeof f !== "string").length, 1);
+});
+
+test("a gateway that stays away is retried on its own, at most 2 s apart", () => {
+  const { transport: t, advance, tick } = setup();
+  const udp = t.socket(2, 2, 17);
+  t.ws.onclose();
+  for (const delay of [500, 1000, 2000, 2000]) {
+    assert.equal(t.ws, null);
+    advance(delay);
+    tick();
+    assert.ok(t.ws, `reconnecting after ${delay} ms`);
+    t.ws.onclose();
+  }
+  assert.deepEqual([...t.resumeHandles], [udp]);
+});
+
+test("a reconnect asks the gateway for the same room address back", () => {
+  const { transport: t, advance, tick } = setup();
+  t.socket(2, 2, 17);
+  t.onControl({ type: "room", ip: "10.0.3.2", resume: "tok/en", peers: [] });
+  t.ws.onclose();
+  advance(500);
+  tick();
+  assert.equal(t.ws.url, "ws://test.invalid?resume=tok%2Fen");
+  t.ws.onopen();
+  t.onControl({ type: "room", ip: "10.0.3.2", resume: "tok/en", peers: [] });
+  t.ws.onclose();
+  t.stopResuming(); // nothing to resume: the next connection is a plain one
+  t.ensureGateway();
+  advance(1000);
+  tick();
+  assert.equal(t.ws.url, "ws://test.invalid");
+});
+
+test("without UDP sockets to resume, a lost gateway is not retried on its own", () => {
+  const { transport: t, timers } = setup(); // one TCP socket
+  t.ws.onclose();
+  assert.equal(timers.size, 0);
+  assert.equal(t.ws, null);
+  assert.equal(t.resumeHandles, null);
+});
+
+test("closing the last UDP socket being resumed stops the retries", () => {
+  const { transport: t, timers, advance, tick } = setup();
+  const a = t.socket(2, 2, 17);
+  const b = t.socket(2, 2, 17);
+  t.onControl({ type: "room", ip: "10.0.3.2", peers: [] });
+  t.ws.onclose();
+  assert.equal(timers.size, 1);
+  t.close(a);
+  assert.ok(t.resumeHandles); // b still needs the gateway
+  advance(500);
+  tick();
+  const attempt = t.ws;
+  assert.ok(attempt);
+  t.close(b); // while the reconnect is still connecting
+  assert.equal(attempt.closed, true);
+  assert.equal(t.ws, null);
+  assert.equal(t.resumeHandles, null);
+  assert.equal(t.virtualIp, "");
+  assert.equal(timers.size, 0);
 });

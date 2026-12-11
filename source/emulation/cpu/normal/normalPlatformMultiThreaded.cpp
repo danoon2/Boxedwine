@@ -136,9 +136,14 @@ static void platformThreadBrowserTick(void* arg) {
     if (!cpu->thread->terminating) {
         // SwapBuffers has returned through the CPU dispatcher, so no guest
         // syscall, host lock or JIT activation is suspended across this yield.
-        // Keep the existing CPU/JIT yield behavior separate from browser
-        // scheduling; only consume the explicit presentation request here.
         frameYieldRequested = false;
+        // SwapBuffers also set cpu->yield to leave compiled code. No scheduler
+        // slice clears it in MT builds, so consume it here too; otherwise every
+        // later JIT block on this thread returns to the run loop. A pending
+        // ptrace stop owns the flag until resumeFromPtraceStop clears it.
+        if (!cpu->thread->ptraceStopped.load(std::memory_order_acquire)) {
+            cpu->yield = false;
+        }
         return;
     }
     platformThreadCleanup(cpu, state->process);
