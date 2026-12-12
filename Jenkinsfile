@@ -247,8 +247,8 @@ void runWindowsAutomation(String target) {
         try {
             powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
             bat '''
-                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation96.zip
-                tar -xf automation96.zip
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation97.zip
+                tar -xf automation97.zip
             '''
             dir('automation') {
                 prepareNativeAutomationFilesystem()
@@ -945,9 +945,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation96.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation97.zip
                                 rm -rf automation
-                                unzip automation96.zip
+                                unzip automation97.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -983,9 +983,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation96.zip http://192.168.48.93/automation/automation96.zip --output automation96.zip
+                                curl -z automation97.zip http://192.168.48.93/automation/automation97.zip --output automation97.zip
                                 rm -rf automation
-                                unzip automation96.zip
+                                unzip automation97.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -1024,9 +1024,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation96.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation97.zip
                                 rm -rf automation
-                                unzip automation96.zip
+                                unzip automation97.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -1079,8 +1079,8 @@ pipeline {
                         script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation96.zip
-                            tar -xf automation96.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation97.zip
+                            tar -xf automation97.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1118,8 +1118,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation96.zip
-                            tar -xf automation96.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation97.zip
+                            tar -xf automation97.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

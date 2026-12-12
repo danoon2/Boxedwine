@@ -152,8 +152,8 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation96.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation96.zip` from `/automation` on that
+The current app archive is `automation97.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation97.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 the checked-in filesystem59 pin at `https://boxedwine.org/v2/59/TinyCore15Wine11.0.zip`.
@@ -162,9 +162,13 @@ the hosted legacy catalog and `/v2/latest` select revision 59. Release records
 are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
 website remain on revision 58. The local website selects revision 59's web
 variant with the matching engine fix.
-Automation96 retains all automation95 recordings and its original bundled
-filesystem58 pin; Jenkins uses the checkout's newer pin independently of that
-unchanged asset bundle.
+Automation97 adds a qualified `webgl-asahi` browser profile for 3DMark03 on
+Linux ARM64. Its Wings and Nature references come from the Asahi renderer;
+the actions, comparison regions, thresholds and other profiles are unchanged.
+See the [26R2 qualification](#release-26r2-asahi-3dmark03-references) for the
+successful ST/JIT trials and the separate unresolved startup stall.
+It retains automation96's runner, original demo files and bundled filesystem58
+pin; Jenkins uses the checkout's newer filesystem pin independently.
 
 Automation95 retains automation94's Steel Soldiers pause/resume recording and
 adds two independent 2x2 color gates to Bang! Bang!: cyan sky at (260,65) and
@@ -4953,3 +4957,40 @@ Info-ZIP extraction, the complete HTTP download checksum, and range/sidecar
 checks from all five workers pass. Release evidence is retained under
 `tmp/catalog-automation/release82-draft`. The new combined Jenkins run remains
 pending; the scoped qualification above does not claim a complete CI pass.
+
+### Release 26R2 Asahi 3DMark03 references
+
+Release `26R2` build 1 failed the ST browser case on the Linux ARM64 worker.
+All three attempts produced the same Wings frame with one flagged pixel against
+the generic `webgl` reference. A private Asahi profile passed Wings, then found
+63 flagged pixels in Nature. Inspection of the full frame and paired crops
+showed the expected scene with differences around fine edges in the water,
+rocks and foliage.
+
+Automation97 adds `3dmark03/profiles/webgl-asahi`, selected only by the browser
+manifest's `linux-aarch64` mapping. It copies the generic profile verbatim except
+for the two exact renderer captures: Wings remains 430x190 at (145,386), and
+Nature remains 350x260 at (350,360). Script actions, timeouts, comparison
+thresholds, other profiles and original application files are preserved.
+
+The exact release-build runtimes and harness passed complete fresh installation
+and playback on `192.168.48.193`. JIT took 279.22 seconds to install and 289.67
+seconds to play; the successful ST replay took 571.86 and 812.31 seconds.
+Each target passed all ten installer and ten ordered playback checkpoints,
+returned 111 in both phases, and reported no browser or filesystem-sync errors.
+One earlier ST trial timed out at the splash screen before its first playback
+checkpoint. A fresh replay with identical inputs passed; the reference changes
+do not fix or explain that separate intermittent startup stall.
+
+Packaging preserves the contents of all 14,899 automation96 members, moving its
+validation report into provenance. It adds 22 profile members and the new
+qualification/validation records. The scoped preparation check rebuilt all 222
+3DMark03 overlay members and both launch commands exactly, verified cache reuse,
+and confirmed that other platforms retain their existing profiles. This is not
+a new full-suite Jenkins run. Qualification evidence is retained under
+`tmp/ci-release26r2-1-investigation`; the archive includes
+`automation/provenance/release97.json`.
+
+Archive size and SHA-256 are pinned in
+[`emscripten-automation.json`](emscripten-automation.json). The complete served
+HTTP download was checked against that pin before staging the release changes.

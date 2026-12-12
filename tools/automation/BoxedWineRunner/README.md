@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation96.zip`: 57 native app recordings plus the
+The current bundle is `automation97.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -48,11 +48,15 @@ recordings realign the relative cursor before leaving the mission. Descent3's
 Metal recording retries its final quit key; vkQuake's Mesa and Metal portal
 comparisons exclude the unstable right edge. WinTrek recovers the briefing dismissal.
 Steel Soldiers' Windows browser recording checks both the paused and resumed
-states and holds its unpause key for two seconds. Automation96 retains that
+states and holds its unpause key for two seconds. Automation97 retains that
 automation94 change and automation95's independent cyan-sky and green-ground
-checks for Bang! Bang! All original demo files are retained. Automation96 updates
-the bundled runner and filesystem pin to revision 58.
-Jenkins downloads Wine filesystem revision 58 from boxedwine.org independently of this asset bundle.
+checks for Bang! Bang! All original demo files are retained. Automation97 adds
+the qualified 3DMark03 `webgl-asahi` browser profile for Linux ARM64, with exact
+Wings and Nature renderer references. Its ST and JIT recordings pass; a separate
+intermittent ST startup stall remains unresolved.
+The bundle retains automation96's runner and filesystem pin at revision 58.
+Jenkins downloads Wine filesystem revision 59 from boxedwine.org independently
+of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 
