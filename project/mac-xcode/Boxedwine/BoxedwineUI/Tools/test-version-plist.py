@@ -25,7 +25,7 @@ class VersionPlistTests(unittest.TestCase):
             declarations = {"UTExportedTypeDeclarations": [{"UTTypeIdentifier": "org.boxedwine.app-backup"}]}
             template.write_bytes(plistlib.dumps(declarations))
             original = template.read_bytes()
-            for release, version in (("26R2", "26.1.1"), ("27R3", "27.2.3")):
+            for release, version in (("27R1", "27.0.0"), ("27R3", "27.2.3")):
                 header.write_text(f'#define BOXEDWINE_VERSION_STR "{release}"\r\n#define BOXEDWINE_VERSION_DISPLAY "{version}"\r\n')
                 for target, source in (("UI", template), ("Runtime", None)):
                     output = base / target / "Versioned-Info.plist"

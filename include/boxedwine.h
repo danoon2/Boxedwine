@@ -19,8 +19,8 @@
 #ifndef __BOXEDWINE_H__
 #define __BOXEDWINE_H__
 
-#define BOXEDWINE_VERSION_STR "26R2"
-#define BOXEDWINE_VERSION_DISPLAY "26.1.1"
+#define BOXEDWINE_VERSION_STR "27R1"
+#define BOXEDWINE_VERSION_DISPLAY "27.0.0"
 
 #include <vector>
 #include <memory>

@@ -133,7 +133,7 @@ compiler dependencies above plus `python3`, `dpkg-dev`, `binutils` and `xz-utils
 ```sh
 make deb
 # Optional explicit release version:
-make deb DEB_ARGS='--version 26.1.0-1'
+make deb DEB_ARGS='--version 27.0.0-1'
 ```
 
 This stages the UI, private engine, and CLI, then creates a package in
