@@ -70,3 +70,8 @@ Further regression coverage should include:
 
 The fix moves the clipped X11 grab to an independent input thread. Unclipped
 mouse delivery with a blocked window thread is outside this probe's coverage.
+
+[`clipcursor-visibility`](clipcursor-visibility.md) checks the native cursor
+image across capture, resizing, shape changes, and intentional hiding. It
+covers the independent helper's empty-cursor regression seen in RollerCoaster
+Tycoon Demo.

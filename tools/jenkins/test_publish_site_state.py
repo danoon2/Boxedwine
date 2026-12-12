@@ -101,7 +101,7 @@ class SiteStateTests(unittest.TestCase):
             self.assertTrue(valid.exists())
             self.assertEqual('untouched', (outside / 'keep').read_text())
 
-    def test_published_root_url_must_match_the_release_version(self):
+    def test_published_root_url_must_match_the_publication_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary) / 'state.json'
             state.write_text(json.dumps({'schemaVersion': 1, 'archives': [], 'demoManifest': {}}))
@@ -109,13 +109,36 @@ class SiteStateTests(unittest.TestCase):
             data = json.loads(config.read_text())
             profile = next(p for p in data['profiles'].values() if p['filename'] == build_site.DEFAULT_DEMO_ROOT_ZIP)
             version = profile['filesystem_version']
+            directory = profile.get('publication_directory', version)
             wrong_version = str(int(version) + 1)
             for url in (f'https://boxedwine.org/v2/{wrong_version}/TinyCore15Wine11.0-web.zip',
                         'https://boxedwine.org/v2/latest/TinyCore15Wine11.0-web.zip',
-                        f'https://boxedwine.org/v2/{version}/TinyCore15Wine11.0.zip',
-                        f'file:///v2/{version}/TinyCore15Wine11.0-web.zip'):
+                        f'https://boxedwine.org/v2/{directory}/TinyCore15Wine11.0.zip',
+                        f'file:///v2/{directory}/TinyCore15Wine11.0-web.zip'):
                 with self.subTest(url=url), self.assertRaises(ValueError):
                     build_site.published_demo_inputs(state, config, 'https://boxedwine.org/builds/', [], root_url=url)
+
+    def test_publication_directory_can_differ_from_filesystem_revision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / 'state.json'
+            state.write_text(json.dumps({'schemaVersion': 1, 'archives': [], 'demoManifest': {}}))
+            config = json.loads(build_site.DEFAULT_DEMO_ROOT_CONFIG.read_text())
+            profile = next(p for p in config['profiles'].values() if p['filename'] == build_site.DEFAULT_DEMO_ROOT_ZIP)
+            profile['filesystem_version'] = '60'
+            for directory in ('26R2', None):
+                if directory is None:
+                    profile.pop('publication_directory', None)
+                else:
+                    profile['publication_directory'] = directory
+                with mock.patch.object(build_site.webgl_filesystem, 'load_config', return_value=config):
+                    _, _, url = build_site.published_demo_inputs(
+                        state, build_site.DEFAULT_DEMO_ROOT_CONFIG, 'https://boxedwine.org/builds/', [])
+                    self.assertEqual(f'https://boxedwine.org/v2/{directory or "60"}/TinyCore15Wine11.0-web.zip', url)
+                    if directory:
+                        with self.assertRaises(ValueError):
+                            build_site.published_demo_inputs(state, build_site.DEFAULT_DEMO_ROOT_CONFIG,
+                                'https://boxedwine.org/builds/', [],
+                                root_url='https://boxedwine.org/v2/60/TinyCore15Wine11.0-web.zip')
 
 
 if __name__ == '__main__':

@@ -13,6 +13,12 @@ and stop the helper's raw-motion subscription when capture is lost. Use an
 event for the synchronous handoff so internal clipping cannot alter the
 caller's message-queue wake masks or dispatch application messages.
 
+Initialize the clipping window from the foreground cursor and its visibility
+count. The helper has its own empty input queue; querying it would hide an
+unchanged game cursor, as seen in RollerCoaster Tycoon Demo. Preserve both
+ShowCursor and SetCursor hiding. The clipcursor-visibility probe checks the
+displayed cursor pixels across capture, resizing, shape changes and hiding.
+
 The standalone dinput-capture-thread probe uses XTest input; SendInput tests
 alone bypass the X connection responsible for this dependency.
 
@@ -174,7 +180,7 @@ index fdb6b635898..2d2c97b2196 100644
      if (data->managed && !data->wm_state_serial && data->current_state.wm_state == NormalState)
      {
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 1ddd3027e88..1dafb975404 100644
+index 1ddd3027e88..aff7c55a0ef 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
 @@ -51,6 +51,8 @@ MAKE_FUNCPTR(XcursorLibraryLoadCursor);
@@ -194,7 +200,13 @@ index 1ddd3027e88..1dafb975404 100644
  static Cursor create_cursor( HANDLE handle );
  
  #ifdef HAVE_X11_EXTENSIONS_XINPUT2_H
-@@ -373,8 +376,6 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -368,13 +371,11 @@ static BOOL grab_clipping_window( const RECT *clip )
+ #ifdef HAVE_X11_EXTENSIONS_XINPUT2_H
+     struct x11drv_thread_data *data = x11drv_thread_data();
+     Window clip_window;
+-    HCURSOR cursor;
++    CURSORINFO cursor_info = { sizeof(cursor_info) };
+     POINT pos;
  
      /* don't clip in the desktop process */
      if (NtUserGetWindowThread( NtUserGetDesktopWindow(), NULL ) == GetCurrentThreadId()) return TRUE;
@@ -203,7 +215,7 @@ index 1ddd3027e88..1dafb975404 100644
  
      if (!data) return FALSE;
      if (!(clip_window = init_clip_window())) return TRUE;
-@@ -407,10 +408,13 @@ static BOOL grab_clipping_window( const RECT *clip )
+@@ -407,21 +408,19 @@ static BOOL grab_clipping_window( const RECT *clip )
          clip->right < clip_rect.right || clip->bottom < clip_rect.bottom)
          data->warp_serial = NextRequest( data->display );
  
@@ -213,14 +225,31 @@ index 1ddd3027e88..1dafb975404 100644
                         PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
 -                       GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime ))
 -        clipping_cursor = TRUE;
+-
+-    SERVER_START_REQ( set_cursor )
+-    {
+-        req->flags = 0;
+-        wine_server_call( req );
+-        if (reply->prev_count < 0) cursor = 0;
+-        else cursor = wine_server_ptr_handle( reply->prev_handle );
+-    }
+-    SERVER_END_REQ;
+-
+-    set_window_cursor( clip_window, cursor );
 +                       GrabModeAsync, GrabModeAsync, clip_window, None, CurrentTime );
 +        TRACE( "pointer grab result %d display %p\n", result, data->display );
 +        clipping_cursor = (result == GrabSuccess);
 +    }
++
++    /* The input helper has its own queue and no application cursor. Query
++     * the foreground input instead, including its ShowCursor count. Reading
++     * the helper's set_cursor reply would hide an unchanged game cursor. */
++    NtUserGetCursorInfo( &cursor_info );
++    set_window_cursor( clip_window, (cursor_info.flags & CURSOR_SHOWING) ? cursor_info.hCursor : 0 );
  
-     SERVER_START_REQ( set_cursor )
+     if (!clipping_cursor)
      {
-@@ -1374,7 +1378,7 @@ void X11DRV_SetCursor( HWND hwnd, HCURSOR handle )
+@@ -1374,7 +1373,7 @@ void X11DRV_SetCursor( HWND hwnd, HCURSOR handle )
          release_win_data( data );
      }
  
@@ -229,7 +258,7 @@ index 1ddd3027e88..1dafb975404 100644
  }
  
  /***********************************************************************
-@@ -1436,11 +1440,91 @@ BOOL X11DRV_GetCursorPos(LPPOINT pos)
+@@ -1436,11 +1435,91 @@ BOOL X11DRV_GetCursorPos(LPPOINT pos)
  /***********************************************************************
   *		ClipCursor (X11DRV.@)
   */
