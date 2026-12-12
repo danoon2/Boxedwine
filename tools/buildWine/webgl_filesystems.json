@@ -121,7 +121,7 @@
     "full-v60": {
       "filename": "TinyCore15Wine11.0.zip",
       "filesystem_version": "60",
-      "publication_directory": "26R2",
+      "publication_directory": "60",
       "direct_draw_renderer": null,
       "wine_renderer": null,
       "size": 216607579,
@@ -130,7 +130,7 @@
     "web-v60": {
       "filename": "TinyCore15Wine11.0-web.zip",
       "filesystem_version": "60",
-      "publication_directory": "26R2",
+      "publication_directory": "60",
       "direct_draw_renderer": null,
       "wine_renderer": null,
       "size": 96711506,

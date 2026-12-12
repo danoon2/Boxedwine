@@ -36,7 +36,7 @@ builds need a separate filesystem supplied as described below.
 
 The `latest` links move when a filesystem is published. For a reproducible
 build, use a numbered URL, such as
-[`/v2/59/TinyCore15Wine11.0.zip`](https://boxedwine.org/v2/59/TinyCore15Wine11.0.zip),
+[`/v2/60/TinyCore15Wine11.0.zip`](https://boxedwine.org/v2/60/TinyCore15Wine11.0.zip),
 and keep the engine and filesystem revisions compatible. The current release's
 [legacy catalog](https://boxedwine.org/v2/26R2/filesV2.xml) lists the filesystem
 URL and version used by the legacy launcher; native launchers have their own

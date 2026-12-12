@@ -79,9 +79,9 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog pins Wine 11.0 V60 at `/v2/26R2/`, reusing the
-unreleased application release directory. Both ZIPs and the hosted catalog are
-uploaded and verified; local archives and validation records are in
+The shared native UI catalog on master pins Wine 11.0 V60 at `/v2/60/`.
+Both hosted ZIPs match the validated release hashes. The 26R2 release keeps
+its separate `/v2/26R2/` downloads. Local archives and validation records are in
 `tmp/filesystem-v60-release`. Revision 60 fixes
 the disappearing captured cursor in RollerCoaster Tycoon Demo while preserving
 the installer-dialog and flood-fill fixes, initialized prefixes and separate
