@@ -15,14 +15,35 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 60 is hosted at `/v2/26R2/`, reusing the unreleased application release
+directory. Artifacts and receipts are in `tmp/filesystem-v60-release`. It corrects
+the existing X11 input-thread patch so capture uses the foreground application's
+cursor and visibility count. Both variants rebuild `winex11.so`; only that
+module, `version.txt` and `changes.txt` differ from revision 59. All other member
+bytes and ZIP metadata, including initialized prefixes and Wine update markers,
+are preserved. The full and web packages have matching native catalog,
+automation and web pins. The hosted `26R2/filesV2.xml` selects revision 60.
+Both profiles pin `publication_directory: 26R2` separately from their filesystem
+revision so generated build pages resolve the same downloads. Only the two ZIPs
+and catalog were uploaded; `/v2/latest` remains on revision 59.
+
+Both packages pass native cursor and input-queue probes, filesystem smoke tests,
+and RollerCoaster Tycoon Demo's menu/Forest Frontiers checks without loose driver
+overrides. Browser cursor checks pass in ST, MT, ST JIT and MT JIT, with a full-ZIP
+ST control as well. The revision 59 controls reproduce the cursor failure.
+Windows UI integration (61 checks), builder tests (136 checks), distribution
+resource tests and Java runner regressions pass. Source and build records are
+retained separately; broad worker automation and sustained play were not run.
+
 Revision 59 is published at `/v2/59/` with the installer dialog
 flash fixes. It rebuilds matching win32u, X11 and PostScript Unix modules for
 both variants and preserves revision 58's initialized prefixes, `wine.inf`
-timestamps, update markers, flood-fill fix and separate WebGL DLLs. The checked-in
-native catalog, automation pin and web defaults select `/v2/59/`. Use an engine
+timestamps, update markers, flood-fill fix and separate WebGL DLLs. It supplied
+the native catalog, automation pin and web defaults before the revision
+60 update. Use an engine
 with the accompanying Background=None mapping fix. The hosted legacy catalog
-and `/v2/latest` also select revision 59. Only the full and web ZIPs and hosted
-catalog were uploaded; source and build records remain local. Validation and
+and `/v2/latest` selected revision 59 at publication. Only the full and web ZIPs
+and hosted catalog were uploaded; source and build records remain local. Validation and
 publication receipts are in `tmp/filesystem-v59-release`.
 
 Revision 58 published the flood-fill color comparison fix from candidate 57,

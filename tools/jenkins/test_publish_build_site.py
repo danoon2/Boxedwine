@@ -296,7 +296,8 @@ class PublishWorkflowTests(unittest.TestCase):
             self.assertEqual(8, len(queries))
             self.assertIn('https://fixture.invalid/builds/demos/apps/images/game.png', contents)
             for query in queries:
-                self.assertEqual(['https://boxedwine.org/v2/' + profile['filesystem_version'] + '/'], query['rootBase'])
+                directory = profile.get('publication_directory', profile['filesystem_version'])
+                self.assertEqual(['https://boxedwine.org/v2/' + directory + '/'], query['rootBase'])
                 self.assertEqual(['TinyCore15Wine11.0-web.zip'], query['root'])
                 self.assertTrue(query['buildid'][0].startswith('bwgl-'))
                 if 'overlay' in query:

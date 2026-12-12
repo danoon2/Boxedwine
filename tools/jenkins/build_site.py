@@ -1169,14 +1169,14 @@ def published_demo_inputs(state_path, config_path, public_url, runners, *, root_
         raise ValueError("Exactly one web filesystem release is required")
     profile = profiles[0]
     filename = profile["filename"]
-    version = profile["filesystem_version"]
-    root_url = root_url or f"https://boxedwine.org/v2/{quote(version)}/{quote(filename)}"
+    directory = profile.get("publication_directory", profile["filesystem_version"])
+    root_url = root_url or f"https://boxedwine.org/v2/{quote(directory)}/{quote(filename)}"
     root_parts, public_parts = urlsplit(root_url), urlsplit(public_url)
     for parts in (root_parts, public_parts):
         if parts.scheme not in {"https", "http"} or not parts.netloc or parts.query or parts.fragment:
             raise ValueError("Published asset locations must be absolute HTTP(S) URLs without queries/fragments")
-    if unquote(root_parts.path).split('/')[-2:] != [version, filename]:
-        raise ValueError("Filesystem URL must name the pinned version directory and ZIP")
+    if unquote(root_parts.path).split('/')[-2:] != [directory, filename]:
+        raise ValueError("Filesystem URL must name the pinned publication directory and ZIP")
     root_base = site_relative_asset_url(root_url.rsplit('/', 1)[0] + '/', public_url)
     public_url = public_url.rstrip('/')
     archive_base = site_relative_asset_url(public_url + '/demos/apps/', public_url)
