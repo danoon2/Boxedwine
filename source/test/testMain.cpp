@@ -113,6 +113,7 @@ void testTerminationPinsThreadDuringLookup();
 void testSigsuspendWakeRetainsConditionsUnderThreadLock();
 void testThreadStartPublishesHandleBeforeEntry();
 void testNativeThreadAffinity();
+void testCpuCountConfiguration();
 void testOpenHandlePublicationLifetime();
 void testResolvedFileOpenAfterUnlink();
 void testCreateFileResolutionAndIdentity();
@@ -1207,6 +1208,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testTerminationPinsThreadDuringLookup, "Test termination pins thread during lookup", TEST_ENTRY_SERIAL},
     {testSigsuspendWakeRetainsConditionsUnderThreadLock, "Test sigsuspend wake retains conditions under thread lock", TEST_ENTRY_SERIAL},
     {testNativeThreadAffinity, "Test native thread CPU affinity", TEST_ENTRY_SERIAL},
+    {testCpuCountConfiguration, "Test CPU count cache across affinity changes", TEST_ENTRY_SERIAL},
     {testThreadStartPublishesHandleBeforeEntry, "Test thread start publishes handle before entry", TEST_ENTRY_SERIAL},
     {testOpenHandlePublicationLifetime, "Test open handle publication and destruction lifetime", TEST_ENTRY_SERIAL},
     {testResolvedFileOpenAfterUnlink, "Test resolved file open after unlink rejects replacement", TEST_ENTRY_SERIAL},

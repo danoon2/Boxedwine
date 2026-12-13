@@ -1495,8 +1495,8 @@ U32 KProcess::execve(KThread* thread, BString path, std::vector<BString>& args, 
         return -K_ENOEXEC;
     }
 #ifdef BOXEDWINE_MULTI_THREADED
-    if (KSystem::cpuAffinityCountForApp) {
-        Platform::setCpuAffinityForThread(thread, this->isSystemProcess()?0:KSystem::cpuAffinityCountForApp);
+    if (KSystem::getCpuAffinityCountForApp()) {
+        Platform::setCpuAffinityForThread(thread, this->isSystemProcess()?0:KSystem::getCpuAffinityCountForApp());
     }
 #endif    
     if (interpreter.length()) {

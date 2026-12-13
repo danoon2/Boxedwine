@@ -556,9 +556,9 @@ bool StartUpArgs::apply() {
     KSystem::init(this->disableLinearMemory);
     klog_fmt("BoxedWine build timestamp: %s %s", __DATE__, __TIME__);
 #ifdef BOXEDWINE_MULTI_THREADED
-    KSystem::cpuAffinityCountForApp = this->cpuAffinity;
-    if (KSystem::cpuAffinityCountForApp) {
-        klog_fmt("CPU Affinity set to %d", KSystem::cpuAffinityCountForApp);
+    KSystem::setCpuAffinityCountForApp(this->cpuAffinity);
+    if (KSystem::getCpuAffinityCountForApp()) {
+        klog_fmt("CPU Affinity set to %d", KSystem::getCpuAffinityCountForApp());
     }
 #endif
     KSystem::disableHideCursor = this->disableHideCursor;

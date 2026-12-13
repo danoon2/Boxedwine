@@ -104,8 +104,8 @@ S32 platformStartThread(KThread* thread, PlatformThreadFunction entry) {
     platformSetThreadDescription(thread);
 #endif
 #endif
-    if (!thread->process->isSystemProcess() && KSystem::cpuAffinityCountForApp) {
-        Platform::setCpuAffinityForThread(thread, KSystem::cpuAffinityCountForApp);
+    if (!thread->process->isSystemProcess() && KSystem::getCpuAffinityCountForApp()) {
+        Platform::setCpuAffinityForThread(thread, KSystem::getCpuAffinityCountForApp());
     }
 #if !defined(__EMSCRIPTEN__) && !defined(__TEST)
     // On Windows detach closes std::thread's native handle. Finish all setup
