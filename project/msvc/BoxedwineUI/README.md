@@ -79,13 +79,15 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog pins Wine 11.0 V60 at `/v2/26R2/`, reusing the
-unreleased application release directory. Both ZIPs and the hosted catalog are
-uploaded and verified; local archives and validation records are in
-`tmp/filesystem-v60-release`. Revision 60 fixes
-the disappearing captured cursor in RollerCoaster Tycoon Demo while preserving
-the installer-dialog and flood-fill fixes, initialized prefixes and separate
-WebGL DLLs. The package requires the accompanying
+The shared native UI catalog pins the locally prepared Wine 11.0 V61 candidate
+at `/v2/26R2/`, reusing the unreleased application release directory. Upload the
+two candidate ZIPs before activating the staged hosted catalog; revision 61 has
+not been published. Archives and validation records are in
+`tmp/filesystem-v61-release`. Revision 61 fixes Ski Resort Extreme disabling all
+audio when it queries DirectSound8; music still requires DirectMusic scripting
+support. It preserves revision 60's captured-cursor fix, the installer-dialog
+and flood-fill fixes, initialized prefixes and separate WebGL DLLs. The package
+requires the accompanying
 Boxedwine `Background=None` mapping fix as well as the X11 pointer-grab ownership
 fix in `51672e67e` or later. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,

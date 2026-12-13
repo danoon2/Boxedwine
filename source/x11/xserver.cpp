@@ -1234,9 +1234,14 @@ int XServer::unmapWindow(const DisplayDataPtr& data, const XWindowPtr& window) {
 }
 
 bool XServer::wantsRelativeMouse() {
-	if (!KSystem::forceRelativeMouse) return false;
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(grabbedMutex);
 	if (!isGrabbed) return false;
+	// DirectInput games such as Force Commander integrate raw motion into
+	// their own cursor. A bounded host pointer cannot supply further movement
+	// at an edge, even when the game's cursor has not reached that edge yet.
+	// Visible cursors and unconfined warp-based mouse look keep absolute input.
+	if (!KSystem::forceRelativeMouse &&
+		(!grabbedConfinedId || mouseCursorVisible || !mouseFocused)) return false;
 	DisplayDataPtr display = getDisplayDataById(grabbedDisplayId);
 	return display && root && (display->getInput2Mask(root->id) & XI_RawMotionMask);
 }
@@ -1350,7 +1355,7 @@ bool XServer::sendRelativeMouseMotion(S32 x, S32 y) {
 
 void XServer::mouseMove(S32 x, S32 y, bool relative, const CapturedMouse::HostPosition* host) {
 	if (relative) {
-		if (KSystem::forceRelativeMouse) sendRelativeMouseMotion(x, y);
+		if (wantsRelativeMouse()) sendRelativeMouseMotion(x, y);
 		// A grab can end after SDL queues a relative event. Never interpret
 		// that stale delta as an absolute position after returning to a menu.
 		return;

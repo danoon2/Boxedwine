@@ -150,6 +150,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_dmime_dsound8.patch",
+      "reason": "Return a DirectSound8-capable object from DirectMusic InitAudio so Ski Resort Extreme does not disable all audio"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_ddraw_extents.patch",
       "reason": "Measure legacy Direct3D object bounds so Force Commander can pick terrain and issue move orders above selected units"
     },

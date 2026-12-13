@@ -1,0 +1,42 @@
+From: Boxedwine project
+Subject: [PATCH] dmime: Create a DirectSound8 object for performance audio.
+
+InitAudio returns its automatically created sound object to callers. Native
+Windows lets callers query that object for IDirectSound8. DirectSoundCreate
+instead creates a legacy object that rejects the query with E_NOINTERFACE,
+so Ski Resort Extreme shuts down its entire audio subsystem after InitAudio.
+Use DirectSoundCreate8 while preserving the existing IDirectSound storage,
+cooperative level and caller-supplied object handling.
+
+Verified against native Windows with tools/testing/wine/dmusicInitAudioProbe.c.
+This fixes the game's audio initialization; its music separately requires
+DirectMusic scripting support that Wine's dmscript currently stubs out.
+
+---
+--- a/dlls/dmime/performance.c
++++ b/dlls/dmime/performance.c
+@@ -460,16 +460,16 @@
+
+ static HRESULT performance_init_dsound(struct performance *This, HWND hwnd)
+ {
+-    IDirectSound *dsound;
+-    HRESULT hr;
+-
+-    if (FAILED(hr = DirectSoundCreate(NULL, &dsound, NULL))) return hr;
++    IDirectSound8 *dsound;
++    HRESULT hr;
++
++    if (FAILED(hr = DirectSoundCreate8(NULL, &dsound, NULL))) return hr;
+
+     if (!hwnd) hwnd = GetForegroundWindow();
+-    hr = IDirectSound_SetCooperativeLevel(dsound, hwnd, DSSCL_PRIORITY);
+-
+-    if (SUCCEEDED(hr)) This->dsound = dsound;
+-    else IDirectSound_Release(dsound);
++    hr = IDirectSound8_SetCooperativeLevel(dsound, hwnd, DSSCL_PRIORITY);
++
++    if (SUCCEEDED(hr)) This->dsound = (IDirectSound *)dsound;
++    else IDirectSound8_Release(dsound);
+
+     return hr;
+ }
