@@ -1623,7 +1623,7 @@ final class LibraryStore: ObservableObject {
 
     private func launchSession(_ app: LibraryApp, zip: URL, installing: Bool, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
         guard canLaunch(app), apps.contains(app), let repository else { return }
-        if app.hasPendingWineSettings {
+        if app.needsWineConfiguration(installing: installing) {
             guard !importing else { return }
             let control = beginImport(name: app.name, runtime: true, transfer: .configuring)
             Task {
@@ -1634,11 +1634,12 @@ final class LibraryStore: ObservableObject {
                         configuration = WineConfiguration(executable: try RuntimeSession.executable())
                         wineConfiguration = configuration
                     }
-                    let ready = try await Task.detached { try repository.applyPendingWineSettings(app, runtime: zip, configuration: configuration, control: control) }.value
+                    let ready = try await Task.detached { try repository.applyPendingWineSettings(app, runtime: zip, configuration: configuration, control: control, installing: installing) }.value
                     apps = apps.map { $0.id == app.id ? ready : $0 }
                     finishImport()
                     if canEdit { launchSession(ready, zip: zip, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
                 } catch {
+                    if let refreshed = try? repository.load() { apps = refreshed }
                     finishImport()
                     if !(error is CancellationError) { reportLaunchFailure(app, error: error) }
                 }

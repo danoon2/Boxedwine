@@ -93,7 +93,7 @@ public static class LaunchArguments
     public static List<string> Build(LibraryRepository repository, LibraryApp app, string wine, bool installing = false, string? alternate = null, string? external = null, bool browseDisc = false, WineTool? tool = null)
     {
         repository.ValidateApp(app);
-        if (app.HasPendingSettings) throw new InvalidOperationException("Wine settings must be prepared before launching this app.");
+        if (app.NeedsWineConfiguration(installing)) throw new InvalidOperationException("Wine settings must be prepared before launching this app.");
         if (new[] { installing, alternate != null, external != null, tool != null }.Count(x => x) > 1) throw new InvalidOperationException("Choose one launch mode.");
         if (browseDisc && (!installing || app.InstallFromDisc != true)) throw new InvalidOperationException("Choose a disc installation to browse.");
         var wineTool = tool is { } selectedTool ? WineTools.Get(selectedTool) : null;

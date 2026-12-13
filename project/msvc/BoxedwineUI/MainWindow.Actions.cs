@@ -175,7 +175,7 @@ public partial class MainWindow
             var openGL = await OpenGLDrivers.Ensure(repository.DirectoryPath, implementation, emulator, token, progress);
             string latest = SafeFiles.Beneath(repository.AppDirectory(app), "Logs/latest.log");
             if (File.Exists(latest)) File.Move(latest, SafeFiles.Beneath(repository.AppDirectory(app), "Logs/previous.log"), true);
-            var configured = await new WineConfiguration(emulator, openGL).Apply(repository, app, wine, token, progress);
+            var configured = await new WineConfiguration(emulator, openGL).Apply(repository, app, wine, token, progress, installing);
             token.ThrowIfCancellationRequested();
             var arguments = LaunchArguments.Build(repository, configured, wine, installing, alternate, external, browseDisc, tool);
             return (App: configured, Wine: wine, Arguments: arguments, OpenGL: openGL);

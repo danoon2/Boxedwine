@@ -40,6 +40,34 @@ struct WindowsCompatibilityTests {
         return try f.repository.recoverApp(app.id, control: ImportControl())
     }
 
+    @Test func installerVersionSwitchesAreVerifiedCachedAndRetriedAfterFailure() throws {
+        let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
+        var app = try imported(f)
+        app.demoSettings = DemoSettings(windowsVersion: .winxp, installWindowsVersion: .win98)
+        try f.repository.save([app])
+        let calls = Calls()
+        let config = configuration { request, _ in calls.add(request); return request.version ?? "win10" }
+        for installing in [true, false, true, false] {
+            app = try f.repository.applyPendingWineSettings(app, runtime: f.wine, configuration: config, installing: installing)
+            let expected: WindowsVersion = installing ? .win98 : .winxp
+            #expect(app.configuredWindowsVersion == expected && app.preferredWindowsVersion == .winxp)
+            #expect(calls.values.last?.version == expected.rawValue)
+            #expect(try f.repository.loadDocument().version == 14)
+            let count = calls.values.count
+            _ = try f.repository.applyPendingWineSettings(app, runtime: f.wine, configuration: config, installing: installing)
+            #expect(calls.values.count == count)
+        }
+        #expect(throws: (any Error).self) {
+            try f.repository.applyPendingWineSettings(app, runtime: f.wine, configuration: configuration { _, _ in "winxp" }, installing: true)
+        }
+        let pending = try #require(try f.repository.load().first)
+        #expect(pending.configuredWindowsVersion == nil && pending.preferredWindowsVersion == .winxp)
+        #expect(pending.needsWineConfiguration(installing: true) && pending.needsWineConfiguration(installing: false))
+        #expect(throws: (any Error).self) { try LaunchRequest(app: pending, repository: f.repository, wineZip: f.wine).arguments() }
+        let ready = try f.repository.applyPendingWineSettings(pending, runtime: f.wine, configuration: config)
+        #expect(ready.configuredWindowsVersion == .winxp)
+    }
+
     @Test(arguments: [0, 1, 2]) func manualImportsCannotLaunchUntilWinecfgVerifiesTheVersion(kind: Int) throws {
         let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
         let app: LibraryApp

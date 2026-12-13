@@ -154,7 +154,7 @@ private final class CatalogParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
         switch stack.count {
         case 0:
-            guard name == "XML", !rootSeen, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"].contains(attributes["schemaVersion"] ?? ""),
+            guard name == "XML", !rootSeen, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"].contains(attributes["schemaVersion"] ?? ""),
                   Set(attributes.keys) == ["schemaVersion", "release"], let version = attributes["release"],
                   !version.isEmpty, version.utf8.count <= 128 else { fail(parser, "Unsupported catalog version."); return }
             rootSeen = true; release = version
@@ -163,6 +163,7 @@ private final class CatalogParser: NSObject, XMLParserDelegate {
             guard name == "Demo", attributes.isEmpty, demos.count < 256 else { fail(parser, "Expected a Demo entry."); return }
             fields = [:]
         case 2:
+            if name == "InstallWindowsVersion" && schema < 11 { fail(parser, "InstallWindowsVersion requires schema 11."); return }
             guard (allowed.contains(name) || (allowExternal || schema >= 10) && name == "CDROMImages" || schema >= 10 && name == "LegacyJavaFonts" || schema >= 2 && DemoSettings.catalogFields.contains(name) || schema >= 4 && name == "Glide" || schema >= 5 && name == "CNCDDrawRenderer" || schema >= 6 && name == "CNCDDrawUncapped" || schema >= 7 && name == "CNCDDrawFakeMode" || schema >= 8 && name == "WineDllOverrides" || schema >= 9 && name == "AppArguments"), attributes.isEmpty, fields[name] == nil else { fail(parser, "Unknown or duplicate recipe field: \(name)."); return }
             fields[name] = ""
         default: fail(parser, "Nested recipe fields are unsupported."); return
@@ -223,6 +224,7 @@ private final class CatalogParser: NSObject, XMLParserDelegate {
             glide = choice
         }
         let settings = try DemoSettings.parse(fields)
+        guard settings?.installWindowsVersion == nil || type != .portableZip else { throw DemoError.catalog("InstallWindowsVersion requires an installer.") }
         var cncRenderer: Demo.CNCDDrawRenderer?
         if fields["CNCDDrawRenderer"] != nil {
             guard let choice = Demo.CNCDDrawRenderer(rawValue: field("CNCDDrawRenderer")), settings?.cncDDraw == true else {
@@ -273,6 +275,7 @@ private final class CatalogParser: NSObject, XMLParserDelegate {
 struct DemoSettings: Codable, Equatable, Sendable {
     enum Windows: String, Codable, Sendable { case win98, winxp }
     var windowsVersion: Windows?
+    var installWindowsVersion: Windows?
     var gdi: Bool?
     var resolution: String?
     var installResolution: String?
@@ -284,7 +287,7 @@ struct DemoSettings: Codable, Equatable, Sendable {
     var disableHideCursor: Bool?
     var forceRelativeMouse: Bool?
 
-    static let catalogFields: Set<String> = ["WindowsVersion", "GDIRenderer", "Resolution", "InstallResolution", "BitsPerPixel", "CPUCount", "NativeOpenGL", "UseEGL", "CNCDDraw", "DisableHideCursor", "ForceRelativeMouse"]
+    static let catalogFields: Set<String> = ["WindowsVersion", "InstallWindowsVersion", "GDIRenderer", "Resolution", "InstallResolution", "BitsPerPixel", "CPUCount", "NativeOpenGL", "UseEGL", "CNCDDraw", "DisableHideCursor", "ForceRelativeMouse"]
     static func parse(_ fields: [String: String]) throws -> DemoSettings? {
         guard !catalogFields.isDisjoint(with: fields.keys) else { return nil }
         func value(_ key: String) -> String? { fields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -302,6 +305,10 @@ struct DemoSettings: Codable, Equatable, Sendable {
         if let version = value("WindowsVersion") {
             guard let windows = Windows(rawValue: version) else { throw DemoError.catalog("Unsupported Windows version.") }
             result.windowsVersion = windows
+        }
+        if let version = value("InstallWindowsVersion") {
+            guard let windows = Windows(rawValue: version) else { throw DemoError.catalog("Unsupported installer Windows version.") }
+            result.installWindowsVersion = windows
         }
         result.gdi = try boolean("GDIRenderer")
         result.resolution = value("Resolution")

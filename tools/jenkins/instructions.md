@@ -152,22 +152,48 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation97.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation97.zip` from `/automation` on that
+The current app archive is `automation98.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation98.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 the filesystem61 candidate pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
 Revision 61 is prepared locally and has not been uploaded. Publish both candidate
 ZIPs before using the new pins and publishing the staged `26R2/filesV2.xml`.
 The paths reuse the unreleased application release directory. Artifacts and
-validation are in `tmp/filesystem-v61-release`. The automation97 app archive is
-unchanged. The candidate fixes DirectMusic's DirectSound8 interface handoff;
+validation are in `tmp/filesystem-v61-release`. Automation98 changes only the
+System Shock 2 installer recording and provenance. The filesystem candidate
+fixes DirectMusic's DirectSound8 interface handoff;
 Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
 are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
 website remain on revision 58. The existing local website selects revision 59's web
 variant with the matching engine fix.
+Automation98 installs System Shock 2's Indeo codec and checks the dialogs that
+the earlier recording skipped. Its clean Windows Win32 and x64 qualification
+includes successful codec installation and registration, all existing gameplay
+checks through the 3D training scene, and normal shutdown. The installer uses
+Windows 98, then switches to XP for gameplay with the existing audio workarounds.
+The base installer and all four native profiles are updated; gameplay recordings,
+original game files and other apps are unchanged. Browser, Linux x64, macOS and
+Windows ARM64 have not been rerun for this change. Windows evidence is retained in
+`tmp/system-shock-indeo/qualification.json` and the archive's
+`automation/provenance/release98.json`.
+
+The later Linux ARM64 run on `james@192.168.48.193` used hardware Asahi OpenGL
+on an Apple M1, filesystem61 and the unchanged `native-asahi` recordings.
+With the owned-dialog fix, installation passed, but gameplay stopped with
+`InvalidImmediate: ushr v16.4h, v16.4h, 0`. The ARM64 JIT now leaves the destination
+unchanged for zero-count MMX/SSE immediate right shifts. Both new regression
+cases fail before that fix and pass after it; all 916 ARM64 unit tests pass in
+fast mode. A fresh full automation run then passed all three phases with exit
+code 111, installed and registered Indeo, matched all eight gameplay checkpoints,
+and exited normally in 231 seconds without retries. Host sound was disabled.
+Evidence for the initial failure and fixed run is in
+`tmp/system-shock-indeo/arm-results/validation.json` and
+`tmp/system-shock-indeo/arm-fixed-results/validation.json`. This later qualification
+does not change the immutable automation98 archive or its embedded provenance.
+
 Automation97 adds a qualified `webgl-asahi` browser profile for 3DMark03 on
 Linux ARM64. Its Wings and Nature references come from the Asahi renderer;
 the actions, comparison regions, thresholds and other profiles are unchanged.

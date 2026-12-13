@@ -41,6 +41,7 @@ struct LibraryApp: Codable, Identifiable, Equatable, Sendable {
     var demoSettings: DemoSettings?
     var windowsVersion: WindowsVersion?
     var windowsVersionPending: Bool?
+    var configuredWindowsVersion: WindowsVersion?
     var openGLBackend: WineOpenGLBackend?
     var openGLBackendPending: Bool?
     var wineRenderer: WineRenderer?
@@ -74,13 +75,14 @@ struct LibraryDocument: Codable, Sendable {
         if (apps + removedApps.map(\.app)).contains(where: \.hasWineRendererPreference) { version = 11 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.customIconPNG != nil }) { version = 12 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.builtInProgram != nil }) { version = 13 }
+        if (apps + removedApps.map(\.app)).contains(where: { $0.demoSettings?.installWindowsVersion != nil }) { version = 14 }
     }
 
     private enum CodingKeys: String, CodingKey { case version, apps, removedApps }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
-        guard (1...13).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...14).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         apps = try values.decode([LibraryApp].self, forKey: .apps)
         removedApps = version == 1 ? [] : try values.decode([RemovedApp].self, forKey: .removedApps)
     }
@@ -589,7 +591,7 @@ struct LaunchRequest: Sendable {
     var tool: WineTool?
 
     func arguments() throws -> [String] {
-        guard !app.hasPendingWineSettings else { throw WindowsCompatibilityError.pending }
+        guard !app.needsWineConfiguration(installing: installing) else { throw WindowsCompatibilityError.pending }
         guard [installing, alternateExecutable != nil, externalProgram != nil, tool != nil].filter({ $0 }).count <= 1 else { throw LibraryError.invalidPath }
         if let externalProgram {
             guard !installing, alternateExecutable == nil else { throw LibraryError.invalidPath }

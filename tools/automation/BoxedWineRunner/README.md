@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation97.zip`: 57 native app recordings plus the
+The current bundle is `automation98.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -55,8 +55,21 @@ the qualified 3DMark03 `webgl-asahi` browser profile for Linux ARM64, with exact
 Wings and Nature renderer references. Its ST and JIT recordings pass; a separate
 intermittent ST startup stall remains unresolved.
 The bundle retains automation96's runner and filesystem pin at revision 58.
-Jenkins downloads Wine filesystem revision 59 from boxedwine.org independently
-of this asset bundle.
+Automation98 changes System Shock 2's installer recording to install Indeo
+instead of skipping it. It checks the codec welcome, license, component and
+browser-plugin dialogs, the successful installation message, and the final
+installer page. Setup exits normally; the old cancel/resume sequence is removed.
+The base recording and all four native profiles use this flow. Clean Windows
+Win32 and x64 runs passed with the owned-dialog stacking fix, including all eight
+unchanged gameplay checkpoints through the 3D training scene. Both roots contained
+the installed and registered `ir50_32.dll`. Linux ARM64/Asahi also passed a clean
+run after fixing zero-count MMX/SSE immediate right shifts in the ARM64 JIT;
+the original engine passed installation but failed at gameplay startup.
+The recordings are unchanged. Other platforms have not been rerun for this
+change. Windows 98 installation, XP gameplay and the audio arguments are retained.
+Windows qualification is recorded in `automation/provenance/release98.json`;
+the later ARM64 evidence is in `tmp/system-shock-indeo/arm-fixed-results/validation.json`.
+Jenkins uses the checkout's Wine filesystem pin independently of this asset bundle.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 

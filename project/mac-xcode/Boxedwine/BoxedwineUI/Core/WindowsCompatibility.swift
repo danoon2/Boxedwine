@@ -71,6 +71,16 @@ extension LibraryApp {
     }
     var hasOpenGLBackendPreference: Bool { openGLBackend != nil || openGLBackendPending != nil }
     var hasPendingWineSettings: Bool { windowsVersionPending == true || openGLBackendPending == true || wineRendererPending == true }
+    func launchWindowsVersion(installing: Bool) -> WindowsVersion {
+        if installing, let version = demoSettings?.installWindowsVersion { return WindowsVersion(rawValue: version.rawValue)! }
+        return preferredWindowsVersion
+    }
+    func needsWindowsConfiguration(installing: Bool) -> Bool {
+        windowsVersionPending == true || demoSettings?.installWindowsVersion != nil && configuredWindowsVersion != launchWindowsVersion(installing: installing)
+    }
+    func needsWineConfiguration(installing: Bool) -> Bool {
+        hasPendingWineSettings || needsWindowsConfiguration(installing: installing)
+    }
     mutating func chooseOpenGLBackend(_ backend: WineOpenGLBackend) {
         guard backend != preferredOpenGLBackend else { return }
         openGLBackend = backend
@@ -111,8 +121,11 @@ extension LibraryRepository {
     /// read-back verification and runtime shutdown. Failure/cancellation keeps it
     /// set, so an idempotent retry must succeed before an installer or app starts.
     func applyPendingWineSettings(_ app: LibraryApp, runtime: URL, configuration: WineConfiguration,
-                                    control: ImportControl = ImportControl()) throws -> LibraryApp {
-        guard app.hasPendingWineSettings else { return app }
+                                    control: ImportControl = ImportControl(), installing: Bool = false) throws -> LibraryApp {
+        guard app.needsWineConfiguration(installing: installing) else { return app }
+        var app = app
+        let configureVersion = app.needsWindowsConfiguration(installing: installing)
+        let requestedVersion = app.launchWindowsVersion(installing: installing)
         try control.checkCancellation()
         guard try load().contains(app), app.windowsVersionPending != true || app.windowsVersion != nil,
               app.openGLBackendPending != true || app.openGLBackend != nil,
@@ -142,9 +155,18 @@ extension LibraryRepository {
             }
         }
         let log = appDirectory(app).appendingPathComponent("Logs/latest.log")
-        if app.windowsVersionPending == true {
-            let version = try app.preferredWindowsVersion == .wineDefault
-                ? configuration.defaultVersion(for: package, log: log, control: control) : app.preferredWindowsVersion.rawValue
+        if configureVersion {
+            if app.demoSettings?.installWindowsVersion != nil {
+                // Persist the invalidation before Wine can change the registry, so a
+                // failed switch cannot leave either launch trusting an old version.
+                var document = try loadDocument()
+                guard let index = document.apps.firstIndex(of: app) else { throw WindowsCompatibilityError.changed }
+                app.configuredWindowsVersion = nil
+                document.apps[index] = app
+                try save(document.apps, removedApps: document.removedApps)
+            }
+            let version = try requestedVersion == .wineDefault
+                ? configuration.defaultVersion(for: package, log: log, control: control) : requestedVersion.rawValue
             guard try load().contains(app) else { throw WindowsCompatibilityError.changed }
             try configuration.apply(version, root: root(for: app), package: package, log: log, control: control)
         }
@@ -163,6 +185,7 @@ extension LibraryRepository {
         ready.windowsVersionPending = nil
         ready.openGLBackendPending = nil
         ready.wineRendererPending = nil
+        if configureVersion && app.demoSettings?.installWindowsVersion != nil { ready.configuredWindowsVersion = requestedVersion }
         document.apps[index] = ready
         try save(document.apps, removedApps: document.removedApps)
         return ready

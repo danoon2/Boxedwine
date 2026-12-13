@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from .files import beneath, delete_tree, no_links
-from .library import DRIVE_C, WINDOWS, built_in, check_installer, preference
+from .library import DRIVE_C, WINDOWS, built_in, check_installer, preference, launch_windows_version, needs_windows_configuration
 from .cdrom import launch_options
 from .shared_files import directory as shared_directory
 
@@ -148,7 +148,7 @@ WINE_TOOLS = {
 
 def build_arguments(library, app, wine, installing=False, alternate=None, external=None, tool=None):
     library.validate_app(app)
-    if any(app.get(f + 'Pending') for f in ('windowsVersion', 'wineRenderer', 'openGLBackend')):
+    if needs_windows_configuration(app, installing) or any(app.get(f + 'Pending') for f in ('wineRenderer', 'openGLBackend')):
         raise ValueError('Wine settings must be prepared before launching this app.')
     if sum((installing, alternate is not None, external is not None, tool is not None)) > 1:
         raise ValueError('Choose one launch mode.')
@@ -432,16 +432,24 @@ def run_configuration(emulator, root, wine, log, kind, value, jobs, work):
         delete_tree(directory, jobs)
 
 
-def apply_configuration(emulator, library, app, wine, work):
+def apply_configuration(emulator, library, app, wine, work, installing=False):
     fields = [('windowsVersion', 'version'), ('wineRenderer', 'renderer'), ('openGLBackend', 'backend')]
-    if not any(app.get(field + 'Pending') for field, _ in fields):
+    configure_version = needs_windows_configuration(app, installing)
+    requested_version = launch_windows_version(app, installing)
+    if not configure_version and not any(app.get(field + 'Pending') for field, _ in fields):
         return app
+    if configure_version and (app.get('demoSettings') or {}).get('installWindowsVersion'):
+        # Invalidate before Wine writes anything: a cancelled switch must not
+        # leave either launch trusting the previous version.
+        app = copy.deepcopy(app)
+        app.pop('configuredWindowsVersion', None)
+        library.update(app)
     jobs = beneath(library.directory, 'ConfigurationJobs')
     log = beneath(library.path(app), 'Logs/latest.log')
     for field, kind in fields:
-        if not app.get(field + 'Pending'):
+        if not (configure_version if kind == 'version' else app.get(field + 'Pending')):
             continue
-        expected = preference(app, field)
+        expected = requested_version if kind == 'version' else preference(app, field)
         work.report('Applying and checking Wine settings…')
         if kind == 'version' and expected == 'wineDefault':
             scratch = beneath(jobs, 'default-' + uuid.uuid4().hex)
@@ -454,6 +462,8 @@ def apply_configuration(emulator, library, app, wine, work):
             raise ValueError('Wine reported different settings. Your app has not been started.')
     work.check()
     ready = copy.deepcopy(app)
+    if configure_version and (app.get('demoSettings') or {}).get('installWindowsVersion'):
+        ready['configuredWindowsVersion'] = requested_version
     for field, _ in fields:
         ready.pop(field + 'Pending', None)
     library.update(ready)
@@ -530,5 +540,6 @@ def refresh_configuration(emulator, library, app, wine, work):
     if not observed:
         ready.pop('wineConfigurationCustom', None)
     ready.pop('wineConfigurationRefreshPending', None)
+    ready.pop('configuredWindowsVersion', None)  # A Wine tool can change the active version.
     library.update(ready)
     return ready

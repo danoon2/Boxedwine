@@ -50,6 +50,7 @@ public sealed class LibraryApp
     public DemoSettings? DemoSettings { get; set; }
     public string? WindowsVersion { get; set; }
     public bool? WindowsVersionPending { get; set; }
+    public string? ConfiguredWindowsVersion { get; set; }
     public string? OpenGLBackend { get; set; }
     public bool? OpenGLBackendPending { get; set; }
     public string? WineRenderer { get; set; }
@@ -63,6 +64,10 @@ public sealed class LibraryApp
     [JsonIgnore] public string PreferredRenderer => WineRenderer ?? (DemoSettings?.Gdi is bool gdi ? gdi ? "gdi" : "openGL" : "wineDefault");
     [JsonIgnore] public string PreferredWindowsOpenGL => WindowsOpenGL ?? (DemoSettings?.NativeOpenGL == true ? "native" : "default");
     [JsonIgnore] public bool HasPendingSettings => WindowsVersionPending == true || OpenGLBackendPending == true || WineRendererPending == true;
+    public string LaunchWindowsVersion(bool installing) => installing ? DemoSettings?.InstallWindowsVersion ?? PreferredWindows : PreferredWindows;
+    public bool NeedsWindowsConfiguration(bool installing) => WindowsVersionPending == true ||
+        DemoSettings?.InstallWindowsVersion != null && ConfiguredWindowsVersion != LaunchWindowsVersion(installing);
+    public bool NeedsWineConfiguration(bool installing) => HasPendingSettings || NeedsWindowsConfiguration(installing);
     public void ChooseWindows(string value) { if (value != PreferredWindows) { WindowsVersion = value; WindowsVersionPending = true; } }
     public void ChooseBackend(string value) { if (value != PreferredBackend) { OpenGLBackend = value; OpenGLBackendPending = true; } }
     public void ChooseRenderer(string value) { if (value != PreferredRenderer) { WineRenderer = value; WineRendererPending = true; } }
@@ -85,6 +90,7 @@ public sealed record DemoOrigin(string Id, string CatalogRelease, string Package
 public sealed class DemoSettings
 {
     public string? WindowsVersion { get; set; }
+    public string? InstallWindowsVersion { get; set; }
     public bool? Gdi { get; set; }
     public string? Resolution { get; set; }
     public string? InstallResolution { get; set; }

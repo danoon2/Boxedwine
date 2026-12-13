@@ -7,6 +7,16 @@ import Testing
 @testable import BoxedwineLibrary
 
 struct DemoTests {
+    @Test func installerWindowsVersionRequiresSchema11() throws {
+        let xml = "<XML schemaVersion=\"11\" release=\"test\"><Demo><ID>sample</ID><Name>Test</Name><FileSHA256>" + String(repeating: "a", count: 64) + "</FileSHA256><ShortcutExe>game.exe</ShortcutExe><FileURL>https://boxedwine.org/demo.zip</FileURL><FileSizeBytes>5</FileSizeBytes><InstallType>Installer</InstallType><InstallExe>setup.exe</InstallExe><WineVersion>11.0</WineVersion><WindowsVersion>winxp</WindowsVersion><InstallWindowsVersion>win98</InstallWindowsVersion></Demo></XML>"
+        let demo = try #require(DemoCatalog.load(Data(xml.utf8)).demos.first)
+        #expect(demo.settings?.windowsVersion == .winxp && demo.settings?.installWindowsVersion == .win98)
+        for invalid in [xml.replacingOccurrences(of: "schemaVersion=\"11\"", with: "schemaVersion=\"10\""),
+                        xml.replacingOccurrences(of: "<InstallWindowsVersion>win98", with: "<InstallWindowsVersion>invalid"),
+                        xml.replacingOccurrences(of: "<InstallType>Installer", with: "<InstallType>Zip")] {
+            #expect(throws: (any Error).self) { try DemoCatalog.load(Data(invalid.utf8)) }
+        }
+    }
     @Test func pinnedDiscCatalogAndLegacyJavaFontsRequireSchema10() throws {
         let xml = "<XML schemaVersion=\"10\" release=\"test\"><Demo><ID>rosetta</ID><Name>Rosetta</Name><FileSHA256>" + String(repeating: "a", count: 64) + "</FileSHA256><ShortcutExe>Rosetta Stone DEMO.exe</ShortcutExe><FileURL>https://boxedwine.org/demo.zip</FileURL><FileSizeBytes>5</FileSizeBytes><InstallType>Disc</InstallType><CDROMImages>Rosetta Stone Demo.iso</CDROMImages><WineVersion>11.0</WineVersion><LegacyJavaFonts>true</LegacyJavaFonts></Demo></XML>"
         let demo = try #require(DemoCatalog.load(Data(xml.utf8)).demos.first)
@@ -118,7 +128,7 @@ struct DemoTests {
 
     @Test func catalogRejectsUnpinnedOrUnsupportedRecipes() throws {
         let xml = DemoCatalogFixture.xml
-        for altered in [xml.replacingOccurrences(of: "schemaVersion=\"7\"", with: "schemaVersion=\"11\""),
+        for altered in [xml.replacingOccurrences(of: "schemaVersion=\"7\"", with: "schemaVersion=\"12\""),
                         xml.replacingOccurrences(of: "schemaVersion=\"7\"", with: "schemaVersion=\"6\""),
                         xml.replacingOccurrences(of: "schemaVersion=\"7\"", with: "schemaVersion=\"5\""),
                         xml.replacingOccurrences(of: "schemaVersion=\"7\"", with: "schemaVersion=\"4\""),

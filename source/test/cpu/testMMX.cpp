@@ -492,6 +492,11 @@ void testMmxUnpackPackCompare_0x360_0x361_0x362_0x363_0x364_0x365_0x366_0x367_0x
 
 void testMmxShiftImm_0x371_0x372_0x373() {
     const MmxImmCase cases[] = {
+        {0x71, 2, 0x0102f007f2345678ULL, 0, 0x0102f007f2345678ULL, "mmx psrlw imm 0"},
+        {0x71, 4, 0xf102f007f2345678ULL, 0, 0xf102f007f2345678ULL, "mmx psraw imm 0"},
+        {0x72, 2, 0x0102f007f2345678ULL, 0, 0x0102f007f2345678ULL, "mmx psrld imm 0"},
+        {0x72, 4, 0xf102f00772345678ULL, 0, 0xf102f00772345678ULL, "mmx psrad imm 0"},
+        {0x73, 2, 0xf102f007f2345678ULL, 0, 0xf102f007f2345678ULL, "mmx psrlq imm 0"},
         {0x71, 2, 0x0102f007f2345678ULL, 1, 0x00817803791a2b3cULL, "mmx psrlw imm 1"},
         {0x71, 2, 0x0102f007f2345678ULL, 8, 0x000100f000f20056ULL, "mmx psrlw imm byte"},
         {0x71, 4, 0xf102f007f2345678ULL, 1, 0xf881f803f91a2b3cULL, "mmx psraw imm 1"},

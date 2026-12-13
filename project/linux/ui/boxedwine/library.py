@@ -54,6 +54,17 @@ def resolution(value):
     if not isinstance(value, str) or not re.fullmatch(r'[1-9]\d{2,3}x[1-9]\d{2,3}', value) or not all(320 <= int(x) <= 8192 for x in value.split('x')):
         raise ValueError('Use a resolution from 320x320 to 8192x8192.')
 
+
+def launch_windows_version(app, installing=False):
+    installer = (app.get('demoSettings') or {}).get('installWindowsVersion')
+    return installer if installing and installer else preference(app, 'windowsVersion')
+
+
+def needs_windows_configuration(app, installing=False):
+    return bool(app.get('windowsVersionPending') or
+                (app.get('demoSettings') or {}).get('installWindowsVersion') and
+                app.get('configuredWindowsVersion') != launch_windows_version(app, installing))
+
 def validate_reference(wine):
     if (not re.fullmatch('[a-f0-9]{64}', wine['sha256']) or not 0 < wine['bytes'] <= 4 * 1024**3 or
         not re.fullmatch(r'\d{1,3}\.\d{1,3}(?:[.\-][A-Za-z0-9]+)*', wine['wineVersion']) or int(wine['filesystemVersion']) < 1):
@@ -162,6 +173,8 @@ class Library:
             if preference(app, field) not in choices or (app.get(field + 'Pending') and not app.get(field)):
                 raise ValueError('Invalid Wine configuration setting.')
         observed = app.get('wineConfigurationCustom', {})
+        if app.get('configuredWindowsVersion') is not None and app['configuredWindowsVersion'] not in WINDOWS:
+            raise ValueError('Unknown configured Windows version.')
         if (not isinstance(observed, dict) or any(k not in ('windowsVersion', 'wineRenderer', 'openGLBackend') or
                 not isinstance(v, str) or not 0 < len(v) <= 512 for k, v in observed.items()) or
                 not isinstance(app.get('wineConfigurationRefreshPending', False), bool)):
@@ -173,6 +186,8 @@ class Library:
             if len(png) > 4 * 1024**2 or not png.startswith(b'\x89PNG\r\n\x1a\n'):
                 raise ValueError('The app icon must be a PNG of at most 4 MB.')
         demo = app.get('demoSettings') or {}
+        if demo.get('installWindowsVersion') not in (None, 'win98', 'winxp'):
+            raise ValueError('Unknown installer Windows version.')
         for field in ('resolution', 'installResolution'):
             if demo.get(field):
                 resolution(demo[field])
@@ -180,7 +195,7 @@ class Library:
             raise ValueError('Invalid demo display or CPU setting.')
 
     def validate(self, document):
-        if not 1 <= document['version'] <= 13 or not isinstance(document['apps'], list) or not isinstance(document.get('removedApps', []), list):
+        if not 1 <= document['version'] <= 14 or not isinstance(document['apps'], list) or not isinstance(document.get('removedApps', []), list):
             raise ValueError('Unsupported or incomplete library format. Your files were kept.')
         seen = set()
         for app in document['apps'] + [r['app'] for r in document.get('removedApps', [])]:
@@ -204,7 +219,8 @@ class Library:
             path = self.directory / 'library.json'
             if path.exists():
                 atomic_json(self.directory / 'library-previous.json', self.load())
-            document['version'] = 13
+            document['version'] = 14 if any((a.get('demoSettings') or {}).get('installWindowsVersion') for a in
+                                          document['apps'] + [r['app'] for r in document.get('removedApps', [])]) else 13
             atomic_json(path, document)
 
     def update(self, app):

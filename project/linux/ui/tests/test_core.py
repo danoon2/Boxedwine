@@ -36,6 +36,44 @@ def wine_fixture(path):
 
 
 class CoreTests(unittest.TestCase):
+    def test_installer_windows_version_switches_and_failed_retry(self):
+        app = self.portable()
+        app.update(windowsVersion='winxp', demoSettings={'windowsVersion': 'winxp', 'installWindowsVersion': 'win98'})
+        self.library.update(app)
+        wine = self.library.wine_path(app)
+        for installing, expected in [(True, 'win98'), (False, 'winxp'), (True, 'win98'), (False, 'winxp')]:
+            with patch('boxedwine.runtime.run_configuration', return_value=expected) as run:
+                app = apply_configuration('/fake', self.library, app, wine, Work(), installing=installing)
+                self.assertEqual(run.call_args.args[5], expected)
+            self.assertEqual(app['configuredWindowsVersion'], expected)
+            self.assertEqual(app['windowsVersion'], 'winxp')
+            self.assertEqual(self.library.load()['version'], 14)
+            with patch('boxedwine.runtime.run_configuration') as run:
+                self.assertIs(apply_configuration('/fake', self.library, app, wine, Work(), installing=installing), app)
+                run.assert_not_called()
+        with patch('boxedwine.runtime.run_configuration', return_value='winxp'):
+            with self.assertRaises(ValueError):
+                apply_configuration('/fake', self.library, app, wine, Work(), installing=True)
+        pending = self.library.load()['apps'][0]
+        self.assertNotIn('configuredWindowsVersion', pending)
+        with self.assertRaises(ValueError): build_arguments(self.library, pending, wine)
+        with patch('boxedwine.runtime.run_configuration', return_value='winxp') as run:
+            ready = apply_configuration('/fake', self.library, pending, wine, Work())
+            run.assert_called_once()
+        self.assertEqual(ready['configuredWindowsVersion'], 'winxp')
+
+    def test_installer_windows_version_recipe_requires_schema_11(self):
+        xml = ('<XML schemaVersion="11" release="test"><Demo><ID>sample</ID><Name>Test</Name>'
+               '<FileSHA256>' + 'a' * 64 + '</FileSHA256><ShortcutExe>game.exe</ShortcutExe>'
+               '<FileURL>https://boxedwine.org/demo.zip</FileURL><FileSizeBytes>5</FileSizeBytes>'
+               '<InstallType>Installer</InstallType><InstallExe>setup.exe</InstallExe><WineVersion>11.0</WineVersion>'
+               '<WindowsVersion>winxp</WindowsVersion><InstallWindowsVersion>win98</InstallWindowsVersion></Demo></XML>')
+        self.assertEqual(load_catalog(xml.encode())[0]['settings']['installWindowsVersion'], 'win98')
+        for invalid in [xml.replace('schemaVersion="11"', 'schemaVersion="10"'),
+                        xml.replace('<InstallWindowsVersion>win98', '<InstallWindowsVersion>invalid'),
+                        xml.replace('<InstallType>Installer', '<InstallType>Zip')]:
+            with self.assertRaises(ValueError): load_catalog(invalid.encode())
+
     def test_pinned_disc_catalog_and_legacy_java_fonts(self):
         xml = ('<XML schemaVersion="10" release="test"><Demo><ID>rosetta</ID><Name>Rosetta</Name>'
                '<FileSHA256>' + 'a' * 64 + '</FileSHA256><ShortcutExe>Rosetta Stone DEMO.exe</ShortcutExe>'
@@ -627,7 +665,7 @@ class ParsingTests(unittest.TestCase):
         for value in ['bare&#13;return', 'é' * 4097, '\n'.join(['arg'] * 257), '\n'.join(['x' * 8192] * 9)]:
             with self.assertRaises(ValueError):
                 parse(xml.replace('FIELDS', '<AppArguments>' + value + '</AppArguments>'))
-        for invalid in [xml.replace('FIELDS', fields + fields), xml.replace('FIELDS', '').replace('schemaVersion="9"', 'schemaVersion="11"')]:
+        for invalid in [xml.replace('FIELDS', fields + fields), xml.replace('FIELDS', '').replace('schemaVersion="9"', 'schemaVersion="12"')]:
             with self.assertRaises(ValueError):
                 parse(invalid)
 

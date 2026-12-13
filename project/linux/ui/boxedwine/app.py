@@ -980,7 +980,7 @@ class Window(Adw.ApplicationWindow):
             if app.get('savedWineVersion') and reference['wineVersion'] != app['savedWineVersion']:
                 raise ValueError('This app’s saved Wine version differs from its package. Its files were kept.')
             prepared = refresh_configuration(self.emulator, self.library, app, wine, work) if app.get('wineConfigurationRefreshPending') else app
-            prepared = apply_configuration(self.emulator, self.library, prepared, wine, work)
+            prepared = apply_configuration(self.emulator, self.library, prepared, wine, work, installing=installing)
             arguments = build_arguments(self.library, prepared, wine, installing, alternate, external, tool)
             return prepared, wine, arguments
         def ready(result):
