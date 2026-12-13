@@ -582,7 +582,7 @@ void XServer::draw(bool drawNow) {
 		root->iterateMappedChildrenBackToFront([](const XWindowPtr& child) {
 			if (child->c_class == InputOutput) child->draw();
 			return true;
-		}, true);
+		});
 		screen->present();
 	});	
 }

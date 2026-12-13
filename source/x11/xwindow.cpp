@@ -455,21 +455,13 @@ void XWindow::iterateAllMappedDescendants(std::function<void(const XWindowPtr& c
 	}
 }
 
-void XWindow::iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients) {
+void XWindow::iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback) {
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(childrenMutex);
-	if (includeTransients) {
-		for (int i = (int)transientChildren.size() - 1; i >= 0; i--) {
-			const XWindowPtr& child = transientChildren.at(i);
-			if (child->mapped()) {
-				if (!callback(child)) {
-					return;
-				}
-			}
-		}
-	}
+	// WM_TRANSIENT_FOR is a window-manager hint, not X parentage. Drawing and
+	// hit testing must retain each transient's own place among its X siblings.
 	for (int i = (int)zchildren.size() - 1; i >= 0; i--) {
 		const XWindowPtr& child = zchildren.at(i);
-		if (child->mapped() && (!includeTransients || !child->isTransient())) {
+		if (child->mapped()) {
 			if (!callback(child)) {
 				break;
 			}
@@ -477,21 +469,12 @@ void XWindow::iterateMappedChildrenFrontToBack(std::function<bool(const XWindowP
 	}	
 }
 
-void XWindow::iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients) {
+void XWindow::iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback) {
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(childrenMutex);
 	for (auto& child : zchildren) {
-		if (child->mapped() && (!includeTransients || !child->isTransient())) {
+		if (child->mapped()) {
 			if (!callback(child)) {
 				return;
-			}
-		}
-	}
-	if (includeTransients) {
-		for (auto& child : transientChildren) {
-			if (child->mapped()) {
-				if (!callback(child)) {
-					break;
-				}
 			}
 		}
 	}
@@ -1127,7 +1110,7 @@ void XWindow::draw() {
 	iterateMappedChildrenBackToFront([](const XWindowPtr& child) {
 		child->draw();
 		return true;
-		}, true);
+		});
 }
 
 XWindowPtr XWindow::previousSibling() {
@@ -1259,35 +1242,11 @@ int XWindow::configure(U32 mask, XWindowChanges* changes) {
 	}
 	if (mask & CWStackMode) {
 		if (parent) {
-			std::vector<XWindowPtr> raised{shared_from_this()};
-			if (changes->stack_mode == 0) { // Above
-				// Drawing and hit testing visit an owned popup through its owner.
-				// Raising only the popup's sibling entry leaves it hidden behind
-				// unrelated windows when its owner is lower in the stack.
-				for (auto owner = transientCached.lock(); owner && owner->parent == parent &&
-						owner->isThisAndAncestorsMapped() && vectorIndexOf(raised, owner) < 0;
-						owner = owner->transientCached.lock()) {
-					raised.push_back(owner);
-				}
-			}
-			{
-				BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
-				for (auto it = raised.rbegin(); it != raised.rend(); ++it) {
-					int index = vectorIndexOf(parent->zchildren, *it);
-					if (index >= 0 && index < (int)parent->zchildren.size() - 1) {
-						parent->zchildren.erase(parent->zchildren.begin() + index);
-						parent->zchildren.push_back(*it);
-					}
-				}
-			}
-			for (size_t i = 1; i < raised.size(); ++i) {
-				BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(raised[i]->childrenMutex);
-				auto& siblings = raised[i]->transientChildren;
-				int index = vectorIndexOf(siblings, raised[i - 1]);
-				if (index >= 0 && index < (int)siblings.size() - 1) {
-					siblings.erase(siblings.begin() + index);
-					siblings.push_back(raised[i - 1]);
-				}
+			BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
+			int index = vectorIndexOf(parent->zchildren, shared_from_this());
+			if (index >= 0 && index < (int)parent->zchildren.size() - 1) {
+				parent->zchildren.erase(parent->zchildren.begin() + index);
+				parent->zchildren.push_back(shared_from_this());
 			}
 			setDirty();
 		}
@@ -1347,14 +1306,12 @@ XWindowPtr XWindow::getWindowFromPoint(S32 screenX, S32 screenY) {
 	iterateMappedChildrenFrontToBack([screenX, screenY, &result](const XWindowPtr& child) {
 		result = child->getWindowFromPoint(screenX, screenY);
 		return !result;
-		}, true);
+		});
 	if (result) {
 		return result;
 	}
-	// Owned popups may extend beyond their owners, so search them first.
-	// Ownership affects stacking, not pointer capture: SimTower's tutorial
-	// popup must not intercept clicks on the ground outside its rectangle.
-	// Clip ordinary children against their actual X parents, not their owners.
+	// Clip against actual X parents. Transient owners do not constrain popup
+	// geometry or capture clicks outside the popup's own rectangle.
 	if (parent) {
 		S32 x = screenX;
 		S32 y = screenY;

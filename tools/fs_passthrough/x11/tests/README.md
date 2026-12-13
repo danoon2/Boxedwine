@@ -1,5 +1,28 @@
 # X11 protocol probes
 
+## Transient stacking and focus
+
+`transient-stacking.c` checks mapped and unmapped `ConfigureWindow(Above)`
+requests, independent input focus, rejection of stale focus timestamps, and
+hit testing over the owner and popup. Run against an X server without a window manager:
+
+```sh
+gcc -m32 -O2 -Wall -Wextra -Werror transient-stacking.c -lX11 -o transient-stacking
+xvfb-run -a -s '-screen 0 320x240x24' ./transient-stacking
+```
+
+Run the same binary inside Boxedwine with a disposable root, its directory
+mounted at `/mnt/probes`, and `-bpp 32 -novideo`. Expect
+`TRANSIENT_STACKING checks=18 failures=0` in both cases. The owner stays below
+the unrelated window when its transient is raised. A rejected focus request
+does not undo that raise. These are core X11 semantics; a separate window
+manager can impose policy using the `WM_TRANSIENT_FOR` hint.
+
+See the [X11 protocol's ConfigureWindow and SetInputFocus requests](https://www.x.org/releases/X11R7.7/doc/xproto/x11protocol.html)
+and [ICCCM's WM_TRANSIENT_FOR convention](https://www.x.org/releases/X11R7.7/doc/xorg-docs/icccm/icccm.html).
+The command-line engine can return 1 after normal shutdown without playback;
+use the probe's `TRANSIENT_STACKING` summary to determine its result.
+
 ## Window attributes and capture remapping
 
 `window-attributes.c` checks `XGetWindowAttributes` across two display

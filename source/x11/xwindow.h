@@ -163,8 +163,8 @@ public:
 	void writeAttributes(KThread* thread, const DisplayDataPtr& data, U32 address);
 	int clearArea(KThread* thread, S32 x, S32 y, U32 width, U32 height, Bool exposures);
 	void setTransient(U32 w);
-	void iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients = false);
-	void iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients = false);
+	void iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback);
+	void iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback);
 	void iterateAllMappedDescendants(std::function<void(const XWindowPtr& child)> callback);
 	VisualPtr getVisual() {return visual;}
 

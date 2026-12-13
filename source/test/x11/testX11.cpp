@@ -915,43 +915,68 @@ void testX11RaisedTransientWindow() {
     dialog->setTransient(owner->id);
     owner->mapWindow();
     background->mapWindow();
-    dialog->mapWindow();
     XWindowChanges changes = {};
     changes.stack_mode = 0; // Above
+    background->configure(CWStackMode, &changes);
+
+    // ConfigureWindow changes this X sibling's position, even while unmapped.
+    // WM_TRANSIENT_FOR does not make its owner an X parent or raise that owner.
     dialog->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(0, 0) != background)
+        testFail("Raising a hidden transient also raised its owner");
+    dialog->mapWindow();
     if (root->getWindowFromPoint(2, 2) != dialog)
-        testFail("Raised dialog remained behind another window because its owner was below it");
+        testFail("Mapped transient did not retain its configured stacking position");
+    background->configure(CWStackMode, &changes);
+    server->setInputFocus(nullptr, background->id, RevertToParent, 0);
+    U32 staleTime = server->getEventTime() - 100;
+    if (!staleTime) --staleTime;
+    dialog->configure(CWStackMode, &changes);
+    server->setInputFocus(nullptr, dialog->id, RevertToParent, staleTime);
+    if (server->getInputFocusWindow() != background || root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Rejected focus request changed the independent transient raise");
+    if (root->getWindowFromPoint(0, 0) != background)
+        testFail("Raising a transient also raised its owner");
+    server->setInputFocus(nullptr, dialog->id, RevertToParent, 0);
+    if (server->getInputFocusWindow() != dialog || root->getWindowFromPoint(0, 0) != background)
+        testFail("Accepting input focus changed owner stacking");
+
     auto sibling = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
     sibling->setTransient(owner->id);
     sibling->mapWindow();
     if (root->getWindowFromPoint(2, 2) != sibling)
-        testFail("Newer owned popup was not above its sibling");
+        testFail("Newer transient was not above its sibling");
     dialog->configure(CWStackMode, &changes);
     if (root->getWindowFromPoint(2, 2) != dialog)
-        testFail("Raising an owned popup did not update its owner's popup order");
+        testFail("Raising a transient did not update sibling order");
     auto nested = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
     nested->setTransient(dialog->id);
     nested->mapWindow();
     background->configure(CWStackMode, &changes);
     if (root->getWindowFromPoint(2, 2) != background)
-        testFail("Unrelated window could not be raised above the popup family");
+        testFail("Unrelated window could not be raised above transients");
     server->isDisplayDirty = false;
     nested->configure(CWStackMode, &changes);
     if (root->getWindowFromPoint(2, 2) != nested || !server->isDisplayDirty)
-        testFail("Raising a nested popup did not raise and redraw its complete owner chain");
-    // Both drawing and hit testing must use the same owner and popup order.
+        testFail("Raising a nested transient did not redraw it at the top");
+    // Drawing and hit testing must use the same actual X sibling order.
     std::vector<U32> drawOrder;
     std::function<void(const XWindowPtr&)> visit = [&](const XWindowPtr& window) {
         drawOrder.push_back(window->id);
         window->iterateMappedChildrenBackToFront([&](const XWindowPtr& child) {
             visit(child);
             return true;
-        }, true);
+        });
     };
     visit(root);
     if (drawOrder.back() != nested->id ||
-            vectorIndexOf(drawOrder, background->id) > vectorIndexOf(drawOrder, owner->id))
-        testFail("Raised popup drawing order disagreed with hit testing");
+            vectorIndexOf(drawOrder, owner->id) > vectorIndexOf(drawOrder, background->id) ||
+            vectorIndexOf(drawOrder, dialog->id) > vectorIndexOf(drawOrder, background->id))
+        testFail("Raising a transient moved its owners in the drawing order");
+    owner->unmapWindow();
+    if (root->getWindowFromPoint(2, 2) != nested)
+        testFail("Unmapping an owner hid an independently mapped transient");
+    server->setInputFocus(nullptr, PointerRoot, RevertToPointerRoot, 0);
     server->destroyWindow(nested->id);
     server->destroyWindow(sibling->id);
     server->destroyWindow(dialog->id);
