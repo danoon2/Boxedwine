@@ -278,6 +278,102 @@ static void testBrowserRelativeMotion() {
     puts("Browser raw motion remains unbounded; missing raw selection and released grabs retain absolute fallback");
 }
 
+static void testNativeRelativeMotion(KNativeInputSDL& input) {
+    auto server = XServer::getServer();
+    auto root = server->getRoot();
+    auto game = server->createNewWindow(48, root, 800, 600, 32, 0, 0, InputOutput, 0, server->visual);
+    U32 serial = 0;
+    auto display = std::make_shared<DisplayData>();
+    display->displayId = 48;
+    display->displayAddress = 123;
+    display->pCurrentRequest = &serial;
+    display->setInput2Mask(root->id, XI_RawMotionMask);
+    server->displays.set(48, display);
+    server->grabbedId = server->grabbedConfinedId = game->id;
+    server->grabbedDisplayId = 48;
+    server->grabbedMask = 0;
+    server->isGrabbed = true;
+    const bool forceRelative = KSystem::forceRelativeMouse;
+    const bool visible = server->mouseCursorVisible;
+    const bool wasFocused = server->mouseFocused;
+    KSystem::forceRelativeMouse = false;
+    server->setMouseFocused(true);
+    server->setMouseCursorVisible(false);
+    focused = window(3);
+    input.updateRelativeMouseMode();
+    assert(input.ownsRelativeMouseMode && relativeMode == SDL_TRUE);
+
+    // The host pointer is already at an edge. SDL still supplies deltas after
+    // the game changes resolution, allowing its software cursor to continue.
+    const int width = input.screenWidth(), height = input.screenHeight();
+    for (int size : {800, 640, 1024}) {
+        input.setScreenSize(size, size * 3 / 4);
+        game->moveResize(0, 0, size, size * 3 / 4);
+        server->resetCapturedMouse();
+        input.updateRelativeMouseMode();
+        assert(input.ownsRelativeMouseMode);
+        for (int delta : {400, 400, 400, -400, -400, -400, 1, -1}) {
+            display->eventQueue.clear();
+            SDL_Event motion = {};
+            motion.type = SDL_MOUSEMOTION;
+            motion.motion.windowID = 3;
+            motion.motion.x = size - 1;
+            motion.motion.y = size * 3 / 4 - 1;
+            motion.motion.xrel = delta;
+            motion.motion.yrel = -delta;
+            assert(input.handlSdlEvent(&motion));
+            assert(display->eventQueue.size() == 1);
+            const auto& event = display->eventQueue.back();
+            assert(event.type == GenericEvent && event.xcookie.evtype == XI_RawMotion);
+            assert((S32)event.pad[8 + 12] == delta && (S32)event.pad[8 + 13] == -delta);
+        }
+    }
+    input.setScreenSize(width, height);
+    input.setMouseCaptureReleased(true);
+    assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+    input.setMouseCaptureReleased(false);
+    assert(input.ownsRelativeMouseMode && relativeMode == SDL_TRUE);
+
+    // Every transition away from hidden, focused raw confinement must stop
+    // relative mode and discard queued deltas, rather than move a menu cursor.
+    for (int reason = 0; reason < 5; ++reason) {
+        if (reason == 0) server->setMouseCursorVisible(true);
+        if (reason == 1) server->setMouseFocused(false);
+        if (reason == 2) server->grabbedConfinedId = 0;
+        if (reason == 3) display->setInput2Mask(root->id, 0);
+        if (reason == 4) server->isGrabbed = false;
+        input.updateRelativeMouseMode();
+        assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+        display->eventQueue.clear();
+        input.mouseMove(50, -50, true);
+        assert(display->eventQueue.empty());
+        server->setMouseCursorVisible(false);
+        server->setMouseFocused(true);
+        server->grabbedConfinedId = game->id;
+        display->setInput2Mask(root->id, XI_RawMotionMask);
+        server->isGrabbed = true;
+        input.updateRelativeMouseMode();
+        assert(input.ownsRelativeMouseMode);
+    }
+    // Explicit forced-relative mode retains its existing visible-cursor use.
+    server->setMouseCursorVisible(true);
+    KSystem::forceRelativeMouse = true;
+    input.updateRelativeMouseMode();
+    assert(input.ownsRelativeMouseMode);
+    server->displays.remove(48);
+    input.updateRelativeMouseMode();
+    assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+    display->eventQueue.clear();
+    input.mouseMove(50, -50, true);
+    assert(display->eventQueue.empty());
+    server->isGrabbed = false;
+    server->grabbedConfinedId = 0;
+    server->setMouseCursorVisible(visible);
+    server->setMouseFocused(wasFocused);
+    KSystem::forceRelativeMouse = forceRelative;
+    puts("Native hidden raw capture remains unbounded across resolutions; menus, focus and release restore absolute input");
+}
+
 static void testUngrabbedMouseLook(KNativeInputSDL& input) {
     auto server = XServer::getServer();
     auto root = server->getRoot();
@@ -1039,6 +1135,7 @@ int main() {
     testMappedWindowFocus();
     testMouseLookScaling(input);
     testBrowserRelativeMotion();
+    testNativeRelativeMotion(input);
     testUngrabbedMouseLook(input);
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);

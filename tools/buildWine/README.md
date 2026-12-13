@@ -15,17 +15,39 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 60 is hosted at `/v2/60/`, which master uses for native catalogs,
-automation and web downloads. The 26R2 release keeps its `/v2/26R2/` copies.
-Artifacts and receipts are in `tmp/filesystem-v60-release`. It corrects
+Revision 61 is prepared locally in `tmp/filesystem-v61-release`. Master targets
+`/v2/61/` for native catalogs, automation and web downloads; the 26R2 release keeps
+its separate `/v2/26R2/` paths. It makes DirectMusic's automatically created
+sound object support DirectSound8, preventing Ski Resort Extreme from disabling
+all audio after initialization. Music still requires unimplemented DirectMusic
+scripting support. Both variants rebuild `dmime.dll.so`; only that module,
+`version.txt` and `changes.txt` differ from revision 60. Initialized prefixes,
+update markers, ZIP metadata and separate WebGL DLLs are preserved. The native
+catalog and automation pins select the candidate; publish the two ZIPs before
+using the new pins or publishing a catalog that selects revision 61. Nothing
+from revision 61 has been uploaded.
+
+Both packaged variants pass the 64-check DirectMusic probe on native Windows.
+The web package also passes in ST, MT, ST JIT and MT JIT, with a full-package ST
+control; revision 60 reproduces the three missing-interface failures. Both
+candidates reach Ski Resort Extreme's menu and generate audio without loose
+Wine overrides. Filesystem smoke, 136 builder tests, catalog/distribution tests,
+Windows UI runtime checks and Java runner regressions pass. The qualification
+record retains corrected test setup failures. Host playback quality, sustained
+play and broad worker automation were not qualified.
+
+Revision 60 is hosted at `/v2/60/`, with separate `/v2/26R2/` copies for the
+unreleased application release. Artifacts and receipts are in
+`tmp/filesystem-v60-release`. It corrects
 the existing X11 input-thread patch so capture uses the foreground application's
 cursor and visibility count. Both variants rebuild `winex11.so`; only that
 module, `version.txt` and `changes.txt` differ from revision 59. All other member
 bytes and ZIP metadata, including initialized prefixes and Wine update markers,
-are preserved. The full and web packages have matching native catalog,
-automation and web pins. The hosted `26R2/filesV2.xml` selects revision 60.
-Both profiles on master pin `publication_directory: 60` so generated build pages
-use `/v2/60/`. Both hosted ZIPs match the validated revision 60 hashes; the
+are preserved. The revision 60 full and web packages were qualified with matching
+native catalog, automation and web pins. The hosted `26R2/filesV2.xml` selects
+revision 60 until the candidate is published. Master previously used
+`publication_directory: 60`; its current profiles target revision 61.
+Both hosted revision 60 ZIPs match the validated hashes; the
 filesystem contents and hashes are unchanged from the 26R2 copies. The original
 26R2 publication uploaded only the two ZIPs and catalog and left `/v2/latest`
 on revision 59.
@@ -370,6 +392,14 @@ SMUSH movie player request volume control independently of the game's Miles
 audio object. See the [DirectSound regression probe](../testing/wine/README.md#directsound-primary-buffer-regression)
 for the Windows comparison and local test commands. Revision 40 includes this fix
 in both the full and web filesystems.
+
+New Wine 11.0 builds also select
+[`wine11_dmime_dsound8.patch`](patches/wine11_dmime_dsound8.patch), which makes
+DirectMusic's automatically created sound object support `IDirectSound8`.
+Ski Resort Extreme requires that interface and otherwise disables all audio.
+See the [DirectMusic initialization probe](../testing/wine/README.md#directmusic-audio-initialization)
+for the native Windows comparison and remaining music limitation. Both revision
+61 candidates include the rebuilt module; published revision 60 does not.
 
 `build_filesystem.py` builds Wine, initializes a new prefix in Boxedwine, installs
 Wine Gecko, and adds the graphics components. It does not read an existing full

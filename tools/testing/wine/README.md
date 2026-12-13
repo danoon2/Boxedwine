@@ -64,6 +64,32 @@ Expected result: `PASS: 211 checks, 0 failures`. Compare both the unmodified
 filesystem and the candidate Wine DLL, then verify actual movie and gameplay
 audio in Force Commander. The probe does not validate sound playback quality.
 
+## DirectMusic audio initialization
+
+`dmusicInitAudioProbe.c` verifies that `InitAudio` returns a sound object that
+supports `IDirectSound8`, as native Windows does. It covers no default audio
+path, shared stereo with reverb, and dynamic stereo, with both automatically
+created and caller-supplied sound objects. It also checks caller object identity
+and retained sound-interface lifetime after `CloseDown`. It plays no samples.
+
+```sh
+i686-w64-mingw32-gcc -O2 -Wall dmusicInitAudioProbe.c -o dmusicInitAudioProbe.exe \
+    -ldsound -ldxguid -lole32 -luuid
+```
+
+Run `dmusicInitAudioProbe.exe results.txt` on Windows, or mount the probe
+directory in Boxedwine and launch
+`/bin/wine /mnt/probe/dmusicInitAudioProbe.exe C:\dmusic-results.txt`.
+Inspect the result file, not just the runtime exit code.
+
+Expected: `RESULT checks=64 failures=0`. Native Windows passes. Filesystem 60
+fails the three automatically created DirectSound8 queries with `E_NOINTERFACE`;
+the patched `dmime.dll.so` passes on the same native Boxedwine runtime.
+Ski Resort Extreme otherwise shuts down all audio after that failed query.
+The fix restores audio generation in an isolated menu run; menu music separately
+depends on unimplemented DirectMusic scripting. This probe does not validate
+music playback, sound quality, browser engines, or other games.
+
 ## SetupAPI concurrent device enumeration
 
 `tests/setupapi_enumeration_probe.c` starts 32 threads together, each enumerating

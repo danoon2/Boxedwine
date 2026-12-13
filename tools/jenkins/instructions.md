@@ -156,10 +156,13 @@ The current app archive is `automation97.zip`, served to Jenkins workers at
 `http://192.168.48.93/automation/automation97.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem60 pin at `https://boxedwine.org/v2/60/TinyCore15Wine11.0.zip`.
-Both revision 60 ZIPs at `/v2/60/` match the validated release hashes.
-The 26R2 release keeps its separate downloads and catalog. Artifacts and validation are in
-`tmp/filesystem-v60-release`. The automation97 app archive is unchanged.
+the filesystem61 candidate pin at `https://boxedwine.org/v2/61/TinyCore15Wine11.0.zip`.
+Revision 61 is prepared locally and has not been uploaded. Publish both candidate
+ZIPs before using the new pins or publishing a catalog that selects revision 61.
+The 26R2 release keeps its separate `/v2/26R2/` downloads and catalog. Artifacts and
+validation are in `tmp/filesystem-v61-release`. The automation97 app archive is
+unchanged. The candidate fixes DirectMusic's DirectSound8 interface handoff;
+Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
 are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
@@ -1242,7 +1245,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v60 filesystem is hosted at `https://boxedwine.org/v2/60/TinyCore15Wine11.0-web.zip`, with its exact size and SHA-256 pinned in the release manifest.
+   - The web v61 candidate targets `https://boxedwine.org/v2/61/TinyCore15Wine11.0-web.zip`, with its exact size and SHA-256 pinned in the release manifest. Upload the candidate before using this pin; it is not published yet.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1450,8 +1453,10 @@ Revision 60 provides the captured-cursor fix at `/v2/60/` for master. Both ZIPs
 match the original revision 60 hashes. The separate 26R2 publication uploaded
 both ZIPs and `filesV2.xml` to `/v2/26R2/` without changing `/v2/latest`.
 The default manifest verifies the exact release hash. Newly generated build
-pages derive `/v2/60/` from the profiles' `publication_directory` field.
-This field can differ from the filesystem revision. Older manifests without that
+pages now derive `/v2/61/` from the profiles' `publication_directory` field,
+which is separate from the filesystem revision. Revision 61 is prepared locally
+with the DirectMusic sound initialization fix; it has not been uploaded.
+The 26R2 release keeps its `/v2/26R2/` paths. Older manifests without that
 field continue to use their filesystem revision as the publication directory.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "manifest_id": "wine11-webgl-filesystems-v60-captured-cursor-20261212",
+  "manifest_id": "wine11-webgl-filesystems-v61-dmusic-audio-20261212",
   "wine_version": "11.0",
   "build_date": "2026-12-12",
   "source_date_epoch": 1768319767,
@@ -118,23 +118,23 @@
     "libXxf86vm.so.1": "/usr/local/lib/libXxf86vm.so.1"
   },
   "profiles": {
-    "full-v60": {
+    "full-v61": {
       "filename": "TinyCore15Wine11.0.zip",
-      "filesystem_version": "60",
-      "publication_directory": "60",
+      "filesystem_version": "61",
+      "publication_directory": "61",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 216607579,
-      "sha256": "a22cce5f4108a196d62c1e0d974ca5930390d0fb89c1463e7d357ed0d24128c9"
+      "size": 216606420,
+      "sha256": "7e5ed1414a45a6aabd3a592178733c73aaba085fc24ae9ec2176d6dc7f989f14"
     },
-    "web-v60": {
+    "web-v61": {
       "filename": "TinyCore15Wine11.0-web.zip",
-      "filesystem_version": "60",
-      "publication_directory": "60",
+      "filesystem_version": "61",
+      "publication_directory": "61",
       "direct_draw_renderer": null,
       "wine_renderer": null,
-      "size": 96711506,
-      "sha256": "8d086ed123874e0a3864c21a364f69ee1057a3199c4a67793fc7605b4f2024b3"
+      "size": 96715210,
+      "sha256": "8144920e5c2f2b264eb1705ac1055038625bf02cfe50dc04ddb2f3eb6b20f696"
     }
   }
 }

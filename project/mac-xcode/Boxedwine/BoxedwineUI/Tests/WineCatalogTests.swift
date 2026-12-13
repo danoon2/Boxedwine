@@ -41,8 +41,8 @@ struct WineCatalogTests {
         #expect(catalog.wines.map(\.wineVersion) == ["11.0"])
         #expect(catalog.wines.first?.name == "Wine 11.0")
         #expect(catalog.wines.allSatisfy { $0.url.scheme == "https" })
-        #expect(catalog.wines.first?.fileVersion == "60")
-        #expect(catalog.wines.first?.filesystemVersion == "60")
+        #expect(catalog.wines.first?.fileVersion == "61")
+        #expect(catalog.wines.first?.filesystemVersion == "61")
     }
 
     @Test func catalogStillSupportsMultipleReleasePackages() throws {
