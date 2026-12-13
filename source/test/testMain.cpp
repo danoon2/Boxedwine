@@ -95,6 +95,7 @@ void testX11PointerGrabOwnership();
 void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
 void testX11RelativeMouseCoordinates();
+void testX11RaisedTransientWindow();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
 void testSDLGlConcurrentInitialization();
@@ -1348,6 +1349,7 @@ const TestEntry TEST_ENTRIES[] = {
 #endif
     {testCapturedMouseSensitivity, "Test captured mouse sensitivity and recentering"},
     {testX11RelativeMouseCoordinates, "Test relative mouse coordinates across clicks and warps"},
+    {testX11RaisedTransientWindow, "Test raised transient window stacking"},
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},

@@ -900,6 +900,65 @@ void testX11HiddenWindowInvalidation() {
     server->destroyWindow(window->id);
 }
 
+void testX11RaisedTransientWindow() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto visual = std::make_shared<Visual>();
+    visual->bits_per_rgb = 8;
+    const auto& root = server->getRoot();
+    auto owner = server->createNewWindow(0, root, 1, 1, 8, 0, 0, InputOutput, 0, visual);
+    auto background = server->createNewWindow(0, root, 8, 8, 8, 0, 0, InputOutput, 0, visual);
+    auto dialog = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    dialog->setTransient(owner->id);
+    owner->mapWindow();
+    background->mapWindow();
+    dialog->mapWindow();
+    XWindowChanges changes = {};
+    changes.stack_mode = 0; // Above
+    dialog->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Raised dialog remained behind another window because its owner was below it");
+    auto sibling = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    sibling->setTransient(owner->id);
+    sibling->mapWindow();
+    if (root->getWindowFromPoint(2, 2) != sibling)
+        testFail("Newer owned popup was not above its sibling");
+    dialog->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Raising an owned popup did not update its owner's popup order");
+    auto nested = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    nested->setTransient(dialog->id);
+    nested->mapWindow();
+    background->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != background)
+        testFail("Unrelated window could not be raised above the popup family");
+    server->isDisplayDirty = false;
+    nested->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != nested || !server->isDisplayDirty)
+        testFail("Raising a nested popup did not raise and redraw its complete owner chain");
+    // Both drawing and hit testing must use the same owner and popup order.
+    std::vector<U32> drawOrder;
+    std::function<void(const XWindowPtr&)> visit = [&](const XWindowPtr& window) {
+        drawOrder.push_back(window->id);
+        window->iterateMappedChildrenBackToFront([&](const XWindowPtr& child) {
+            visit(child);
+            return true;
+        }, true);
+    };
+    visit(root);
+    if (drawOrder.back() != nested->id ||
+            vectorIndexOf(drawOrder, background->id) > vectorIndexOf(drawOrder, owner->id))
+        testFail("Raised popup drawing order disagreed with hit testing");
+    server->destroyWindow(nested->id);
+    server->destroyWindow(sibling->id);
+    server->destroyWindow(dialog->id);
+    server->destroyWindow(background->id);
+    server->destroyWindow(owner->id);
+}
+
 void testX11DialogFocusRevert() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     x11_init();

@@ -1259,12 +1259,37 @@ int XWindow::configure(U32 mask, XWindowChanges* changes) {
 	}
 	if (mask & CWStackMode) {
 		if (parent) {
-			BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
-			int index = vectorIndexOf(parent->zchildren, shared_from_this());
-			if (index >= 0 && index < (int)parent->zchildren.size() - 1) {
-				parent->zchildren.erase(parent->zchildren.begin() + index);
-				parent->zchildren.push_back(shared_from_this());
+			std::vector<XWindowPtr> raised{shared_from_this()};
+			if (changes->stack_mode == 0) { // Above
+				// Drawing and hit testing visit an owned popup through its owner.
+				// Raising only the popup's sibling entry leaves it hidden behind
+				// unrelated windows when its owner is lower in the stack.
+				for (auto owner = transientCached.lock(); owner && owner->parent == parent &&
+						owner->isThisAndAncestorsMapped() && vectorIndexOf(raised, owner) < 0;
+						owner = owner->transientCached.lock()) {
+					raised.push_back(owner);
+				}
 			}
+			{
+				BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
+				for (auto it = raised.rbegin(); it != raised.rend(); ++it) {
+					int index = vectorIndexOf(parent->zchildren, *it);
+					if (index >= 0 && index < (int)parent->zchildren.size() - 1) {
+						parent->zchildren.erase(parent->zchildren.begin() + index);
+						parent->zchildren.push_back(*it);
+					}
+				}
+			}
+			for (size_t i = 1; i < raised.size(); ++i) {
+				BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(raised[i]->childrenMutex);
+				auto& siblings = raised[i]->transientChildren;
+				int index = vectorIndexOf(siblings, raised[i - 1]);
+				if (index >= 0 && index < (int)siblings.size() - 1) {
+					siblings.erase(siblings.begin() + index);
+					siblings.push_back(raised[i - 1]);
+				}
+			}
+			setDirty();
 		}
 	}
 	if (sizeChanged) {
