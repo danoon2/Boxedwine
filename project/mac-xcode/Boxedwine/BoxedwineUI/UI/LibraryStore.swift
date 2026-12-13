@@ -362,6 +362,10 @@ final class LibraryStore: ObservableObject {
     }
 
     var hasWineChoices: Bool { wineVersions.count > 1 }
+    var hasWineUpdate: Bool {
+        guard runtimeAvailable, let package = runtimeSupport?.package else { return false }
+        return wineVersions.contains { $0.isNewerRevision(than: package) }
+    }
     var defaultCatalogWine: CatalogWine? {
         if let package = runtimeSupport?.package, let wine = wineVersions.first(where: { $0.matches(package) }) { return wine }
         return wineVersions.first
@@ -634,6 +638,10 @@ final class LibraryStore: ObservableObject {
         let alert = NSAlert()
         alert.messageText = hasWineChoices ? "Choose the library’s Wine version" : "Set up Windows support"
         alert.informativeText = hasWineChoices ? "Apps pinned to a Wine package keep it. Older apps that use the library default will use this version." : "Boxedwine prepares \(wineVersions[0].name) for your apps. The package is downloaded and verified if needed."
+        if !hasWineChoices && hasWineUpdate {
+            alert.messageText = "Update Windows support"
+            alert.informativeText = "Boxedwine will update the library default to \(wineVersions[0].name), filesystem \(wineVersions[0].filesystemVersion). Apps pinned to a Wine package keep it. The package is downloaded and verified if needed."
+        }
         alert.addButton(withTitle: hasWineChoices ? "Use Wine Version" : "Continue")
         alert.addButton(withTitle: "Cancel")
         let chooser = WineRuntimeChooser(store: self, button: alert.buttons[0])

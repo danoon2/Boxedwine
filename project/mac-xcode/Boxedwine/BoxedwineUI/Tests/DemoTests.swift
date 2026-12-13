@@ -238,11 +238,14 @@ struct DemoTests {
         #expect(try f.repository.load().first?.demo == entry.origin)
     }
 
-    @Test(arguments: [false, true]) func glideRequiresUpdatedFilesystemBeforeDownload(oldFilesystem: Bool) async throws {
+    @Test(arguments: ["old", "missing", "invalid"])
+    func glideRequiresUpdatedFilesystemBeforeDownload(problem: String) async throws {
         let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
         var files = ZipFixture.files
-        files[1].data = Data((oldFilesystem ? "7" : "11").utf8)
-        if oldFilesystem { files.append(.init(LibraryRepository.driveC + "/windows/system32/glide2x.dll", "MZglide")) }
+        files[1].data = Data((problem == "old" ? "7" : "61").utf8)
+        if problem != "missing" {
+            files.append(.init(LibraryRepository.driveC + "/windows/system32/glide2x.dll", problem == "old" ? "MZglide" : "invalid"))
+        }
         try ZipFixture.archive(files).write(to: f.runtime)
         struct NoDownload: DemoDownloading {
             func fetch(_ demo: Demo, to destination: URL, control: ImportControl) async throws { Issue.record("Download started without required Glide support") }
@@ -254,7 +257,7 @@ struct DemoTests {
         #expect(!FileManager.default.fileExists(atPath: f.repository.directory.appendingPathComponent("Applications").path))
     }
 
-    @Test(arguments: ["11", "12", "13", "14"]) func glideRecipePreparesInstallerWithoutRendererOverrides(filesystemVersion: String) async throws {
+    @Test(arguments: ["11", "12", "13", "14", "18", "61", "62"]) func glideRecipePreparesInstallerWithoutRendererOverrides(filesystemVersion: String) async throws {
         let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
         var files = ZipFixture.files
         files[1].data = Data(filesystemVersion.utf8)

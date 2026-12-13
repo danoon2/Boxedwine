@@ -35,7 +35,7 @@ struct WineCatalogTests {
         #expect(try WineCatalog.load(xml: Data(xml.utf8), fingerprints: fingerprints()).wines.count == 1)
     }
 
-    @Test func bundledListOffersOnlyWine11V60() throws {
+    @Test func bundledListOffersOnlyWine11V61() throws {
         let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/WindowsSupport")
         let catalog = try WineCatalog.load(xml: Data(contentsOf: resources.appendingPathComponent("filesV2.xml")), fingerprints: Data(contentsOf: resources.appendingPathComponent("packages.json")))
         #expect(catalog.wines.map(\.wineVersion) == ["11.0"])
@@ -43,6 +43,22 @@ struct WineCatalogTests {
         #expect(catalog.wines.allSatisfy { $0.url.scheme == "https" })
         #expect(catalog.wines.first?.fileVersion == "61")
         #expect(catalog.wines.first?.filesystemVersion == "61")
+    }
+
+    @Test(arguments: ["9", "18", "61", "62"])
+    func detectsNewerFilesystemForInstalledWine(filesystemVersion: String) throws {
+        let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent("wine.zip")
+        var files = ZipFixture.files
+        files[1].data = Data(filesystemVersion.utf8)
+        try ZipFixture.archive(files).write(to: local)
+        let installed = try RuntimePackage.validate(local)
+        let offered = CatalogWine(name: "Wine 11.0", wineVersion: "11.0", fileVersion: "61", filesystemVersion: "61",
+                                  url: url, bytes: Int64(installed.stamp.size), sha256: String(repeating: "a", count: 64))
+        #expect(offered.isNewerRevision(than: installed) == ["9", "18"].contains(filesystemVersion))
+        let differentWine = CatalogWine(name: "Wine 5.0", wineVersion: "5.0", fileVersion: "63", filesystemVersion: "63",
+                                        url: url, bytes: Int64(installed.stamp.size), sha256: String(repeating: "b", count: 64))
+        #expect(!differentWine.isNewerRevision(than: installed))
     }
 
     @Test func catalogStillSupportsMultipleReleasePackages() throws {

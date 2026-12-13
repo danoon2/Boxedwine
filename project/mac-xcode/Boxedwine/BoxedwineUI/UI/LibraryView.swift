@@ -1175,6 +1175,8 @@ struct NativeSettingsView: View {
 #if !BOXEDWINE_APP_STORE
                 if store.hasWineChoices {
                     Button("Choose Wine Version…") { store.chooseRuntime() }
+                } else if store.hasWineUpdate {
+                    Button("Update Windows Support…") { store.chooseRuntime() }
                 } else if !store.runtimeAvailable, let wine = store.defaultCatalogWine {
                     Button("Set Up \(wine.name)") { store.chooseRuntime() }
                 }
@@ -1184,7 +1186,7 @@ struct NativeSettingsView: View {
             Text("Wine packages are shared and cleaned up automatically. Each app keeps its own Windows files, settings, and saves.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             #if !BOXEDWINE_APP_STORE
-            if store.hasWineChoices {
+            if store.hasWineChoices || store.hasWineUpdate {
                 Text("Changing Windows support applies to apps using the library default. Apps pinned to a Wine package keep it. Close running Windows apps first.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
