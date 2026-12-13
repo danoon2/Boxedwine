@@ -1051,6 +1051,67 @@ void testX11WindowAttributes() {
     server->closeDisplay(context.thread, first);
 }
 
+void testX11RelativeMouseCoordinates() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto& context = testContext();
+    auto display = server->getDisplayDataByAddressOfDisplay(context.memory, server->openDisplay(context.thread));
+    auto root = server->getRoot();
+    auto game = server->createNewWindow(display->displayId, root, 200, 150, root->getDepth(), 10, 20, InputOutput, 0, root->getVisual());
+    game->mapWindow();
+    display->setInput2Mask(root->id, XI_RawMotionMask);
+    server->grabPointer(display, game, game, PointerMotionMask | ButtonPressMask | ButtonReleaseMask, 0);
+    server->setRelativeMouseMode(true, 110, 95);
+    const CapturedMouse::HostPosition staleHost = {199, 149};
+    auto lastEvent = [&]() {
+        U32 count = display->lockEvents();
+        XEvent event = count ? *display->getEvent(count - 1) : XEvent{};
+        display->unlockEvents();
+        return event;
+    };
+    auto check = [&](S32 expectedX, S32 expectedY) {
+        S32 x = 199, y = 149;
+        server->mapCapturedMouse(x, y, &staleHost);
+        if (x != expectedX || y != expectedY) testFail("Relative cursor query used stale host coordinates");
+        for (bool pressed : {true, false}) {
+            server->mouseButton(1, 199, 149, pressed, &staleHost);
+            auto event = lastEvent();
+            if (event.type != (pressed ? ButtonPress : ButtonRelease) ||
+                    event.xbutton.x_root != expectedX || event.xbutton.y_root != expectedY ||
+                    event.xbutton.x != expectedX - 10 || event.xbutton.y != expectedY - 20)
+                testFail("Relative mouse button disagreed with the guest cursor");
+        }
+    };
+    check(110, 95);
+    server->sendRelativeMouseMotion(17, -9);
+    check(127, 86);
+    // A game recenter must affect queries and both button edges even though
+    // SDL still reports its previous absolute position.
+    server->warpCapturedMouse(110, 95, &staleHost);
+    check(110, 95);
+    server->sendRelativeMouseMotion(1000, -1000);
+    auto raw = lastEvent();
+    if (raw.type != GenericEvent || (S32)raw.pad[20] != 1000 || (S32)raw.pad[21] != -1000)
+        testFail("Clamping the relative cursor changed the raw motion");
+    check(209, 20);
+    server->sendRelativeMouseMotion(-1, 1);
+    check(208, 21);
+    game->moveResize(10, 20, 150, 100);
+    check(159, 21);
+    server->sendRelativeMouseMotion(-1, 1);
+    check(158, 22);
+    server->setRelativeMouseMode(false);
+    S32 x = 130, y = 80;
+    server->mapCapturedMouse(x, y);
+    if (x != 130 || y != 80) testFail("Leaving relative mode retained its virtual cursor");
+    server->ungrabPointer(0, display->displayId);
+    server->destroyWindow(game->id);
+    server->closeDisplay(context.thread, display);
+}
+
 void testX11PointerGrabOwnership() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     x11_init();
