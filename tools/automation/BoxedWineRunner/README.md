@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation98.zip`: 57 native app recordings plus the
+The current bundle is `automation99.zip`: 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -70,6 +70,27 @@ change. Windows 98 installation, XP gameplay and the audio arguments are retaine
 Windows qualification is recorded in `automation/provenance/release98.json`;
 the later ARM64 evidence is in `tmp/system-shock-indeo/arm-fixed-results/validation.json`.
 Jenkins uses the checkout's Wine filesystem pin independently of this asset bundle.
+
+Automation99 accepts either stacking order of Diablo II's Video Test and Readme
+dialogs. The video-test comparison uses its identifying instructions, which
+remain visible above the Readme prompt. The existing Run Test button click is
+also unobstructed in either order. All eight installer screenshot gates, input
+actions, timing and thresholds are retained, including successful video-test
+completion and Readme dismissal. Only this comparison rectangle and its exact
+reference crop change in the base recording and all four native profiles.
+Game files, gameplay recordings and other applications remain unchanged.
+Linux x86_64/native-intel qualification passed ten fresh installs without retries,
+three explicit Readme-front cases and one Video-Test-front case. A complete
+install/play run also passed with the existing CI engine and filesystem61.
+Other platforms and browser targets were not executed for this recording change.
+Rebuild from the pinned automation98 ZIP with Python and Pillow:
+
+```text
+python tools/automation/BoxedWineRunner/fix_diablo2_dialog_order.py automation98.zip automation99.zip --qualification qualification.json
+```
+
+The archive preserves the previous validation record under `automation/provenance/`
+and records the new qualification in `automation/provenance/diablo2-dialog-order.json`.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
 

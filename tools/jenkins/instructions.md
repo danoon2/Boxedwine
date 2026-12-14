@@ -152,16 +152,17 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation98.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation98.zip` from `/automation` on that
+The current app archive is `automation99.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation99.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
 the filesystem61 candidate pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
 Revision 61 is prepared locally and has not been uploaded. Publish both candidate
 ZIPs before using the new pins and publishing the staged `26R2/filesV2.xml`.
 The paths reuse the unreleased application release directory. Artifacts and
-validation are in `tmp/filesystem-v61-release`. Automation98 changes only the
-System Shock 2 installer recording and provenance. The filesystem candidate
+validation are in `tmp/filesystem-v61-release`. Automation99 retains automation98's
+System Shock 2 Indeo installation and updates Diablo II's overlapping-dialog
+comparison as described below. The filesystem candidate
 fixes DirectMusic's DirectSound8 interface handoff;
 Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
@@ -193,6 +194,34 @@ Evidence for the initial failure and fixed run is in
 `tmp/system-shock-indeo/arm-results/validation.json` and
 `tmp/system-shock-indeo/arm-fixed-results/validation.json`. This later qualification
 does not change the immutable automation98 archive or its embedded provenance.
+
+Automation99 accepts either order of Diablo II's Video Test and Readme dialogs.
+The old full-dialog comparison could time out when Readme covered Video Test;
+the new `(184,213,427,37)` region checks the same identifying instructions above
+the overlap. Its reference is an exact crop of the original image. The existing
+Run Test click lies below the overlap, so no input, timing, threshold or recovery
+action changes are needed. All eight installer gates remain, including video-test
+success, Readme dismissal and installer exit. The base recording and all four
+native profiles use the same change. Original demo files, gameplay recordings,
+other reference images, other applications and the bundled filesystem pin are
+preserved. `tools/automation/BoxedWineRunner/fix_diablo2_dialog_order.py` rebuilds
+the immutable archive from the pinned automation98 source with Python and Pillow;
+its sidecar records the ZIP CRC and unchanged-member verification. The earlier
+validation is retained under `automation/provenance/automation98-validation.json`.
+New evidence is in `automation/provenance/diablo2-dialog-order.json` and locally
+under `tmp/simtower-owned-fix/diablo-automation-update-v2`.
+
+Linux x86_64/native-intel qualification on `james@192.168.48.93` passed all ten
+fresh installs without retries; the original recording passed seven of ten.
+Separate screenshot preconditions established Readme on top in three passing
+cases and Video Test on top in one passing case. These diagnostic preconditions
+are not part of the packaged recordings. A complete install/play run also
+passed on its first attempt with the frozen CI engine and filesystem61
+(72s install, 83s gameplay). The ten-repeat and order controls used the pending
+Wine unmanaged-stacking fix and engine XQueryTree/ConfigureWindow support.
+Both binary pairs therefore have passing coverage. Runtime qualification was
+limited to Linux x86_64/native-intel; other native profiles and browser scripts
+were checked for the exact transformation, not executed.
 
 Automation97 adds a qualified `webgl-asahi` browser profile for 3DMark03 on
 Linux ARM64. Its Wings and Nature references come from the Asahi renderer;
