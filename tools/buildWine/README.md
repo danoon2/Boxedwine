@@ -1223,6 +1223,13 @@ tmp_oss/        staged OSS header tree
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
 
+## Unmanaged X11 window stacking
+
+For unmanaged X11 dialog ordering, see the
+[owned-window stacking regression](probes/x11-owned-stacking.md). Wine 11 uses
+`wine11_x11_unmanaged_stacking.patch`; it requires the engine's `XQueryTree` and
+sibling-relative stacking support. Qualify the driver and engine together.
+
 ## D3D10 Partial Stream Output
 
 Wine 11.0's OpenGL shader backend skips partial stream-output fields when a

@@ -445,6 +445,14 @@ int XWindow::clearArea(KThread* thread, S32 x, S32 y, U32 w, U32 h, Bool exposur
 	return Success;
 }
 
+std::vector<U32> XWindow::getChildrenBottomToTop() {
+	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(childrenMutex);
+	std::vector<U32> result;
+	result.reserve(zchildren.size());
+	for (const auto& child : zchildren) result.push_back(child->id);
+	return result;
+}
+
 void XWindow::iterateAllMappedDescendants(std::function<void(const XWindowPtr& child)> callback) {
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(childrenMutex);
 	for (auto& child : zchildren) {
@@ -1214,6 +1222,14 @@ int XWindow::moveResize(S32 x, S32 y, U32 width, U32 height) {
 }
 
 int XWindow::configure(U32 mask, XWindowChanges* changes) {
+	XWindowPtr sibling;
+	if ((mask & CWStackMode) && (changes->stack_mode < Above || changes->stack_mode > Opposite)) return BadValue;
+	if (mask & CWSibling) {
+		sibling = XServer::getServer()->getWindow(changes->sibling);
+		if (!sibling) return BadWindow;
+		if (!(mask & CWStackMode) || sibling.get() == this || sibling->parent != parent) return BadMatch;
+	}
+	if (!parent) return Success; // The root cannot be configured.
 	bool sizeChanged = false;
 	U32 width = this->width();
 	U32 height = this->height();
@@ -1237,18 +1253,42 @@ int XWindow::configure(U32 mask, XWindowChanges* changes) {
 	if (mask & CWBorderWidth) {
 		border_width = changes->border_width;
 	}
-	if (mask & CWSibling) {
-		kpanic("XReconfigureWMWindow CWSibling not handled");
-	}
 	if (mask & CWStackMode) {
-		if (parent) {
-			BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
-			int index = vectorIndexOf(parent->zchildren, shared_from_this());
-			if (index >= 0 && index < (int)parent->zchildren.size() - 1) {
-				parent->zchildren.erase(parent->zchildren.begin() + index);
-				parent->zchildren.push_back(shared_from_this());
+		BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(parent->childrenMutex);
+		auto& stack = parent->zchildren; // Bottom to top, including unmapped windows.
+		int index = vectorIndexOf(stack, shared_from_this());
+		int siblingIndex = sibling ? vectorIndexOf(stack, sibling) : -1;
+		if (index >= 0 && (!sibling || siblingIndex >= 0)) {
+			S32 mode = changes->stack_mode;
+			if (mode >= TopIf) {
+				bool occluded = false, occludes = false;
+				// Conditional stacking uses the final geometry, including borders.
+				for (int i = 0; i < (int)stack.size(); ++i) {
+					const auto& other = stack[i];
+					if (i == index || (sibling && other != sibling) || !isMapped || !other->isMapped) continue;
+					if ((S64)left < (S64)other->left + other->width() + 2LL * other->border_width &&
+						(S64)other->left < (S64)left + width + 2LL * border_width &&
+						(S64)top < (S64)other->top + other->height() + 2LL * other->border_width &&
+						(S64)other->top < (S64)top + height + 2LL * border_width) {
+						occluded |= i > index;
+						occludes |= i < index;
+					}
+				}
+				if ((mode == TopIf || mode == Opposite) && occluded) mode = Above;
+				else if ((mode == BottomIf || mode == Opposite) && occludes) mode = Below;
+				else mode = -1;
+				// Conditional modes move to an end, not next to the sibling.
+				siblingIndex = -1;
 			}
-			setDirty();
+			if (mode == Above || mode == Below) {
+				auto window = stack[index];
+				stack.erase(stack.begin() + index);
+				if (siblingIndex > index) --siblingIndex;
+				int position = siblingIndex >= 0 ? siblingIndex + (mode == Above) :
+					(mode == Above ? (int)stack.size() : 0);
+				stack.insert(stack.begin() + position, window);
+				if (position != index) setDirty();
+			}
 		}
 	}
 	if (sizeChanged) {

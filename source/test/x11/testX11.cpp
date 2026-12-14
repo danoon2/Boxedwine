@@ -1135,6 +1135,117 @@ void testX11WindowAttributes() {
     server->closeDisplay(context.thread, first);
 }
 
+void testX11QueryTree() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto& context = testContext();
+    CPU* cpu = context.cpu;
+    auto memory = context.memory;
+    auto first = server->getDisplayDataByAddressOfDisplay(memory, server->openDisplay(context.thread));
+    auto second = server->getDisplayDataByAddressOfDisplay(memory, server->openDisplay(context.thread));
+    auto root = server->getRoot();
+    auto make = [&](const XWindowPtr& parent, U32 windowClass) {
+        return server->createNewWindow(first->displayId, parent, 20, 20,
+            windowClass == InputOnly ? 0 : root->getDepth(), 0, 0, windowClass, 0, root->getVisual());
+    };
+    auto parent = make(root, InputOutput);
+    auto a = make(parent, InputOutput), b = make(parent, InputOutput), input = make(parent, InputOnly);
+    auto leaf = make(a, InputOutput);
+    b->mapWindow(); // Unmapped children and InputOnly windows must also be returned.
+    U32 output = TEST_HEAP_ADDRESS;
+    auto query = [&](const DisplayDataPtr& client, U32 window, U32 expectedParent, const std::vector<U32>& expected) {
+        for (U32 i = 0; i < 5; ++i) memory->writed(output + i * 4, 0xdeadbeef);
+        U32 args[] = {client->displayAddress, window, output, output + 4, output + 8, output + 12};
+        for (U32 i = 0; i < 6; ++i) memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + (i + 1) * 4, args[i]);
+        callX11(cpu, X11_QUERY_TREE);
+        if (EAX != 1 || memory->readd(output) != root->id || memory->readd(output + 4) != expectedParent ||
+            memory->readd(output + 12) != expected.size() || memory->readd(output + 16) != 0xdeadbeef)
+            testFail("XQueryTree returned incorrect status, root, parent, count or ABI size");
+        U32 children = memory->readd(output + 8);
+        if (expected.empty() ? children != 0 : children == 0) testFail("XQueryTree returned an incorrect children pointer");
+        for (U32 i = 0; i < expected.size(); ++i)
+            if (memory->readd(children + i * 4) != expected[i]) testFail("XQueryTree children are not in bottom-to-top order");
+        memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 4, children);
+        callX11(cpu, X11_FREE);
+    };
+    query(first, parent->id, root->id, {a->id, b->id, input->id});
+    query(second, a->id, parent->id, {leaf->id});
+    query(second, leaf->id, a->id, {});
+    query(first, root->id, 0, root->getChildrenBottomToTop());
+    XWindowChanges change = {};
+    change.stack_mode = Above;
+    a->configure(CWStackMode, &change);
+    query(second, parent->id, root->id, {b->id, input->id, a->id});
+    leaf->reparentWindow(parent, 1, 2);
+    query(first, a->id, parent->id, {});
+    query(second, leaf->id, parent->id, {});
+    query(first, parent->id, root->id, {b->id, input->id, a->id, leaf->id});
+    server->destroyWindow(b->id);
+    query(second, parent->id, root->id, {input->id, a->id, leaf->id});
+    memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 4, first->displayAddress);
+    memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 8, b->id);
+    callX11(cpu, X11_QUERY_TREE);
+    if (EAX) testFail("XQueryTree succeeded for a destroyed window");
+    server->destroyWindow(parent->id);
+    server->closeDisplay(context.thread, second);
+    server->closeDisplay(context.thread, first);
+}
+
+void testX11ConfigureStacking() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto root = server->getRoot();
+    auto make = [&](const XWindowPtr& parent) {
+        return server->createNewWindow(0, parent, 20, 20, root->getDepth(), 0, 0, InputOutput, 1, root->getVisual());
+    };
+    auto parent = make(root), a = make(parent), b = make(parent), c = make(parent), leaf = make(a);
+    parent->mapWindow(); a->mapWindow(); b->mapWindow(); c->mapWindow();
+    XWindowChanges change = {};
+    auto stack = [&](const XWindowPtr& window, S32 mode, const XWindowPtr& sibling, const std::vector<U32>& expected) {
+        change.stack_mode = mode;
+        change.sibling = sibling ? sibling->id : 0;
+        if (window->configure(CWStackMode | (sibling ? CWSibling : 0), &change) != Success ||
+            parent->getChildrenBottomToTop() != expected) testFail("Incorrect X11 sibling/conditional stacking for mode %d", mode);
+    };
+    stack(c, Below, b, {a->id, c->id, b->id});
+    stack(a, Above, c, {c->id, a->id, b->id});
+    stack(a, Below, nullptr, {a->id, c->id, b->id});
+    stack(a, TopIf, c, {c->id, b->id, a->id});
+    stack(a, BottomIf, c, {a->id, c->id, b->id});
+    stack(a, Opposite, nullptr, {c->id, b->id, a->id});
+    stack(a, Opposite, nullptr, {a->id, c->id, b->id});
+    b->unmapWindow(); c->unmapWindow();
+    stack(a, TopIf, nullptr, {a->id, c->id, b->id});
+    stack(b, Below, a, {b->id, a->id, c->id}); // Unconditional modes include hidden windows.
+    b->mapWindow(); c->mapWindow();
+    // A simultaneous move uses the final rectangle, including the border.
+    change.x = 22; change.stack_mode = TopIf;
+    a->configure(CWX | CWStackMode, &change);
+    if (parent->getChildrenBottomToTop() != std::vector<U32>{b->id, a->id, c->id}) testFail("Touching edges should not occlude");
+    change.x = 21;
+    a->configure(CWX | CWStackMode, &change);
+    if (parent->getChildrenBottomToTop() != std::vector<U32>{b->id, c->id, a->id}) testFail("Border overlap should occlude");
+    change.x = 200; change.stack_mode = Above; change.sibling = leaf->id;
+    if (a->configure(CWX | CWSibling | CWStackMode, &change) != BadMatch) testFail("Non-sibling stacking was accepted");
+    S32 x = 0, y = 0; a->windowToScreen(x, y);
+    if (x != 21) testFail("Failed stacking request changed geometry");
+    change.sibling = a->id;
+    if (a->configure(CWSibling | CWStackMode, &change) != BadMatch) testFail("Window stacked relative to itself");
+    change.sibling = b->id;
+    if (a->configure(CWSibling, &change) != BadMatch) testFail("Sibling without stack mode was accepted");
+    change.stack_mode = 5;
+    if (a->configure(CWStackMode, &change) != BadValue) testFail("Invalid stacking mode was accepted");
+    change.stack_mode = Above; change.sibling = 0xffffffff;
+    if (a->configure(CWSibling | CWStackMode, &change) != BadWindow) testFail("Invalid stacking sibling was accepted");
+    server->destroyWindow(parent->id);
+}
+
 void testX11RelativeMouseCoordinates() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     x11_init();

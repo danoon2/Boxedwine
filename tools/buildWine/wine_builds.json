@@ -245,6 +245,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_x11_unmanaged_stacking.patch",
+      "reason": "Synchronize unmanaged X11 windows with the Win32 z-order so focusing an owner cannot hide its dialogs, and stale Expose events cannot reorder them"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_urlmon_localhost_file_uri.patch",
       "reason": "Normalize localhost file URLs as local paths so embedded browser pages such as the Cinebench EULA load correctly"
     },
