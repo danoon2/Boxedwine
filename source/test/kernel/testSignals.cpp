@@ -200,6 +200,64 @@ void testSigtimedwaitTimeoutSurvivesReentry() {
     expectSignalResult(thread->condStartWaitTime, 0, "a found signal clears the saved start time");
 }
 
+void testSignalsWhileWaiterHoldsOneAreQueued() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    BlockedSignals blocked(signalBit(TEST_SIG_RT));
+    U32 info[K_SIG_INFO_SIZE];
+    // As if this thread were in sigtimedwait and a first signal had already
+    // been handed to it but not yet consumed.
+    thread->sigWaitMask = signalBit(TEST_SIG_RT);
+    queuedInfo(info, TEST_SIG_RT, K_SI_QUEUE, 1);
+    expectSignalResult(thread->signal(TEST_SIG_RT, false, info), 0, "first signal to the waiter");
+    queuedInfo(info, TEST_SIG_RT, K_SI_QUEUE, 2);
+    expectSignalResult(thread->signal(TEST_SIG_RT, false, info), 0, "second signal while the waiter holds one");
+    queuedInfo(info, TEST_SIG_RT, K_SI_QUEUE, 3);
+    expectSignalResult(context.process->signal(TEST_SIG_RT, info), 0, "process signal while the waiter holds one");
+    expectSignalResult(thread->foundWaitSignalInfo[5], 1, "the handed-over signal is not overwritten");
+    thread->sigWaitMask = 0;
+
+    // The waiter's sigtimedwait consumes the handed-over signal, then the
+    // next calls get the others.
+    expectSignalResult(waitForSignal(signalBit(TEST_SIG_RT)), TEST_SIG_RT, "consume the handed-over signal");
+    expectSignalResult(waitedInfo(5), 1, "handed-over si_value");
+    U32 seen = 0;
+    for (U32 i = 0; i < 2; i++) {
+        expectSignalResult(waitForSignal(signalBit(TEST_SIG_RT)), TEST_SIG_RT, "a later signal is still pending");
+        seen |= 1u << waitedInfo(5);
+    }
+    expectSignalResult(seen, (1u << 2) | (1u << 3), "both later signals were kept");
+    expectSignalResult(waitForSignal(signalBit(TEST_SIG_RT)), -K_EAGAIN, "nothing else pending");
+}
+
+void testProcessCpuTimeKeepsExitedThreads() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    KThread* worker = context.process->createThread();
+#ifdef BOXEDWINE_MULTI_THREADED
+    // Multi-threaded user time is wall time since the thread started, less
+    // system time: make the worker 6s old with 1s of system time.
+    worker->threadStartTime -= 6000000;
+    worker->kernelTime = 1000000;
+#else
+    worker->kernelTime = 1000000; // 1s of system time
+    worker->userTime = 5000000;   // 5s of user time
+#endif
+    KThread::setCurrentThread(thread);
+    U64 before = 0;
+    expectSignalResult(KSystem::getClockMicroseconds(thread, 2, before), 0, "process CPU time with the worker");
+    context.process->deleteThread(worker);
+    KThread::setCurrentThread(thread);
+    U64 after = 0;
+    expectSignalResult(KSystem::getClockMicroseconds(thread, 2, after), 0, "process CPU time after the worker exits");
+    if (after < before) {
+        testFail("process CPU time went backwards when a thread exited: %llu -> %llu", (unsigned long long)before, (unsigned long long)after);
+    }
+    if (after < 6000000) {
+        testFail("process CPU time %llu lost the exited thread's 6s", (unsigned long long)after);
+    }
+}
+
 void testSigqueueinfo() {
     TestContext& context = testContext();
     KThread* thread = context.thread;

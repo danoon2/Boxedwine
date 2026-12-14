@@ -277,6 +277,12 @@ U32 KThread::signal(U32 signal, bool wait, const U32* info) {
     }
     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->sigWaitCond);
     if (this->sigWaitMask & (1ULL << (signal - 1))) {
+        if (this->foundWaitSignal) {
+            // The waiter already has a signal it has not consumed yet. Keep
+            // this one pending for the next sigtimedwait instead of
+            // overwriting it.
+            return this->queuePendingSignal(signal, info) ? 0 : -K_EAGAIN;
+        }
         memcpy(this->foundWaitSignalInfo, info, sizeof(this->foundWaitSignalInfo));
         this->foundWaitSignalInfo[0] = signal;
         this->foundWaitSignal = signal;

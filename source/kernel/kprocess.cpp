@@ -538,7 +538,11 @@ KThread* KProcess::createThread() {
 void KProcess::removeThread(KThread* thread) {
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
-        this->threads.remove(thread->id);
+        if (this->threads[thread->id] == thread) {
+            this->exitedThreadsUserTime += thread->getThreadUserTime();
+            this->exitedThreadsKernelTime += thread->kernelTime;
+            this->threads.remove(thread->id);
+        }
     }
     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(threadRemovedCondition);
     BOXEDWINE_CONDITION_SIGNAL(threadRemovedCondition);    
@@ -2073,7 +2077,7 @@ U32 KProcess::dup2(FD fildes, FD fildes2) {
 
 U64 KProcess::getCpuTime(bool userOnly) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
-    U64 total = 0;
+    U64 total = this->exitedThreadsUserTime + (userOnly ? 0 : this->exitedThreadsKernelTime);
     for (auto& t : this->threads) {
         KThread* thread = t.value;
         total += thread->getThreadUserTime();
@@ -2092,6 +2096,10 @@ U32 KProcess::getrusuage(KThread* thread, U32 who, U32 usage) {
 
     if (who==0) { // RUSAGE_SELF
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+        userSeconds = (U32)(this->exitedThreadsUserTime / 1000000l);
+        userMicroSeconds = (U32)(this->exitedThreadsUserTime % 1000000l);
+        kernelSeconds = (U32)(this->exitedThreadsKernelTime / 1000000l);
+        kernelMicroSeconds = (U32)(this->exitedThreadsKernelTime % 1000000l);
         for (auto& t : this->threads ) {
             KThread* otherThread = t.value;
             U64 userTime = otherThread->getThreadUserTime();
@@ -3906,7 +3914,9 @@ U32 KProcess::signal(U32 signal, const U32* info) {
             for (auto& t : this->threads) {
                 KThread* thread = t.value;
                 BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(thread->sigWaitCond);
-                if (thread->sigWaitMask & (1ULL << (signal - 1))) {
+                // Skip a waiter that already holds a signal it has not
+                // consumed; overwriting it would lose that signal.
+                if ((thread->sigWaitMask & (1ULL << (signal - 1))) && !thread->foundWaitSignal) {
                     memcpy(thread->foundWaitSignalInfo, info, sizeof(thread->foundWaitSignalInfo));
                     thread->foundWaitSignalInfo[0] = signal;
                     thread->foundWaitSignal = signal;

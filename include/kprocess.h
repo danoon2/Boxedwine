@@ -469,6 +469,11 @@ private:
 
     BHashTable<U32, KThread*> threads;
     BOXEDWINE_MUTEX threadsMutex;
+    // CPU time of threads that have left this process, in microseconds;
+    // guarded by threadsMutex. Process CPU clocks and getrusage add these
+    // so that they do not go backwards when a thread exits.
+    U64 exitedThreadsUserTime = 0;
+    U64 exitedThreadsKernelTime = 0;
 #ifdef BOXEDWINE_MULTI_THREADED
     void wakeSigsuspendWaiters();
 #endif

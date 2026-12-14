@@ -248,6 +248,8 @@ void testStandardSignalKeepsFirstSiginfo();
 void testProcessSignalWaitClearsProcessPending();
 void testSignalSenderIsTheCaller();
 void testSigtimedwaitTimeoutSurvivesReentry();
+void testSignalsWhileWaiterHoldsOneAreQueued();
+void testProcessCpuTimeKeepsExitedThreads();
 void testSigqueueinfo();
 void testSignalfdReadsQueuedSiginfo();
 void testClockIds();
@@ -1360,6 +1362,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testProcessSignalWaitClearsProcessPending, "Test sigtimedwait clears a process-directed signal", TEST_ENTRY_SERIAL},
     {testSignalSenderIsTheCaller, "Test signal si_pid is the sender", TEST_ENTRY_SERIAL},
     {testSigtimedwaitTimeoutSurvivesReentry, "Test sigtimedwait timeout survives re-entry", TEST_ENTRY_SERIAL},
+    {testSignalsWhileWaiterHoldsOneAreQueued, "Test signals queue while a sigtimedwait waiter holds one", TEST_ENTRY_SERIAL},
+    {testProcessCpuTimeKeepsExitedThreads, "Test process CPU time keeps exited threads", TEST_ENTRY_SERIAL},
     {testSigqueueinfo, "Test rt_sigqueueinfo and rt_tgsigqueueinfo", TEST_ENTRY_SERIAL},
     {testSignalfdReadsQueuedSiginfo, "Test signalfd reads queued siginfo", TEST_ENTRY_SERIAL},
     {testClockIds, "Test clock_gettime and clock_getres clock ids", TEST_ENTRY_SERIAL},
