@@ -243,6 +243,18 @@ void testStartupArgsLocalServerOption();
 #endif
 void testTerminatingThreadDoesNotEnterFutexWait();
 void testSharedFutexUnmappedAddressReturnsEFAULT();
+void testFutexArgumentErrors();
+void testFutexExpiredTimeoutsUseTheRequestedClock();
+void testFutexWakeOpUpdatesSecondWord();
+void testFutexCmpRequeueChecksValue();
+#ifdef BOXEDWINE_MULTI_THREADED
+void testFutexWakeReleasesWaiter();
+void testFutexSharedMappingWake();
+void testFutexBitsetSelectsWaiters();
+void testFutexRequeueMovesWaiters();
+void testFutexWakeOpWakesBothFutexes();
+void testFutexMonotonicDeadlineWaits();
+#endif
 void testUnixSocketPollOutClearsPeerCondition();
 void testUnixSocketAcceptCompletesPendingConnect();
 void testUnixSocketConnectAfterEarlyAccept();
@@ -1345,8 +1357,18 @@ const TestEntry TEST_ENTRIES[] = {
 #endif
     {testCapturedMouseSensitivity, "Test captured mouse sensitivity and recentering"},
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
+    {testFutexArgumentErrors, "Test futex argument errors"},
+    {testFutexExpiredTimeoutsUseTheRequestedClock, "Test futex expired timeouts use the requested clock"},
+    {testFutexWakeOpUpdatesSecondWord, "Test futex wake-op updates the second word"},
+    {testFutexCmpRequeueChecksValue, "Test futex cmp-requeue checks the value"},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},
+    {testFutexWakeReleasesWaiter, "Test futex wake releases a waiter", TEST_ENTRY_SERIAL},
+    {testFutexSharedMappingWake, "Test futex wake in a shared mapping", TEST_ENTRY_SERIAL},
+    {testFutexBitsetSelectsWaiters, "Test futex bitset selects waiters", TEST_ENTRY_SERIAL},
+    {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
+    {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
+    {testFutexMonotonicDeadlineWaits, "Test futex CLOCK_MONOTONIC deadline waits", TEST_ENTRY_SERIAL},
 #endif
     {testUnixSocketPollOutClearsPeerCondition, "Test Unix socket POLLOUT poll cleanup removes peer condition"},
     {testUnixSocketAcceptCompletesPendingConnect, "Test Unix socket accept completes pending connect"},

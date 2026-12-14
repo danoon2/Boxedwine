@@ -26,7 +26,13 @@
 #if defined(BOXEDWINE_MULTI_THREADED) && defined(BOXEDWINE_OPENGL)
 #include "knativesystem.h"
 #endif
+#include <algorithm>
+#include <atomic>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <unordered_map>
 
 static bool signalIsIgnoredByDefault(U32 signal) {
     return signal == K_SIGURG || signal == K_SIGCONT || signal == K_SIGCHLD || signal == K_SIGWINCH;
@@ -328,243 +334,527 @@ U32 KThread::signal(U32 signal, bool wait) {
 #define FUTEX_CLOCK_REALTIME	256
 #define FUTEX_CMD_MASK		~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME)
 
-struct futex {
-public:
-    futex() : cond(std::make_shared<BoxedWineCondition>(B("futex"))) {}
+#define FUTEX_BITSET_MATCH_ANY	0xffffffff
 
-    U32 mask = 0;
+// FUTEX_WAKE_OP encoding (include/uapi/linux/futex.h)
+#define FUTEX_OP_SET		0
+#define FUTEX_OP_ADD		1
+#define FUTEX_OP_OR		2
+#define FUTEX_OP_ANDN		3
+#define FUTEX_OP_XOR		4
+#define FUTEX_OP_OPARG_SHIFT	8
+#define FUTEX_OP_CMP_EQ		0
+#define FUTEX_OP_CMP_NE		1
+#define FUTEX_OP_CMP_LT		2
+#define FUTEX_OP_CMP_LE		3
+#define FUTEX_OP_CMP_GT		4
+#define FUTEX_OP_CMP_GE		5
 
-    // these 5 fields are only updated when cond is held
-    KThread* thread = nullptr;
-    U64 address = 0;  
-    U32 expireTimeInMillies = 0;    
-    bool wake = false;
-    bool waiting = false;
+namespace {
+
+// A futex in private memory is identified by its address space and guest
+// address. A futex in a MAP_SHARED page is identified by the host RAM that
+// backs it, so every process sharing the page shares the futex. This follows
+// Linux, which keys private mappings by mm/address even without
+// FUTEX_PRIVATE_FLAG and shared mappings by their backing object and offset.
+struct FutexKey {
+    const void* space = nullptr; // KMemory* for private memory, nullptr for shared
+    U64 address = 0;             // guest address (private) or host RAM address (shared)
+
+    bool operator==(const FutexKey& other) const {
+        return space == other.space && address == other.address;
+    }
+    bool operator!=(const FutexKey& other) const {
+        return !(*this == other);
+    }
+};
+
+struct FutexKeyHash {
+    size_t operator()(const FutexKey& key) const {
+        U64 h = key.address ^ ((U64)(uintptr_t)key.space * 0x9E3779B97F4A7C15ull);
+        return (size_t)(h ^ (h >> 29));
+    }
+};
+
+// One waiter per thread, reused for each wait. It is queued from the moment
+// its value check succeeds until a wake or requeue moves it, or until the
+// thread leaves on its own (timeout, signal, termination).
+//
+// Lock order: futexTableMutex, then waiter->cond. key and queued change only
+// under the table lock. wake changes only while both are held, so either lock
+// is enough to read it.
+struct FutexWaiter {
+    FutexWaiter() : cond(std::make_shared<BoxedWineCondition>(B("futex"))) {}
 
     BOXEDWINE_CONDITION cond;
+    FutexKey key;
+    U32 bitset = 0;
+    U32 expireTimeInMillies = 0;
+    bool hasTimeout = false;
+    bool wake = false;
+    bool queued = false;
+    // Single threaded builds return -K_WAIT and re-enter the syscall until it
+    // completes; this marks a wait that is still in progress.
+    bool inSyscall = false;
 };
 
-static BOXEDWINE_MUTEX_NR systemFutexesMutex;
-static std::vector<std::unique_ptr<futex> > systemFutexes;
+BOXEDWINE_MUTEX_NR futexTableMutex;
+std::unordered_map<FutexKey, std::deque<FutexWaiter*>, FutexKeyHash> futexQueues;
+std::unordered_map<KThread*, std::shared_ptr<FutexWaiter>> futexWaiters;
 
-class SystemFutexesLock {
+class FutexTableLock {
 public:
-    SystemFutexesLock() {
-        BOXEDWINE_MUTEX_LOCK(systemFutexesMutex);
+    FutexTableLock() {
+        BOXEDWINE_MUTEX_LOCK(futexTableMutex);
     }
-
-    ~SystemFutexesLock() {
-        BOXEDWINE_MUTEX_UNLOCK(systemFutexesMutex);
+    ~FutexTableLock() {
+        BOXEDWINE_MUTEX_UNLOCK(futexTableMutex);
     }
+    FutexTableLock(const FutexTableLock&) = delete;
+    FutexTableLock& operator=(const FutexTableLock&) = delete;
 };
 
-static void initFutex(struct futex* f, KThread* thread, U64 address, U32 millies) {
-    f->thread = thread;
-    f->address = address;
-    f->expireTimeInMillies = millies;
-    f->wake = false;
-    f->mask = 0;
-    f->waiting = false;
+U32 futexLoad(const U8* ram) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    return std::atomic_ref<U32>(*(U32*)ram).load();
+#else
+    U32 value;
+    memcpy(&value, ram, 4);
+    return value;
+#endif
 }
 
-struct futex* getFutex(KThread* thread, U64 address) {
-    SystemFutexesLock futexesLock;
-
-    for (auto& entry : systemFutexes) {
-        struct futex* f = entry.get();
-        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-        if (f->address == address && f->thread == thread) {
-            return f;
+// Computes 0 or a negative errno.
+U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
+    if (address & 3) {
+        return -K_EINVAL;
+    }
+    if (!isPrivate) {
+        // Linux resolves the page for a shared futex even for a wake, so an
+        // unmapped address fails with EFAULT.
+        U8* ram = memory->getRamPtr(address, 4, false, true);
+        if (!ram) {
+            return -K_EFAULT;
+        }
+        if (memory->mapShared(address >> K_PAGE_SHIFT)) {
+            key.space = nullptr;
+            key.address = (U64)(uintptr_t)ram;
+            return 0;
         }
     }
-    return nullptr;
+    key.space = memory;
+    key.address = address;
+    return 0;
 }
 
-struct futex* allocFutex(KThread* thread, U64 address, U32 millies) {
-    SystemFutexesLock futexesLock;
+// Reads a futex timeout and converts it to an expiry on the
+// KSystem::getMilliesSinceStart() clock. FUTEX_WAIT timeouts are relative.
+// FUTEX_WAIT_BITSET timeouts are absolute, on CLOCK_REALTIME with
+// FUTEX_CLOCK_REALTIME and on CLOCK_MONOTONIC without it.
+U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, bool clockRealtime, bool& hasTimeout, U32& expire) {
+    hasTimeout = false;
+    expire = 0;
+    if (!pTime) {
+        return 0;
+    }
+    S64 seconds;
+    S64 nanos;
+    if (time64) {
+        if (!memory->canRead(pTime, 12)) {
+            return -K_EFAULT;
+        }
+        seconds = (S64)memory->readq(pTime);
+        // A 32-bit task's __kernel_timespec has 32 bits of tv_nsec followed by padding.
+        nanos = (S64)memory->readd(pTime + 8);
+    } else {
+        if (!memory->canRead(pTime, 8)) {
+            return -K_EFAULT;
+        }
+        seconds = (S32)memory->readd(pTime);
+        nanos = (S32)memory->readd(pTime + 4);
+    }
+    if (seconds < 0 || nanos < 0 || nanos >= 1000000000) {
+        return -K_EINVAL;
+    }
+    if (seconds > 0x7FFFFFFF) {
+        return 0; // over 68 years: treat as no timeout
+    }
+    S64 requestedUs = seconds * 1000000 + (nanos + 999) / 1000;
+    S64 remainingUs = requestedUs;
+    if (absolute) {
+        S64 nowUs = (S64)(clockRealtime ? KSystem::getSystemTimeAsMicroSeconds() : KSystem::getMicroCounter());
+        remainingUs = requestedUs - nowUs;
+    }
+    hasTimeout = true;
+    if (remainingUs <= 0) {
+        expire = KSystem::getMilliesSinceStart();
+        return 0;
+    }
+    S64 remainingMs = (remainingUs + 999) / 1000;
+    if (remainingMs >= 0x7FFFFFFF) {
+        hasTimeout = false; // longer than the millisecond clock can represent
+        return 0;
+    }
+    expire = KSystem::getMilliesSinceStart() + (U32)remainingMs;
+    return 0;
+}
 
-    for (auto& entry : systemFutexes) {
-        struct futex* f = entry.get();
-        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-        if (f->thread != nullptr) {
+// The callers below hold the table lock.
+
+void enqueueFutexWaiter(FutexWaiter* waiter, const FutexKey& key) {
+    waiter->key = key;
+    futexQueues[key].push_back(waiter);
+    waiter->queued = true;
+}
+
+void dequeueFutexWaiter(FutexWaiter* waiter) {
+    auto it = futexQueues.find(waiter->key);
+    if (it != futexQueues.end()) {
+        std::deque<FutexWaiter*>& queue = it->second;
+        queue.erase(std::remove(queue.begin(), queue.end(), waiter), queue.end());
+        if (queue.empty()) {
+            futexQueues.erase(it);
+        }
+    }
+    waiter->queued = false;
+}
+
+// Wakes up to maxWake waiters on key, oldest first, whose bitset intersects bitset.
+U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
+    auto it = futexQueues.find(key);
+    if (it == futexQueues.end() || !maxWake) {
+        return 0;
+    }
+    std::deque<FutexWaiter*>& queue = it->second;
+    U32 count = 0;
+    for (auto entry = queue.begin(); entry != queue.end() && count < maxWake;) {
+        FutexWaiter* waiter = *entry;
+        if (!(waiter->bitset & bitset)) {
+            ++entry;
             continue;
         }
-        initFutex(f, thread, address, millies);
-        return f;
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
+            waiter->wake = true;
+            waiter->queued = false;
+            BOXEDWINE_CONDITION_SIGNAL(waiter->cond);
+        }
+        entry = queue.erase(entry);
+        count++;
     }
+    if (queue.empty()) {
+        futexQueues.erase(it);
+    }
+    return count;
+}
 
-    std::unique_ptr<futex> entry(new futex());
-    struct futex* f = entry.get();
-    systemFutexes.push_back(std::move(entry));
+// Moves up to maxRequeue waiters, oldest first, from one futex to another
+// without waking them. Returns how many were moved.
+U32 requeueFutexWaiters(const FutexKey& from, const FutexKey& to, U32 maxRequeue) {
+    auto it = futexQueues.find(from);
+    if (it == futexQueues.end() || !maxRequeue) {
+        return 0;
+    }
+    if (from == to) {
+        return std::min(maxRequeue, (U32)it->second.size());
+    }
+    // References to unordered_map elements survive a rehash, iterators do not.
+    std::deque<FutexWaiter*>& source = it->second;
+    std::deque<FutexWaiter*>& target = futexQueues[to];
+    U32 count = 0;
+    while (!source.empty() && count < maxRequeue) {
+        FutexWaiter* waiter = source.front();
+        source.pop_front();
+        waiter->key = to;
+        target.push_back(waiter);
+        count++;
+    }
+    if (source.empty()) {
+        futexQueues.erase(from);
+    }
+    return count;
+}
+
+// Ends a wait that the thread is leaving without having been woken.
+U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
+    FutexTableLock lock;
+    waiter->inSyscall = false;
+    if (waiter->queued) {
+        dequeueFutexWaiter(waiter.get());
+        return result;
+    }
+    if (!waiter->wake) {
+        return result; // the thread's futex state was cleared
+    }
+    // A wake arrived while the thread was leaving.
+    if (result == (U32)-K_ETIMEDOUT) {
+        return 0;
+    }
+    // Hand the wake to another waiter so that it is not lost.
+    wakeFutexWaiters(waiter->key, 1, waiter->bitset);
+    return result;
+}
+
+U32 finishFutexWait(const std::shared_ptr<FutexWaiter>& waiter) {
+    waiter->inSyscall = false;
+    return 0;
+}
+
+U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool absolute, bool clockRealtime, U32 bitset, bool isPrivate) {
+    KMemory* memory = thread->memory;
+    std::shared_ptr<FutexWaiter> waiter;
+    bool fresh = true;
+
+#ifndef BOXEDWINE_MULTI_THREADED
     {
-        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-        initFutex(f, thread, address, millies);
-    }
-    return f;
-}
-
-void freeFutex(struct futex* f) {
-    f->thread = nullptr;
-    f->address = 0;
-}
-
-void KThread::clearFutexes() {
-    SystemFutexesLock futexesLock;
-
-    for (auto& entry : systemFutexes) {
-        struct futex* f = entry.get();
-        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-        if (f->thread == this) {
-            freeFutex(f);
+        FutexTableLock lock;
+        auto it = futexWaiters.find(thread);
+        if (it != futexWaiters.end() && it->second->inSyscall) {
+            waiter = it->second;
+            fresh = false;
         }
     }
-}
-
-U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64) {
-    U64 ramAddress = 0;
-    U32 cmd = (op & FUTEX_CMD_MASK);
-    bool isPrivate = (op & FUTEX_PRIVATE_FLAG) != 0;
-
-    if (isPrivate) {
-        ramAddress = addr;
-    } else {
-        ramAddress = (U64)memory->getRamPtr(addr, 4, false, true);
-    }
-    if (ramAddress == 0) {
-        // A shared futex may have been unmapped before this syscall.
-        // Report the guest memory error instead of terminating the emulator.
-        return -K_EFAULT;
-    }
-    /*
-    * from kernel source, if I ever implement one of these I need to note pTime actually contains val2
-    if (cmd == FUTEX_REQUEUE || cmd == FUTEX_CMP_REQUEUE ||
-        cmd == FUTEX_CMP_REQUEUE_PI || cmd == FUTEX_WAKE_OP)
-        val2 = (u32)(unsigned long)utime;
-        */    
-    if (cmd ==FUTEX_WAIT || cmd == FUTEX_WAIT_BITSET) {
-        //klog_fmt("%x/%x futux WAIT addr=%x op=%x val=%x ram=%x", id, process->id, addr, op, value, (U32)ramAddress);
-        struct futex* f;
-        U32 expireTime = 0xFFFFFFFF;
-
-        if (pTime != 0) {
-            if (time64) {
-                U64 seconds = memory->readq(pTime);
-                U32 nano = memory->readd(pTime + 8);
-
-                if (cmd == FUTEX_WAIT) {
-                    // FUTEX_WAIT timeout is relative
-                    expireTime = (U32)(seconds * 1000 + nano / 1000000);
-                } else {
-                    expireTime = (U32)((seconds * 1000 + nano / 1000000) - KSystem::getSystemTimeAsMicroSeconds() / 1000);
-                }
-            } else {
-                U32 seconds = memory->readd(pTime);
-                U32 nano = memory->readd(pTime + 4);
-
-                if (cmd == FUTEX_WAIT) {
-                    // FUTEX_WAIT timeout is relative
-                    expireTime = seconds * 1000 + nano / 1000000;
-                } else {
-                    expireTime = (U32)((seconds * 1000 + nano / 1000000) - KSystem::getSystemTimeAsMicroSeconds() / 1000);
-                }
-            }
-            expireTime += KSystem::getMilliesSinceStart();
+#endif
+    if (fresh) {
+        FutexKey key;
+        U32 result = getFutexKey(memory, addr, isPrivate, key);
+        if (result) {
+            return result;
         }
-
-        f = getFutex(this, ramAddress);
-
-        if (!f) {            
-            f = allocFutex(this, ramAddress, expireTime);
-            if (cmd == FUTEX_WAIT_BITSET) {
-                f->mask = val3;
-            }
+        bool hasTimeout;
+        U32 expire;
+        result = readFutexTimeout(memory, pTime, time64, absolute, clockRealtime, hasTimeout, expire);
+        if (result) {
+            return result;
         }
-
-        // The loading of the futex word's value, the comparison of that value
-        // with the expected value, and the actual blocking will happen
-        // atomically and will be totally ordered with respect to concurrent
-        // operations performed by other threads on the same futex word.
-        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-
-        U32 currentValue = memory->readd(addr);
-        if (currentValue != value) {
-            //klog_fmt("   %x/%x futux addr=%x op=%x val=%x ram=%x NEW VALUE 2nd try %x", id, process->id, addr, op, value, (U32)ramAddress, currentValue);
-            freeFutex(f);
+        FutexTableLock lock;
+        U8* ram = memory->getRamPtr(addr, 4, false);
+        if (!ram) {
+            return -K_EFAULT;
+        }
+        // Loading and comparing the futex word and queueing the waiter are
+        // atomic with respect to wake, requeue and wake-op, which all hold the
+        // table lock.
+        if (futexLoad(ram) != value) {
             return -K_EWOULDBLOCK;
         }
-        f->waiting = true;
-        while (true) {                        
-            if (this->pendingSignals) {
-                // I know this is a nested if statement, but it makes setting a break point easier
-                if (runSignals()) {
-                    //klog_fmt("   %x/%x futux addr=%x op=%x val=%x ram=%x RAN SIGNAL", id, process->id, addr, op, value, (U32)ramAddress);
-                    freeFutex(f);
-                    return -K_CONTINUE;
+        std::shared_ptr<FutexWaiter>& entry = futexWaiters[thread];
+        if (!entry) {
+            entry = std::make_shared<FutexWaiter>();
+        }
+        waiter = entry;
+        waiter->wake = false;
+        waiter->bitset = bitset;
+        waiter->hasTimeout = hasTimeout;
+        waiter->expireTimeInMillies = expire;
+        waiter->inSyscall = true;
+        enqueueFutexWaiter(waiter.get(), key);
+    }
+
+    while (true) {
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
+            if (waiter->wake) {
+                return finishFutexWait(waiter);
+            }
+        }
+        if (thread->pendingSignals && thread->runSignals()) {
+            return leaveFutexWait(waiter, -K_CONTINUE);
+        }
+        U32 exitResult = 0;
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
+            if (waiter->wake) {
+                return finishFutexWait(waiter);
+            }
+            if (waiter->hasTimeout) {
+                S32 diff = (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart());
+                if (diff <= 0) {
+                    exitResult = -K_ETIMEDOUT;
+                } else {
+                    BOXEDWINE_CONDITION_WAIT_TIMEOUT(waiter->cond, (U32)diff);
                 }
-            }            
-            if (f->wake) {
-                freeFutex(f);
-                return 0;
-            }            
-            if (f->expireTimeInMillies<0x7FFFFFFF) {
-                S32 diff = f->expireTimeInMillies - KSystem::getMilliesSinceStart();
-                if (diff<=0) {
-                    freeFutex(f);
-                    return -K_ETIMEDOUT;
-                }
-                //klog_fmt("   %x/%x futux SLEEPING %x addr=%x op=%x val=%x ram=%x", id, process->id, (U32)diff, addr, op, value, (U32)ramAddress);
-                BOXEDWINE_CONDITION_WAIT_TIMEOUT(f->cond, (U32)diff);
-                //klog_fmt("   %x/%x futux DONE SLEEPING %x addr=%x op=%x val=%x ram=%x wake=%d", id, process->id, (U32)diff, addr, op, value, (U32)ramAddress, f->wake);
             } else {
-                //klog_fmt("   %x/%x futux SLEEPING addr=%x op=%x val=%x ram=%x", id, process->id, addr, op, value, (U32)ramAddress);
-                BOXEDWINE_CONDITION_WAIT(f->cond);
-                //klog_fmt("   %x/%x futux DONE SLEEPING addr=%x op=%x val=%x ram=%x wake=%d", id, process->id, addr, op, value, (U32)ramAddress, f->wake);
+                BOXEDWINE_CONDITION_WAIT(waiter->cond);
             }
 #ifdef BOXEDWINE_MULTI_THREADED
-			if (this->terminating) {
-                freeFutex(f);
-				return -K_EINTR;
-			}
-            if (KThread::currentThread()->startSignal) {
-                KThread::currentThread()->startSignal = false;
-                freeFutex(f);
-                return -K_CONTINUE;
+            if (!exitResult) {
+                if (waiter->wake) {
+                    return finishFutexWait(waiter);
+                }
+                if (thread->terminating) {
+                    exitResult = -K_EINTR;
+                } else if (thread->startSignal) {
+                    thread->startSignal = false;
+                    exitResult = -K_CONTINUE;
+                }
             }
 #endif
         }
-    } else if (cmd ==FUTEX_WAKE || cmd == FUTEX_WAKE_BITSET) {
-        U32 count = 0;
-        //klog_fmt("%x/%x futux wake addr=%x op=%x val=%x ram=%x", id, process->id, addr, op, value, (U32)ramAddress);
-        {            
-            SystemFutexesLock futexesLock;
-            for (auto& entry : systemFutexes) {
-                if (count >= value) {
-                    break;
-                }
-                struct futex* f = entry.get();
-                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(f->cond);
-                if (!f->thread) {
-                    continue;
-                }
-                bool processCheck = (!isPrivate || f->thread->process->id == this->process->id);
-                bool addressCheck = f->address == ramAddress;
-                bool maskCheck = ((cmd != FUTEX_WAKE_BITSET) || (f->mask & val3));
-                bool waiting = f->waiting; // there is a small gap when waiting on a futex between creating the futex and getting the lock for this to be false
-                if (processCheck && addressCheck && !f->wake && maskCheck) {
-                    if (!waiting) {
-                        continue;
-                    }
-                    f->wake = true;
-                    BOXEDWINE_CONDITION_SIGNAL(f->cond);
-                    count++;
-                }
+        if (exitResult) {
+            return leaveFutexWait(waiter, exitResult);
+        }
+    }
+}
+
+// Applies a FUTEX_WAKE_OP operation to *ram and returns the old value.
+U32 futexWakeOpModify(U8* ram, U32 op, U32 oparg) {
+    auto apply = [op, oparg](U32 old) -> U32 {
+        switch (op) {
+        case FUTEX_OP_SET: return oparg;
+        case FUTEX_OP_ADD: return old + oparg;
+        case FUTEX_OP_OR: return old | oparg;
+        case FUTEX_OP_ANDN: return old & ~oparg;
+        default: return old ^ oparg; // FUTEX_OP_XOR, validated by the caller
+        }
+    };
+#ifdef BOXEDWINE_MULTI_THREADED
+    std::atomic_ref<U32> word(*(U32*)ram);
+    U32 old = word.load();
+    while (!word.compare_exchange_weak(old, apply(old))) {
+    }
+    return old;
+#else
+    U32 old;
+    memcpy(&old, ram, 4);
+    U32 result = apply(old);
+    memcpy(ram, &result, 4);
+    return old;
+#endif
+}
+
+bool futexWakeOpCompare(U32 cmp, S32 old, S32 cmparg) {
+    switch (cmp) {
+    case FUTEX_OP_CMP_EQ: return old == cmparg;
+    case FUTEX_OP_CMP_NE: return old != cmparg;
+    case FUTEX_OP_CMP_LT: return old < cmparg;
+    case FUTEX_OP_CMP_LE: return old <= cmparg;
+    case FUTEX_OP_CMP_GT: return old > cmparg;
+    default: return old >= cmparg; // FUTEX_OP_CMP_GE, validated by the caller
+    }
+}
+
+S32 signExtend12(U32 value) {
+    return (S32)(value << 20) >> 20;
+}
+
+} // namespace
+
+void KThread::clearFutexes() {
+    FutexTableLock lock;
+    auto it = futexWaiters.find(this);
+    if (it == futexWaiters.end()) {
+        return;
+    }
+    // A thread still inside futexWait keeps the waiter alive through its own reference.
+    std::shared_ptr<FutexWaiter> waiter = it->second;
+    if (waiter->queued) {
+        dequeueFutexWaiter(waiter.get());
+    }
+    waiter->inSyscall = false;
+    futexWaiters.erase(it);
+}
+
+// In the Linux ABI the fourth argument is the timeout for the wait commands
+// and a count (val2) for FUTEX_REQUEUE, FUTEX_CMP_REQUEUE and FUTEX_WAKE_OP;
+// the fifth argument (val2 here) is uaddr2.
+U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64) {
+    U32 cmd = (op & FUTEX_CMD_MASK);
+    bool isPrivate = (op & FUTEX_PRIVATE_FLAG) != 0;
+    bool clockRealtime = (op & FUTEX_CLOCK_REALTIME) != 0;
+
+    if (clockRealtime && cmd != FUTEX_WAIT && cmd != FUTEX_WAIT_BITSET) {
+        return -K_ENOSYS;
+    }
+
+    switch (cmd) {
+    case FUTEX_WAIT:
+        return futexWait(this, addr, value, pTime, time64, false, clockRealtime, FUTEX_BITSET_MATCH_ANY, isPrivate);
+    case FUTEX_WAIT_BITSET:
+        if (!val3) {
+            return -K_EINVAL;
+        }
+        return futexWait(this, addr, value, pTime, time64, true, clockRealtime, val3, isPrivate);
+    case FUTEX_WAKE:
+    case FUTEX_WAKE_BITSET: {
+        U32 bitset = (cmd == FUTEX_WAKE) ? FUTEX_BITSET_MATCH_ANY : val3;
+        if (!bitset) {
+            return -K_EINVAL;
+        }
+        FutexKey key;
+        U32 result = getFutexKey(memory, addr, isPrivate, key);
+        if (result) {
+            return result;
+        }
+        FutexTableLock lock;
+        return wakeFutexWaiters(key, value, bitset);
+    }
+    case FUTEX_REQUEUE:
+    case FUTEX_CMP_REQUEUE: {
+        S32 maxWake = (S32)value;
+        S32 maxRequeue = (S32)pTime;
+        if (maxWake < 0 || maxRequeue < 0) {
+            return -K_EINVAL;
+        }
+        FutexKey key;
+        FutexKey key2;
+        U32 result = getFutexKey(memory, addr, isPrivate, key);
+        if (!result) {
+            result = getFutexKey(memory, val2, isPrivate, key2);
+        }
+        if (result) {
+            return result;
+        }
+        FutexTableLock lock;
+        if (cmd == FUTEX_CMP_REQUEUE) {
+            U8* ram = memory->getRamPtr(addr, 4, false);
+            if (!ram) {
+                return -K_EFAULT;
+            }
+            if (futexLoad(ram) != val3) {
+                return -K_EAGAIN;
             }
         }
-        //klog_fmt("    %x/%x futux wake finished addr=%x op=%x val=%x ram=%x count=%d", id, process->id, addr, op, value, (U32)ramAddress, count);
-        return count;
-    } else {
+        U32 woken = wakeFutexWaiters(key, (U32)maxWake, FUTEX_BITSET_MATCH_ANY);
+        return woken + requeueFutexWaiters(key, key2, (U32)maxRequeue);
+    }
+    case FUTEX_WAKE_OP: {
+        U32 wakeOp = (val3 >> 28) & 7;
+        U32 cmp = (val3 >> 24) & 15;
+        U32 oparg = (U32)signExtend12((val3 >> 12) & 0xfff);
+        S32 cmparg = signExtend12(val3 & 0xfff);
+        if (val3 & (FUTEX_OP_OPARG_SHIFT << 28)) {
+            // Linux warns about and masks an out of range shift.
+            oparg = 1u << (oparg & 31);
+        }
+        if (wakeOp > FUTEX_OP_XOR || cmp > FUTEX_OP_CMP_GE) {
+            return -K_ENOSYS;
+        }
+        FutexKey key;
+        FutexKey key2;
+        U32 result = getFutexKey(memory, addr, isPrivate, key);
+        if (!result) {
+            result = getFutexKey(memory, val2, isPrivate, key2);
+        }
+        if (result) {
+            return result;
+        }
+        FutexTableLock lock;
+        U8* ram2 = memory->getRamPtr(val2, 4, true);
+        if (!ram2) {
+            return -K_EFAULT;
+        }
+        S32 old = (S32)futexWakeOpModify(ram2, wakeOp, oparg);
+        U32 woken = wakeFutexWaiters(key, value, FUTEX_BITSET_MATCH_ANY);
+        S32 maxWake2 = (S32)pTime;
+        if (maxWake2 > 0 && futexWakeOpCompare(cmp, old, cmparg)) {
+            woken += wakeFutexWaiters(key2, (U32)maxWake2, FUTEX_BITSET_MATCH_ANY);
+        }
+        return woken;
+    }
+    default:
         kwarn_fmt("syscall __NR_futex op %d not implemented", op);
-        return -1;
+        return -K_ENOSYS;
     }
 }
 

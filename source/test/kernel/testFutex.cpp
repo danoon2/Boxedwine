@@ -24,6 +24,31 @@ constexpr U32 TEST_FUTEX_WAIT = 0;
 constexpr U32 TEST_FUTEX_WAKE = 1;
 constexpr U32 TEST_FUTEX_PRIVATE_FLAG = 128;
 constexpr U32 TEST_FUTEX_VALUE = 0x12345678;
+constexpr U32 TEST_FUTEX_ADDRESS2 = TEST_HEAP_ADDRESS + 0x9A0;
+constexpr U32 TEST_FUTEX_TIMESPEC = TEST_HEAP_ADDRESS + 0x9C0;
+constexpr U32 TEST_FUTEX_REQUEUE = 3;
+constexpr U32 TEST_FUTEX_CMP_REQUEUE = 4;
+constexpr U32 TEST_FUTEX_WAKE_OP = 5;
+constexpr U32 TEST_FUTEX_LOCK_PI = 6;
+constexpr U32 TEST_FUTEX_WAIT_BITSET = 9;
+constexpr U32 TEST_FUTEX_WAKE_BITSET = 10;
+constexpr U32 TEST_FUTEX_CLOCK_REALTIME = 256;
+constexpr U32 TEST_FUTEX_MAX_COUNT = 0x7FFFFFFF;
+
+U32 testFutexWakeOp(U32 op, U32 oparg, U32 cmp, U32 cmparg) {
+    return ((op & 0xf) << 28) | ((cmp & 0xf) << 24) | ((oparg & 0xfff) << 12) | (cmparg & 0xfff);
+}
+
+void testFutexExpect(U32 result, S32 expected, const char* what) {
+    if (result != (U32)expected) {
+        testFail("%s: expected %d, got %d", what, expected, (S32)result);
+    }
+}
+
+void testFutexWriteTimespec(U32 address, U32 seconds, U32 nanos) {
+    testContext().memory->writed(address, seconds);
+    testContext().memory->writed(address + 4, nanos);
+}
 
 bool waitForFutexWorker(const std::atomic<bool>& done, U32 timeoutMs) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -99,5 +124,346 @@ void testTerminatingThreadDoesNotEnterFutexWait() {
     context.process->deleteThread(waiter);
 #endif
 }
+
+void testFutexArgumentErrors() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS + 1, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, 0, 0, 0, false),
+        -K_EINVAL, "unaligned futex wait");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS + 2, TEST_FUTEX_WAKE, 1, 0, 0, 0, false),
+        -K_EINVAL, "unaligned futex wake");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE + 1, 0, 0, 0, false),
+        -K_EWOULDBLOCK, "private wait with a different value");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE + 1, 0, 0, 0, false),
+        -K_EWOULDBLOCK, "shared wait with a different value");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, 0, 0, 0, false),
+        -K_EINVAL, "wait with an empty bitset");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_BITSET | TEST_FUTEX_PRIVATE_FLAG, 1, 0, 0, 0, false),
+        -K_EINVAL, "wake with an empty bitset");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_LOCK_PI | TEST_FUTEX_PRIVATE_FLAG, 0, 0, 0, 0, false),
+        -K_ENOSYS, "unsupported priority-inheritance command");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_CLOCK_REALTIME, 1, 0, 0, 0, false),
+        -K_ENOSYS, "FUTEX_CLOCK_REALTIME on a wake");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG, (U32)-1, 0, TEST_FUTEX_ADDRESS2, 0, false),
+        -K_EINVAL, "requeue with a negative wake count");
+
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 0, 1000000000);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false),
+        -K_EINVAL, "timeout with tv_nsec out of range");
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, (U32)-1, 0);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false),
+        -K_EINVAL, "timeout with negative tv_sec");
+}
+
+void testFutexExpiredTimeoutsUseTheRequestedClock() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+
+    // A zero relative timeout expires at once.
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 0, 0);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false),
+        -K_ETIMEDOUT, "zero relative timeout");
+
+    // Absolute deadlines in the past on CLOCK_MONOTONIC (the default for
+    // FUTEX_WAIT_BITSET) and on CLOCK_REALTIME.
+    U64 monotonicUs = KSystem::getMicroCounter();
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, (U32)(monotonicUs / 1000000), (U32)(monotonicUs % 1000000) * 1000);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, false),
+        -K_ETIMEDOUT, "past CLOCK_MONOTONIC deadline");
+
+    U64 realtimeUs = KSystem::getSystemTimeAsMicroSeconds() - 1000000;
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, (U32)(realtimeUs / 1000000), (U32)(realtimeUs % 1000000) * 1000);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG | TEST_FUTEX_CLOCK_REALTIME, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, false),
+        -K_ETIMEDOUT, "past CLOCK_REALTIME deadline");
+
+    // time64 layout: 64-bit tv_sec, then 32-bit tv_nsec and padding.
+    context.memory->writeq(TEST_FUTEX_TIMESPEC, 0);
+    context.memory->writed(TEST_FUTEX_TIMESPEC + 8, 0);
+    context.memory->writed(TEST_FUTEX_TIMESPEC + 12, 0xFFFFFFFF);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, true),
+        -K_ETIMEDOUT, "past time64 CLOCK_MONOTONIC deadline");
+
+    // A thread that timed out is no longer queued.
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false),
+        0, "wake after timeouts");
+}
+
+void testFutexWakeOpUpdatesSecondWord() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    const U32 command = TEST_FUTEX_WAKE_OP | TEST_FUTEX_PRIVATE_FLAG;
+    struct {
+        U32 op;
+        U32 oparg;
+        U32 before;
+        U32 after;
+    } cases[] = {
+        {0, 5, 1, 5},                 // SET
+        {1, 5, 1, 6},                 // ADD
+        {1, 0xfff, 1, 0},             // ADD of a sign-extended -1
+        {2, 6, 1, 7},                 // OR
+        {3, 1, 3, 2},                 // ANDN
+        {4, 3, 1, 2},                 // XOR
+        {0 | 8, 4, 0, 1u << 4},       // SET with FUTEX_OP_OPARG_SHIFT
+    };
+    for (const auto& c : cases) {
+        context.memory->writed(TEST_FUTEX_ADDRESS2, c.before);
+        testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, command, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(c.op, c.oparg, 0, 0), false),
+            0, "wake-op without waiters");
+        U32 after = context.memory->readd(TEST_FUTEX_ADDRESS2);
+        if (after != c.after) {
+            testFail("wake-op %u oparg %u on %u: expected %u, got %u", c.op, c.oparg, c.before, c.after, after);
+        }
+    }
+
+    context.memory->writed(TEST_FUTEX_ADDRESS2, 9);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, command, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(5, 1, 0, 0), false),
+        -K_ENOSYS, "unknown wake-op operation");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, command, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(0, 1, 6, 0), false),
+        -K_ENOSYS, "unknown wake-op comparison");
+    if (context.memory->readd(TEST_FUTEX_ADDRESS2) != 9) {
+        testFail("a rejected wake-op must not modify the second word");
+    }
+}
+
+void testFutexCmpRequeueChecksValue() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_CMP_REQUEUE | TEST_FUTEX_PRIVATE_FLAG, 1, TEST_FUTEX_MAX_COUNT, TEST_FUTEX_ADDRESS2, TEST_FUTEX_VALUE + 1, false),
+        -K_EAGAIN, "cmp-requeue with a different value");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_CMP_REQUEUE | TEST_FUTEX_PRIVATE_FLAG, 1, TEST_FUTEX_MAX_COUNT, TEST_FUTEX_ADDRESS2, TEST_FUTEX_VALUE, false),
+        0, "cmp-requeue without waiters");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG, 1, TEST_FUTEX_MAX_COUNT, TEST_FUTEX_ADDRESS2, 0, false),
+        0, "requeue without waiters");
+}
+
+#ifdef BOXEDWINE_MULTI_THREADED
+namespace {
+
+// Runs one futex call on a new guest thread of the test process.
+class FutexTestWaiter {
+public:
+    FutexTestWaiter(U32 addr, U32 op, U32 value, U32 pTime = 0, U32 val3 = 0) {
+        thread = testContext().process->createThread();
+        KThread* guest = thread;
+        worker = std::thread([this, guest, addr, op, value, pTime, val3]() {
+            KThread::setCurrentThread(guest);
+            result.store(guest->futex(addr, op, value, pTime, 0, val3, false), std::memory_order_release);
+            done.store(true, std::memory_order_release);
+            KThread::setCurrentThread(nullptr);
+        });
+    }
+
+    ~FutexTestWaiter() {
+        if (!waitForFutexWorker(done, 0)) {
+            // Release a waiter that a failed test left blocked.
+            thread->terminating = true;
+            for (U32 address : {TEST_FUTEX_ADDRESS, TEST_FUTEX_ADDRESS2}) {
+                testContext().thread->futex(address, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false);
+                testContext().thread->futex(address, TEST_FUTEX_WAKE, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false);
+            }
+        }
+        worker.join();
+        testContext().process->deleteThread(thread);
+    }
+
+    bool finished(U32 timeoutMs = 2000) {
+        return waitForFutexWorker(done, timeoutMs);
+    }
+
+    U32 value() const {
+        return result.load(std::memory_order_acquire);
+    }
+
+    KThread* thread = nullptr;
+    std::atomic<bool> done{false};
+    std::atomic<U32> result{0};
+    std::thread worker;
+};
+
+// Waking returns 1 once the waiter is queued: retry until then, or give up.
+bool wakeOneWhenQueued(U32 addr, U32 op, U32 bitset = 0xffffffff) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (testContext().thread->futex(addr, op, 1, 0, 0, bitset, false) == 1) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+void sleepUntilQueued() {
+    // Long enough for new waiter threads to reach their wait.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+
+} // namespace
+
+void testFutexWakeReleasesWaiter() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    {
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+        KThread::setCurrentThread(mainThread);
+        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG)) {
+            testFail("private wake never found the waiter");
+        } else if (!waiter.finished()) {
+            testFail("woken waiter did not return");
+        } else {
+            testFutexExpect(waiter.value(), 0, "woken private waiter");
+        }
+    }
+    {
+        // Linux keys private memory by address space whether or not
+        // FUTEX_PRIVATE_FLAG is given: a shared-style wake (as robust-list and
+        // CLONE_CHILD_CLEARTID cleanup issue) reaches a private waiter.
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+        KThread::setCurrentThread(mainThread);
+        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE)) {
+            testFail("wake without FUTEX_PRIVATE_FLAG did not reach a private waiter");
+        } else if (!waiter.finished()) {
+            testFail("woken waiter did not return");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+}
+
+void testFutexSharedMappingWake() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    constexpr U32 address = 0x62000000;
+    if (context.memory->mmap(context.thread, address, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+        K_MAP_FIXED | K_MAP_SHARED | K_MAP_ANONYMOUS, -1, 0) != address) {
+        testFail("map shared futex page");
+        return;
+    }
+    context.memory->writed(address, TEST_FUTEX_VALUE);
+    {
+        FutexTestWaiter waiter(address, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE);
+        KThread::setCurrentThread(mainThread);
+        if (!wakeOneWhenQueued(address, TEST_FUTEX_WAKE)) {
+            testFail("shared wake never found the waiter");
+        } else if (!waiter.finished()) {
+            testFail("woken shared waiter did not return");
+        } else {
+            testFutexExpect(waiter.value(), 0, "woken shared waiter");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+    context.memory->unmap(address, K_PAGE_SIZE);
+}
+
+void testFutexBitsetSelectsWaiters() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 0x7FFFFFFF, 0);
+    const U32 wakeBitset = TEST_FUTEX_WAKE_BITSET | TEST_FUTEX_PRIVATE_FLAG;
+    {
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0x1);
+        KThread::setCurrentThread(mainThread);
+        sleepUntilQueued();
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, wakeBitset, 1, 0, 0, 0x2, false), 0, "wake with a disjoint bitset");
+        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, wakeBitset, 0x1)) {
+            testFail("wake with a matching bitset did not wake the waiter");
+        } else if (!waiter.finished()) {
+            testFail("bitset waiter did not return");
+        }
+    }
+    {
+        // A plain FUTEX_WAIT matches every bitset.
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+        KThread::setCurrentThread(mainThread);
+        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, wakeBitset, 0x80000000)) {
+            testFail("FUTEX_WAKE_BITSET did not wake a FUTEX_WAIT waiter");
+        } else if (!waiter.finished()) {
+            testFail("plain waiter did not return");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+}
+
+void testFutexRequeueMovesWaiters() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    const U32 privateFlag = TEST_FUTEX_PRIVATE_FLAG;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    context.memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    {
+        FutexTestWaiter first(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter second(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter third(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        KThread::setCurrentThread(mainThread);
+        sleepUntilQueued();
+
+        // Wake one, move the other two.
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_CMP_REQUEUE | privateFlag, 1, TEST_FUTEX_MAX_COUNT, TEST_FUTEX_ADDRESS2, TEST_FUTEX_VALUE, false),
+            3, "cmp-requeue of three waiters");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        int finished = (int)first.done.load() + (int)second.done.load() + (int)third.done.load();
+        if (finished != 1) {
+            testFail("cmp-requeue should wake exactly one waiter, %d returned", finished);
+        }
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | privateFlag, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false),
+            0, "wake on the old futex after requeue");
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAKE | privateFlag, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false),
+            2, "wake on the new futex after requeue");
+        if (!first.finished() || !second.finished() || !third.finished()) {
+            testFail("requeued waiters did not return");
+        } else {
+            testFutexExpect(first.value(), 0, "first requeued waiter");
+            testFutexExpect(second.value(), 0, "second requeued waiter");
+            testFutexExpect(third.value(), 0, "third requeued waiter");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+}
+
+void testFutexWakeOpWakesBothFutexes() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    const U32 privateFlag = TEST_FUTEX_PRIVATE_FLAG;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    context.memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    {
+        FutexTestWaiter waiter1(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter waiter2(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | privateFlag, 0);
+        KThread::setCurrentThread(mainThread);
+        sleepUntilQueued();
+
+        // *uaddr2 += 1, then wake uaddr2 too if its old value was 0.
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_OP | privateFlag, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(1, 1, 0, 0), false),
+            2, "wake-op waking both futexes");
+        if (context.memory->readd(TEST_FUTEX_ADDRESS2) != 1) {
+            testFail("wake-op did not add to the second word");
+        }
+        if (!waiter1.finished() || !waiter2.finished()) {
+            testFail("wake-op waiters did not return");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+}
+
+void testFutexMonotonicDeadlineWaits() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    U64 deadlineUs = KSystem::getMicroCounter() + 60000;
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, (U32)(deadlineUs / 1000000), (U32)(deadlineUs % 1000000) * 1000);
+    auto start = std::chrono::steady_clock::now();
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, false),
+        -K_ETIMEDOUT, "CLOCK_MONOTONIC deadline 60ms ahead");
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (elapsedMs < 50 || elapsedMs > 2000) {
+        testFail("CLOCK_MONOTONIC deadline 60ms ahead waited %d ms", (int)elapsedMs);
+    }
+}
+#endif
 
 #endif
