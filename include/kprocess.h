@@ -126,15 +126,12 @@ public:
 
 typedef std::shared_ptr<MappedFile> MappedFilePtr;
 
-#define K_SIG_INFO_SIZE 10
-
 class KSigAction {
 public:
     U32 handlerAndSigAction = 0;
     U64 mask = 0;
     U32 flags = 0;
     U32 restorer = 0;
-    U32 sigInfo[K_SIG_INFO_SIZE] = { 0 };
 
     void writeSigAction(KMemory* memory, U32 address, U32 sigsetSize);
     void readSigAction(KMemory* memory, U32 address, U32 sigsetSize);
@@ -143,7 +140,6 @@ public:
         mask = 0;
         flags = 0;
         restorer = 0;
-        memset(sigInfo, 0, sizeof(sigInfo));
     }
 };
 
@@ -247,12 +243,13 @@ public:
     bool isStopped();
     bool isTerminated();
     KThread* startProcess(BString currentDirectory, const std::vector<BString>& args, const std::vector<BString>& envValues, int userId, int groupId, int effectiveUserId, int effectiveGroupId);
-    void signalProcess(U32 signal);
+    void signalProcess(U32 signal, const U32* info);
     void signalIO(U32 code, S32 band, FD fd);
     void signalCHLD(U32 code, U32 childPid, U32 sendingUID, S32 exitCode);
     void signalALRM();
     void printStack();
-    U32 signal(U32 signal);
+    // info is the siginfo to deliver; nullptr means SI_USER from the calling thread.
+    U32 signal(U32 signal, const U32* info = nullptr);
     void signalFd(KThread* thread, U32 signal);
     bool isSystemProcess() {return this->systemProcess;}
 
@@ -298,6 +295,8 @@ public:
     U32 getcwd(U32 buffer, U32 size);
     U32 getdents(FD fildes, U32 dirp, U32 count, bool is64);
     U32 getrusuage(KThread* thread, U32 who, U32 usage);
+    // CPU time of the live threads, in microseconds, with or without system time.
+    U64 getCpuTime(bool userOnly);
     U32 ioctl(KThread* thread, FD fildes, U32 request);
     U32 link(BString from, BString to);
     S64 llseek(FD fildes, S64 offset, U32 whence);
@@ -356,6 +355,7 @@ public:
     U32 effectiveUserId = 0;
     U32 effectiveGroupId = 0;
     U64 pendingSignals = 0;
+    KSignalQueue pendingSignalQueue; // guarded by pendingSignalsMutex
     BOXEDWINE_MUTEX pendingSignalsMutex;
     U32 signaled = 0;
     U32 exitCode = 0;

@@ -214,12 +214,11 @@ void testWaitPid() {
     expectWaitResult("ptrace(PTRACE_POKEUSER DR7) returns success", runPtrace(context, K_PTRACE_POKEUSER, hardwareThread->id, I386_DEBUGREG_OFFSET + 7 * 4, 1), 0);
 
     parent->sigActions[K_SIGTRAP].handlerAndSigAction = TEST_CODE_ADDRESS + 1;
-    memset(parent->sigActions[K_SIGTRAP].sigInfo, 0, sizeof(parent->sigActions[K_SIGTRAP].sigInfo));
     hardwareThread->signalDebugTrap(4, 1);
     context.memory->writed(STATUS_ADDRESS, 0);
     expectWaitResult("waitpid(tid) reports ptrace hardware breakpoint trap", KSystem::waitpid(thread, hardwareThread->id, STATUS_ADDRESS, K_WNOHANG), hardwareThread->id);
     expectWaitResult("waitpid(tid) writes hardware breakpoint SIGTRAP status", context.memory->readd(STATUS_ADDRESS), (K_SIGTRAP << 8) | 0x7f);
-    if (parent->sigActions[K_SIGTRAP].sigInfo[0] == K_SIGTRAP) {
+    if (hardwareThread->inSignal) {
         testFail("ptrace hardware breakpoint trap used the in-process SIGTRAP handler");
     }
     parent->deleteThread(hardwareThread);
@@ -232,13 +231,12 @@ void testWaitPid() {
     expectWaitResult("waitpid(tid) reports software breakpoint attach stop", KSystem::waitpid(thread, softwareBreakpointThread->id, STATUS_ADDRESS, 0), softwareBreakpointThread->id);
     expectWaitResult("ptrace(PTRACE_CONT) before software breakpoint returns success", runPtrace(context, K_PTRACE_CONT, softwareBreakpointThread->id, 0, 0), 0);
     parent->sigActions[K_SIGTRAP].handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
-    memset(parent->sigActions[K_SIGTRAP].sigInfo, 0, sizeof(parent->sigActions[K_SIGTRAP].sigInfo));
     softwareBreakpointThread->cpu->eip.u32++;
     softwareBreakpointThread->signalTrap();
     context.memory->writed(STATUS_ADDRESS, 0);
     expectWaitResult("waitpid(tid) reports ptrace software breakpoint trap", KSystem::waitpid(thread, softwareBreakpointThread->id, STATUS_ADDRESS, K_WNOHANG), softwareBreakpointThread->id);
     expectWaitResult("waitpid(tid) writes software breakpoint SIGTRAP status", context.memory->readd(STATUS_ADDRESS), (K_SIGTRAP << 8) | 0x7f);
-    if (parent->sigActions[K_SIGTRAP].sigInfo[0] == K_SIGTRAP) {
+    if (softwareBreakpointThread->inSignal) {
         testFail("ptrace software breakpoint trap used the in-process SIGTRAP handler");
     }
     if (softwareBreakpointThread->cpu->eip.u32 != TEST_CODE_ADDRESS + 1) {
@@ -700,7 +698,6 @@ void testExitGroupPublishesStatusAfterCleanup() {
     U64 oldPending = context.process->pendingSignals;
     U64 oldThreadPending = context.thread->pendingSignals;
     context.process->sigActions[K_SIGCHLD].handlerAndSigAction = TEST_CODE_ADDRESS;
-    context.process->sigActions[K_SIGCHLD].sigInfo[3] = 0;
     context.thread->sigMask |= signalBit;
     context.process->pendingSignals &= ~signalBit;
     context.thread->pendingSignals &= ~signalBit;
@@ -710,7 +707,8 @@ void testExitGroupPublishesStatusAfterCleanup() {
     U32 statusDuringCleanup = 0;
     child->setTestBeforeCleanupProcessHook([&]() {
         reachedCleanup = true;
-        notifiedBeforeCleanup = context.process->sigActions[K_SIGCHLD].sigInfo[3] == childId;
+        U32 queued[K_SIG_INFO_SIZE] = {};
+        notifiedBeforeCleanup = context.process->pendingSignalQueue.peek(K_SIGCHLD, queued) && queued[3] == childId;
         // Reproduce a parent's nonblocking wait at the exact publication gap,
         // without relying on host scheduling or making cleanup artificially slow.
         KThread::setCurrentThread(context.thread);
@@ -726,8 +724,14 @@ void testExitGroupPublishesStatusAfterCleanup() {
     child->setTestBeforeCleanupProcessHook({});
     U32 reapedAfterCleanup = KSystem::waitpid(context.thread, childId, STATUS_ADDRESS, K_WNOHANG);
     U32 finalStatus = context.memory->readd(STATUS_ADDRESS);
-    U32 notifiedChild = context.process->sigActions[K_SIGCHLD].sigInfo[3];
-    U32 notifiedStatus = context.process->sigActions[K_SIGCHLD].sigInfo[5];
+    U32 childInfo[K_SIG_INFO_SIZE] = {};
+    {
+        // Take the queued SIGCHLD so that it does not outlive the test.
+        U64 pending = context.process->pendingSignals;
+        context.process->pendingSignalQueue.take(pending, K_SIGCHLD, childInfo);
+    }
+    U32 notifiedChild = childInfo[3];
+    U32 notifiedStatus = childInfo[5];
     child->deleteThread(childThread);
     eraseIfPresent(childId);
     context.process->sigActions[K_SIGCHLD] = oldAction;

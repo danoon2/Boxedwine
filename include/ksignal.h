@@ -94,6 +94,7 @@
 
 #define K_SI_USER 0
 #define K_SI_KERNEL 128
+// K_SI_QUEUE and K_SI_TKILL are in ksignalqueue.h
 
 #define K_POLL_IN         1   /* data input available */
 #define K_POLL_OUT        2   /* output buffers available */
@@ -140,10 +141,7 @@ public:
 
     bool blocking = false;
     U64 mask = 0;
-    U32 signalingPid = 0;
-    U32 signalingUid = 0;
     BOXEDWINE_CONDITION lockCond;
-    KSigAction sigAction;
 };
 
 #endif

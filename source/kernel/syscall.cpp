@@ -1854,6 +1854,20 @@ static U32 syscall_fstatfs64(CPU* cpu, U32 eipCount) {
     return result;
 }
 
+static U32 syscall_rt_sigqueueinfo(CPU* cpu, U32 eipCount) {
+    SYS_LOG1(SYSCALL_SIGNAL, cpu, "rt_sigqueueinfo: pid=%d signal=%d info=%X", ARG1, ARG2, ARG3);
+    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, 0, ARG2, ARG3, false);
+    SYS_LOG(SYSCALL_SIGNAL, cpu, " result=%d(0x%X)\n", result, result);
+    return result;
+}
+
+static U32 syscall_rt_tgsigqueueinfo(CPU* cpu, U32 eipCount) {
+    SYS_LOG1(SYSCALL_SIGNAL, cpu, "rt_tgsigqueueinfo: tgid=%d tid=%d signal=%d info=%X", ARG1, ARG2, ARG3, ARG4);
+    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, (S32)ARG2, ARG3, ARG4, true);
+    SYS_LOG(SYSCALL_SIGNAL, cpu, " result=%d(0x%X)\n", result, result);
+    return result;
+}
+
 static U32 syscall_tgkill(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SIGNAL, cpu, "tgkill: threadGroupId=%d threadId=%d signal=%d", ARG1, ARG2, ARG3);
     U32 result = KSystem::tgkill(ARG1, ARG2, ARG3);
@@ -2427,7 +2441,7 @@ static const SyscallFunc syscallFunc[] = {
     syscall_rt_sigprocmask, // 175 __NR_rt_sigprocmask
     nullptr,                  // 176
     nullptr,                  // 177
-    nullptr,                  // 178
+    syscall_rt_sigqueueinfo, // 178 __NR_rt_sigqueueinfo
     syscall_rt_sigsuspend, // 179 __NR_rt_sigsuspend
     syscall_pread64,    // 180 __NR_pread64
     syscall_pwrite64,   // 181 __NR_pwrite64
@@ -2584,7 +2598,7 @@ static const SyscallFunc syscallFunc[] = {
     nullptr,                  // 332
     nullptr,                  // 333
     nullptr,                  // 334
-    nullptr,                  // 335
+    syscall_rt_tgsigqueueinfo, // 335 __NR_rt_tgsigqueueinfo
     nullptr,                  // 336
     nullptr,                  // 337
     nullptr,                  // 338

@@ -223,56 +223,127 @@ U32 KSystem::ugetrlimit(KThread * thread, U32 resource, U32 rlim) {
     return 0;
 }
 
-U32 KSystem::clock_gettime(KThread* thread, U32 clock_id, U32 tp) {
-    KMemory* memory = thread->memory;
+#define K_CLOCK_REALTIME 0
+#define K_CLOCK_MONOTONIC 1
+#define K_CLOCK_PROCESS_CPUTIME_ID 2
+#define K_CLOCK_THREAD_CPUTIME_ID 3
+#define K_CLOCK_MONOTONIC_RAW 4
+#define K_CLOCK_REALTIME_COARSE 5
+#define K_CLOCK_MONOTONIC_COARSE 6
+#define K_CLOCK_BOOTTIME 7
+#define K_CLOCK_REALTIME_ALARM 8
+#define K_CLOCK_BOOTTIME_ALARM 9
+#define K_CLOCK_TAI 11
 
-    if (clock_id==0 || clock_id==5) { // CLOCK_REALTIME / CLOCK_REALTIME_COARSE
-        U64 m = KSystem::getSystemTimeAsMicroSeconds();
-        memory->writed(tp, (U32)(m / 1000000l));
-        memory->writed(tp + 4, (U32)(m % 1000000l) * 1000);
-    } else if (clock_id==1 || clock_id==2 || clock_id==4 || clock_id==6) { // CLOCK_MONOTONIC_RAW, CLOCK_PROCESS_CPUTIME_ID , CLOCK_MONOTONIC_COARSE
-        U64 diff = KSystem::getMicroCounter();
-        memory->writed(tp, (U32)(diff / 1000000l));
-        memory->writed(tp + 4, (U32)(diff % 1000000l) * 1000);
+// Clock ids below zero name the CPU-time clock of a process or thread, as
+// clock_getcpuclockid() and pthread_getcpuclockid() build them:
+// ~(id >> 3) is the pid or tid (0 for the caller), bit 2 selects a thread
+// and bits 0-1 the kind of time.
+#define K_CPUCLOCK_PROF 0
+#define K_CPUCLOCK_VIRT 1
+#define K_CPUCLOCK_SCHED 2
+#define K_CPUCLOCK_PERTHREAD_MASK 4
+#define K_CPUCLOCK_CLOCK_MASK 3
+
+U32 KSystem::getClockMicroseconds(KThread* thread, U32 clockId, U64& microseconds) {
+    S32 id = (S32)clockId;
+    if (id < 0) {
+        U32 kind = (U32)id & K_CPUCLOCK_CLOCK_MASK;
+        if (kind > K_CPUCLOCK_SCHED) {
+            return -K_EINVAL;
+        }
+        bool userOnly = kind == K_CPUCLOCK_VIRT;
+        U32 pid = (U32)~(id >> 3);
+        if (id & K_CPUCLOCK_PERTHREAD_MASK) {
+            KThread* target = pid ? KSystem::getThreadById(pid) : thread;
+            // Linux only lets a thread read the CPU clocks of its own thread group.
+            if (!target || target->process != thread->process) {
+                return -K_EINVAL;
+            }
+            microseconds = target->getThreadUserTime() + (userOnly ? 0 : target->kernelTime);
+        } else {
+            KProcessPtr process = pid ? KSystem::getProcess(pid) : thread->process;
+            if (!process) {
+                return -K_EINVAL;
+            }
+            microseconds = process->getCpuTime(userOnly);
+        }
+        return 0;
+    }
+    switch (id) {
+    case K_CLOCK_REALTIME:
+    case K_CLOCK_REALTIME_COARSE:
+    case K_CLOCK_REALTIME_ALARM:
+    case K_CLOCK_TAI: // TAI matches realtime until a TAI offset is set, which Boxedwine never does
+        microseconds = KSystem::getSystemTimeAsMicroSeconds();
+        return 0;
+    case K_CLOCK_MONOTONIC:
+    case K_CLOCK_MONOTONIC_RAW:
+    case K_CLOCK_MONOTONIC_COARSE:
+    case K_CLOCK_BOOTTIME: // the emulator never suspends, so boot time is monotonic time
+    case K_CLOCK_BOOTTIME_ALARM:
+        microseconds = KSystem::getMicroCounter();
+        return 0;
+    case K_CLOCK_PROCESS_CPUTIME_ID:
+        microseconds = thread->process->getCpuTime(false);
+        return 0;
+    case K_CLOCK_THREAD_CPUTIME_ID:
+        microseconds = thread->getThreadUserTime() + thread->kernelTime;
+        return 0;
+    default:
+        return -K_EINVAL;
+    }
+}
+
+// A 32-bit task's timespec is two 32-bit fields. The time64 variant is the
+// 16-byte __kernel_timespec, whose 64-bit tv_nsec Linux writes in full.
+static U32 writeClockTimespec(KMemory* memory, U32 address, U64 seconds, U32 nanos, bool time64) {
+    if (!memory->canWrite(address, time64 ? 16 : 8)) {
+        return -K_EFAULT;
+    }
+    if (time64) {
+        memory->writeq(address, seconds);
+        memory->writeq(address + 8, nanos);
     } else {
-        kpanic_fmt("Unknown clock id for clock_gettime: %d",clock_id);
+        memory->writed(address, (U32)seconds);
+        memory->writed(address + 4, nanos);
     }
     return 0;
+}
+
+static U32 clockGettime(KThread* thread, U32 clockId, U32 tp, bool time64) {
+    U64 microseconds = 0;
+    U32 result = KSystem::getClockMicroseconds(thread, clockId, microseconds);
+    if (result) {
+        return result;
+    }
+    return writeClockTimespec(thread->memory, tp, microseconds / 1000000, (U32)(microseconds % 1000000) * 1000, time64);
+}
+
+// Every Boxedwine clock counts in microseconds.
+static U32 clockGetres(KThread* thread, U32 clockId, U32 res, bool time64) {
+    U64 microseconds = 0;
+    U32 result = KSystem::getClockMicroseconds(thread, clockId, microseconds);
+    if (result || !res) {
+        return result;
+    }
+    return writeClockTimespec(thread->memory, res, 0, 1000, time64);
+}
+
+U32 KSystem::clock_gettime(KThread* thread, U32 clock_id, U32 tp) {
+    return clockGettime(thread, clock_id, tp, false);
 }
 
 U32 KSystem::clock_gettime64(KThread* thread, U32 clock_id, U32 tp) {
-    KMemory* memory = thread->memory;
-
-    if (clock_id == 0 || clock_id == 5) { // CLOCK_REALTIME / CLOCK_REALTIME_COARSE
-        U64 m = KSystem::getSystemTimeAsMicroSeconds();
-        memory->writeq(tp, m / 1000000l);
-        memory->writed(tp + 8, (U32)(m % 1000000l) * 1000);
-    }
-    else if (clock_id == 1 || clock_id == 2 || clock_id == 4 || clock_id == 6 || clock_id == 7) { // CLOCK_MONOTONIC_RAW, CLOCK_PROCESS_CPUTIME_ID , CLOCK_MONOTONIC_COARSE, CLOCK_BOOTTIME
-        U64 diff = KSystem::getMicroCounter();
-        memory->writeq(tp, diff / 1000000l);
-        memory->writed(tp + 8, (U32)(diff % 1000000l) * 1000);
-    }
-    else {
-        kpanic_fmt("Unknown clock id for clock_gettime64: %d", clock_id);
-    }
-    return 0;
+    return clockGettime(thread, clock_id, tp, true);
 }
 
 U32 KSystem::clock_getres(KThread* thread, U32 clk_id, U32 timespecAddress) {
-    KMemory* memory = thread->memory;
-
-    memory->writed(timespecAddress, 0);
-    memory->writed(timespecAddress+4, 1000000);
-    return 0;
+    return clockGetres(thread, clk_id, timespecAddress, false);
 }
 
 U32 KSystem::clock_getres64(KThread* thread, U32 clk_id, U32 timespecAddress) {
-    KMemory* memory = thread->memory;
-
-    memory->writeq(timespecAddress, 0);
-    memory->writed(timespecAddress + 8, 1000000);
-    return 0;
+    return clockGetres(thread, clk_id, timespecAddress, true);
 }
 
 KThread* KSystem::getThreadById(U32 threadId) {
@@ -300,7 +371,45 @@ U32 KSystem::tgkill(U32 threadGroupId, U32 threadId, U32 signal) {
     // these signals should be asychronous, but either there is a bug in boxedwine in the kernel/syscall code or there is a race condition in wine,
     // either way, blocking on SIGQUIT which is sent by wineserver seems to stop a server protocol error during shutdown.  I saw this frequently 
     // starting in Wine 6.23 when closing notepad
-    return result->signal(signal, signal == 3);
+    U32 info[K_SIG_INFO_SIZE];
+    kSignalInfoFromCaller(info, signal, K_SI_TKILL);
+    return result->signal(signal, signal == 3, info);
+}
+
+U32 KSystem::sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread) {
+    if (toThread && (pid <= 0 || tid <= 0)) {
+        return -K_EINVAL;
+    }
+    if (signal > 64) {
+        return -K_EINVAL;
+    }
+    if (!caller->memory->canRead(infoAddress, 128)) {
+        return -K_EFAULT;
+    }
+    U32 info[K_SIG_INFO_SIZE];
+    for (U32 i = 0; i < K_SIG_INFO_SIZE; i++) {
+        info[i] = caller->memory->readd(infoAddress + i * 4);
+    }
+    // Only the kernel may send si_code >= 0 or SI_TKILL to another task, so
+    // a sender cannot pass off a signal as kill(), tgkill() or a kernel one.
+    S32 code = (S32)info[2];
+    U32 target = toThread ? (U32)tid : (U32)pid;
+    if ((code >= 0 || code == K_SI_TKILL) && caller->id != target) {
+        return -K_EPERM;
+    }
+    info[0] = signal;
+    KProcessPtr process = pid > 0 ? KSystem::getProcess(pid) : nullptr;
+    if (!process) {
+        return -K_ESRCH;
+    }
+    if (toThread) {
+        KThread* thread = process->getThreadById(tid);
+        if (!thread) {
+            return -K_ESRCH;
+        }
+        return signal ? thread->signal(signal, false, info) : 0;
+    }
+    return signal ? process->signal(signal, info) : 0;
 }
 
 /*

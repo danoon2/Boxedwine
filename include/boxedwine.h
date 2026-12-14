@@ -121,6 +121,7 @@ typedef std::weak_ptr<KProcess> KProcessWeakPtr;
 #include "kmemory.h"
 #include "../source/emulation/cpu/common/cpu.h"
 #include "kpoll.h"
+#include "ksignalqueue.h"
 #include "kthread.h"
 #include "kfilelock.h"
 #include "kobject.h"

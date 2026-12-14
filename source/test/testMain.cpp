@@ -243,6 +243,16 @@ void testStartupArgsLocalServerOption();
 #endif
 void testTerminatingThreadDoesNotEnterFutexWait();
 void testSharedFutexUnmappedAddressReturnsEFAULT();
+void testRealtimeSignalsQueueEachInstance();
+void testStandardSignalKeepsFirstSiginfo();
+void testProcessSignalWaitClearsProcessPending();
+void testSignalSenderIsTheCaller();
+void testSigtimedwaitTimeoutSurvivesReentry();
+void testSigqueueinfo();
+void testSignalfdReadsQueuedSiginfo();
+void testClockIds();
+void testCpuClocks();
+void testClockNanosleepFlags();
 void testUnixSocketPollOutClearsPeerCondition();
 void testUnixSocketAcceptCompletesPendingConnect();
 void testUnixSocketConnectAfterEarlyAccept();
@@ -1345,6 +1355,16 @@ const TestEntry TEST_ENTRIES[] = {
 #endif
     {testCapturedMouseSensitivity, "Test captured mouse sensitivity and recentering"},
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
+    {testRealtimeSignalsQueueEachInstance, "Test real-time signals queue each instance", TEST_ENTRY_SERIAL},
+    {testStandardSignalKeepsFirstSiginfo, "Test standard signal keeps its first siginfo", TEST_ENTRY_SERIAL},
+    {testProcessSignalWaitClearsProcessPending, "Test sigtimedwait clears a process-directed signal", TEST_ENTRY_SERIAL},
+    {testSignalSenderIsTheCaller, "Test signal si_pid is the sender", TEST_ENTRY_SERIAL},
+    {testSigtimedwaitTimeoutSurvivesReentry, "Test sigtimedwait timeout survives re-entry", TEST_ENTRY_SERIAL},
+    {testSigqueueinfo, "Test rt_sigqueueinfo and rt_tgsigqueueinfo", TEST_ENTRY_SERIAL},
+    {testSignalfdReadsQueuedSiginfo, "Test signalfd reads queued siginfo", TEST_ENTRY_SERIAL},
+    {testClockIds, "Test clock_gettime and clock_getres clock ids", TEST_ENTRY_SERIAL},
+    {testCpuClocks, "Test CPU-time clocks", TEST_ENTRY_SERIAL},
+    {testClockNanosleepFlags, "Test clock_nanosleep flags and clocks", TEST_ENTRY_SERIAL},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},
 #endif
