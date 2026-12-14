@@ -133,6 +133,37 @@ static void position(unsigned int index, HWND after, UINT flags)
     SetWindowPos(windows[index], after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | flags);
 }
 
+/* Assign the owner after the hidden popup has already been placed below it.
+ * A SWP_NOZORDER show must still put B above A, without raising either past D.
+ * Check both the Win32 list and the pixels, including after D goes away. */
+static void check_late_owner(void)
+{
+    HWND first;
+
+    ShowWindow(windows[2], SW_HIDE);
+    ShowWindow(windows[4], SW_HIDE);
+    ShowWindow(windows[1], SW_HIDE);
+    ShowWindow(windows[5], SW_HIDE);
+    SetWindowLongPtrA(windows[1], GWLP_HWNDPARENT, 0);
+    position(1, HWND_BOTTOM, 0);
+    position(0, HWND_TOP, 0);
+    ShowWindow(windows[3], SW_SHOWNOACTIVATE);
+    position(3, HWND_TOP, 0);
+    SetWindowLongPtrA(windows[1], GWLP_HWNDPARENT, (LONG_PTR)windows[0]);
+    position(1, NULL, SWP_NOZORDER | SWP_SHOWWINDOW);
+    check("show popup with late owner below unrelated window");
+    for (first = GetTopWindow(NULL); first; first = GetWindow(first, GW_HWNDNEXT))
+        if (index_of(first) >= 0 && IsWindowVisible(first)) break;
+    ++checks;
+    if (first != windows[3] || GetWindow(windows[1], GW_OWNER) != windows[0] || !IsWindowVisible(windows[1]))
+    {
+        ++failures;
+        log_line("FAIL late owner: expected visible B owned by A, with D on top\r\n");
+    }
+    ShowWindow(windows[3], SW_HIDE);
+    check("reveal popup with late owner");
+}
+
 static DWORD WINAPI worker_proc(void *argument)
 {
     MSG msg;
@@ -233,6 +264,7 @@ void __cdecl entry(void)
     }
     if (worker) CloseHandle(worker);
     if (worker_ready) CloseHandle(worker_ready);
+    check_late_owner();
     wsprintfA(line, "RESULT checks=%u failures=%u\r\n", checks, failures);
     log_line(line);
     DestroyWindow(windows[2]); DestroyWindow(windows[4]); DestroyWindow(windows[1]);

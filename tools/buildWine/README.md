@@ -15,13 +15,19 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 62 ships the unmanaged X11 stacking fix for SimTower in both filesystem
-variants. Each release configuration rebuilds `winex11.so`; only that module,
-`version.txt` and `changes.txt` differ from revision 61. Initialized prefixes,
-update markers, Vulkan configuration and separate WebGL DLLs are preserved.
-The `release/26R2` UI and automation pins use `/v2/26R2/`. Identical archives are
-also retained at `/v2/62/` for the later master merge; `/v2/latest` is unchanged.
-Artifacts and qualification records are in `tmp/filesystem-v62-release`.
+Revision 63 fixes The Real Deal's hidden installer dialog. Both release
+configurations rebuild `wineserver` and `winex11.so` from the revised
+[stacking patch](patches/wine11_x11_unmanaged_stacking.patch). Only these
+binaries, `version.txt` and `changes.txt` differ from revision 62. The initialized
+prefixes, update markers, Vulkan configuration and WebGL DLLs are preserved.
+The `release/26R2` UI and automation pins use `/v2/26R2/`. Identical archives
+are retained at `/v2/63/` and `/v2/latest` is unchanged. Build and validation
+records are in `tmp/filesystem-v63-release`.
+
+Revision 62 introduced the unmanaged X11 stacking fix for SimTower in both
+filesystem variants. Only `winex11.so`, `version.txt` and `changes.txt` differ
+from revision 61. Its archives remain under `/v2/62/`, with validation records
+in `tmp/filesystem-v62-release`.
 The engine must include the XQueryTree and sibling-relative ConfigureWindow
 support from `17fe782f4` before using this Wine driver.
 Both archives pass SimTower installation/gameplay on Linux x64 and in browser
@@ -54,7 +60,7 @@ cursor and visibility count. Both variants rebuild `winex11.so`; only that
 module, `version.txt` and `changes.txt` differ from revision 59. All other member
 bytes and ZIP metadata, including initialized prefixes and Wine update markers,
 are preserved. The full and web packages have matching native catalog,
-automation and web pins. The hosted `26R2/filesV2.xml` selects revision 60.
+automation and web pins. The hosted `26R2/filesV2.xml` then selected revision 60.
 Both profiles pin `publication_directory: 26R2` separately from their filesystem
 revision so generated build pages resolve the same downloads. Only the two ZIPs
 and catalog were uploaded; `/v2/latest` remains on revision 59.
@@ -1238,10 +1244,12 @@ These paths are cleaned at the start of each run as needed, but the Wine build t
 
 ## Unmanaged X11 window stacking
 
-For unmanaged X11 dialog ordering, see the
-[owned-window stacking regression](probes/x11-owned-stacking.md). Wine 11 uses
-`wine11_x11_unmanaged_stacking.patch`; it requires the engine's `XQueryTree` and
-sibling-relative stacking support. Qualify the driver and engine together.
+Wine 11 uses `wine11_x11_unmanaged_stacking.patch` for both the server's
+owned-window order and its presentation on unmanaged X11 desktops. Rebuild
+and package `wineserver` and `winex11.so` together for the main and web
+filesystems. The engine must support `XQueryTree` and sibling-relative
+stacking. Run the [owned-window stacking regression](probes/x11-owned-stacking.md)
+and the Real Deal, SimTower and Diablo II install and play scripts.
 
 ## D3D10 Partial Stream Output
 

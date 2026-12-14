@@ -79,10 +79,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog pins Wine 11.0 filesystem62 at `/v2/26R2/`.
-The same full and web archives are retained at `/v2/62/` for the later master
-merge. Archives and validation records are in `tmp/filesystem-v62-release`.
-Revision 62 fixes unmanaged X11 stacking so SimTower's tutorial stays visible.
+The shared native UI catalog pins Wine 11.0 filesystem 63 at `/v2/26R2/`.
+The same full and web archives are retained at `/v2/63/`. Archives and
+validation records are in `tmp/filesystem-v63-release`. Revision 63 keeps
+The Real Deal's installer dialogs and SimTower's tutorial above their owners.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
 from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
 The package preserves the DirectSound8, captured-cursor, installer-dialog and

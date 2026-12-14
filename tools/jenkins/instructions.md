@@ -156,13 +156,14 @@ The current app archive is `automation99.zip`, served to Jenkins workers at
 `http://192.168.48.93/automation/automation99.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem62 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
-Full and web archives and the Wine catalog are also published under `/v2/62/`;
-this release branch stays pinned to `/v2/26R2/` until the later master merge.
-Revision 62 includes the unmanaged Wine X11 stacking fix and requires the engine
+the filesystem 63 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
+Full and web archives and the Wine catalog are also published under `/v2/63/`.
+This release branch stays pinned to `/v2/26R2/`. Revision 63 updates both
+`wineserver` and `winex11.so` to keep The Real Deal's installer dialogs
+above their owner. It retains the SimTower fix and requires the engine
 support from `17fe782f4`. A source-only engine update still downloads the old
-Wine driver when the filesystem pin is unchanged, as build9 demonstrated.
-Artifacts and validation are in `tmp/filesystem-v62-release`. Automation99 retains automation98's
+Wine binaries when the filesystem pin is unchanged.
+Artifacts and validation are in `tmp/filesystem-v63-release`. Automation99 retains automation98's
 System Shock 2 Indeo installation and updates Diablo II's overlapping-dialog
 comparison as described below. The filesystem also retains revision 61's
 DirectMusic DirectSound8 interface fix;
@@ -1302,7 +1303,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v61 candidate targets `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0-web.zip`, with its exact size and SHA-256 pinned in the release manifest. Upload the candidate before using this pin; it is not published yet.
+   - The web filesystem comes from `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1510,9 +1511,7 @@ Revision 60 publishes the captured-cursor fix at `/v2/26R2/`. Both ZIPs and
 `filesV2.xml` were verified after upload; the `/v2/latest` symlink was not changed.
 The default manifest verifies the exact release hash. Newly generated build
 pages derive `/v2/26R2/` from the profiles' `publication_directory` field,
-which is separate from the filesystem revision. Revision 61 is prepared locally
-for those same unreleased paths with the DirectMusic sound initialization fix;
-it has not been uploaded. Older manifests without that
+which is separate from the filesystem revision. Older manifests without that
 field continue to use their filesystem revision as the publication directory.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;

@@ -1,4 +1,4 @@
-winex11: Preserve the Win32 z-order for unmanaged windows.
+wineserver, winex11: Keep owned popups above their owners on show.
 
 Without a window manager, focusing an owner unconditionally raises its X
 window over owned popups. Position updates also ignore non-topmost sibling
@@ -6,17 +6,51 @@ placements. Expose events can then overwrite the server z-order with the
 obsolete physical order. SimTower's tutorial disappears behind its main
 window on stock Wine 11.0 and Wine 12.0-rc2 with Managed=N.
 
-Apply win32u's order to unmanaged X windows using the preceding visible
-Win32 window as an anchor. Resolve a managed anchor to its root-level frame,
-preserve stacking when setting focus, and only reconcile Expose-driven
-z-order changes for managed or embedded windows. Embedded focus and managed
-positioning keep their existing paths.
+Showing a hidden popup with SWP_NOZORDER can preserve an obsolete position
+below a newly assigned owner. Repair the inverted pair in the server before
+computing visibility, leaving windows above the owner in place.
 
-The x11-owned-stacking probe passes 131 checks on Windows 98 SE, patched
-Wine 11.0 and patched Wine 12.0-rc2 under Xvfb. Unpatched Wine 11.0 fails 39.
-This fixes driver/server consistency, not every difference in Win32 z-order
-policy between Wine and Windows. Boxedwine needs XQueryTree and sibling
-XConfigureWindow support before using this patch.
+A mouse move can be queued for the owner just before the popup is mapped.
+In The Real Deal, processing that stale event raises the owner in the
+server between SWP_SHOWWINDOW and the X11 restack. Only reconcile mouse
+and Expose events when a window manager or embedder controls the order.
+
+Apply win32u's order to unmanaged X windows using the preceding visible
+Win32 window as an anchor. Resolve a managed anchor to its root-level frame
+and preserve stacking when setting focus.
+
+Boxedwine requires XQueryTree and sibling XConfigureWindow support.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -1954,7 +1954,25 @@
+     win->window_rect  = *window_rect;
+     win->visible_rect = *visible_rect;
+     win->surface_rect = *surface_rect;
+     win->client_rect  = *client_rect;
+     if (!(swp_flags & SWP_NOZORDER) && win->parent) zorder_changed |= link_window( win, previous );
+-    if (swp_flags & SWP_SHOWWINDOW) win->style |= WS_VISIBLE;
++    if (swp_flags & SWP_SHOWWINDOW)
++    {
++        /* The owner may have moved above a hidden popup since win32u chose
++         * its position. Repair only that inversion, even with SWP_NOZORDER. */
++        if (win->owner && win->parent && win->is_linked)
++        {
++            struct window *owner;
++
++            for (owner = get_prev_window( win ); owner; owner = get_prev_window( owner ))
++                if (owner->handle == win->owner) break;
++            if (owner)
++            {
++                previous = get_prev_window( owner );
++                if (!previous) previous = (owner->ex_style & WS_EX_TOPMOST) ? WINPTR_TOPMOST : WINPTR_TOP;
++                zorder_changed |= link_window( win, previous );
++            }
++        }
++        win->style |= WS_VISIBLE;
++    }
+     else if (swp_flags & SWP_HIDEWINDOW) win->style &= ~WS_VISIBLE;
 
 diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
 --- a/dlls/winex11.drv/window.c
@@ -135,3 +169,27 @@ diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
      }
      else flags &= ~RDW_ALLCHILDREN;
  
+
+diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -535,3 +535,4 @@
+ static void send_mouse_input( HWND hwnd, Window window, unsigned int state, INPUT *input )
+ {
++    BOOL update_zorder;
+     struct x11drv_win_data *data;
+@@ -549,9 +550,10 @@
+     if (!(data = get_win_data( hwnd ))) return;
++    update_zorder = data->managed || data->embedded;
+     release_win_data( data );
+-
+-    /* update the wine server Z-order */
+-
+-    if (hwnd != x11drv_thread_data()->grab_hwnd &&
++
++    /* A queued mouse event can predate the mapping of an unmanaged popup.
++     * Do not use its target to undo the server's newer stacking order. */
++    if (update_zorder && hwnd != x11drv_thread_data()->grab_hwnd &&
+         /* ignore event if a button is pressed, since the mouse is then grabbed too */
+         !(state & (Button1Mask|Button2Mask|Button3Mask|Button4Mask|Button5Mask|Button6Mask|Button7Mask)))
+     {
