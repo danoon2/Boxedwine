@@ -21,7 +21,7 @@ def member_sha256(archive, name):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def package(source, output, runner):
+def package(source, output, runner, *, recordings=None, qualification=None):
     if output.exists():
         raise ValueError(f'Output already exists: {output}')
     replacements = {'automation/' + path.name: path.read_bytes()
@@ -36,6 +36,10 @@ def package(source, output, runner):
         names = original.namelist()
         if len(names) != len(set(names)):
             raise ValueError('Source contains duplicate ZIP members')
+        for name, script in (recordings or {}).items():
+            if name not in names or not name.startswith('automation/scripts/') or not name.endswith('/script.txt'):
+                raise ValueError(f'Expected an existing recording: {name}')
+            replacements[name] = script
         for entry in original.infolist():
             name = entry.filename
             if not name.startswith('automation/') or '..' in PurePosixPath(name).parts or '\\' in name:
@@ -62,7 +66,7 @@ def package(source, output, runner):
         report = dict(source=source.name, source_sha256=sha256(source), filesystem=pin,
                       embedded_filesystem=False, removed=removed,
                       updated_or_added=sorted(replacements), preserved_entries=len(copied),
-                      qualification='Packaging only; earlier runtime results are under provenance/')
+                      qualification=qualification or 'Packaging only; earlier runtime results are under provenance/')
         result.writestr('automation/validation.json', json.dumps(report, indent=2) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(output) as result:

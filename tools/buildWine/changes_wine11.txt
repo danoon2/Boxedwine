@@ -1,3 +1,5 @@
+v64 Dec 14, 2026 Fix Diablo II's gray Readme title bar after Video Test closes. When a window is already active on its own thread and gains the foreground, Wine now activates its caption without repeating keyboard focus or window activation. Rebuild win32u.so for both filesystems and preserve the existing X11 stacking fixes.
+
 v63 Dec 14, 2026 Keep The Real Deal's installer dialogs above their owner. Ignore stale mouse events when reconciling unmanaged X11 window order and correct hidden popups shown below a newly assigned owner. Rebuild wineserver and winex11.so for both filesystems. Preserve the SimTower tutorial fix, initialized prefixes and separate WebGL DLLs.
 
 v62 Dec 13, 2026 Keep unmanaged X11 windows in Win32 stacking order so focusing a parent cannot hide its owned dialogs, fixing SimTower's disappearing tutorial. Preserve order on focus and prevent stale Expose events from replacing the server order. Rebuild winex11.so separately with the full and web release configurations. Requires the Boxedwine XQueryTree and sibling-relative ConfigureWindow support. Preserve initialized prefixes, update markers, Vulkan configuration and separate WebGL DLLs.

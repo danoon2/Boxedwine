@@ -253,6 +253,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_win32u_foreground_caption.patch",
+      "reason": "Activate the caption when a foreground handoff keeps the same active window on the receiving input queue"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_urlmon_localhost_file_uri.patch",
       "reason": "Normalize localhost file URLs as local paths so embedded browser pages such as the Cinebench EULA load correctly"
     },

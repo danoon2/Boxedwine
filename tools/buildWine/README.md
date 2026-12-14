@@ -15,13 +15,21 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 64 fixes Diablo II's inactive Readme title bar when Video Test closes.
+The [foreground caption patch](patches/wine11_win32u_foreground_caption.patch)
+updates the caption when a locally active window gains the foreground, without
+repeating keyboard focus or window activation. Only `win32u.so`, `version.txt`
+and `changes.txt` differ from revision 63 in each variant.
+The `release/26R2` UI and automation pins use `/v2/26R2/`. The same archives
+are retained at `/v2/64/`. Build and validation records are in
+`tmp/filesystem-v64-release`.
+
 Revision 63 fixes The Real Deal's hidden installer dialog. Both release
 configurations rebuild `wineserver` and `winex11.so` from the revised
 [stacking patch](patches/wine11_x11_unmanaged_stacking.patch). Only these
 binaries, `version.txt` and `changes.txt` differ from revision 62. The initialized
 prefixes, update markers, Vulkan configuration and WebGL DLLs are preserved.
-The `release/26R2` UI and automation pins use `/v2/26R2/`. Identical archives
-are retained at `/v2/63/` and `/v2/latest` is unchanged. Build and validation
+The archives are retained at `/v2/63/`. Build and validation
 records are in `tmp/filesystem-v63-release`.
 
 Revision 62 introduced the unmanaged X11 stacking fix for SimTower in both
@@ -1250,6 +1258,33 @@ and package `wineserver` and `winex11.so` together for the main and web
 filesystems. The engine must support `XQueryTree` and sibling-relative
 stacking. Run the [owned-window stacking regression](probes/x11-owned-stacking.md)
 and the Real Deal, SimTower and Diablo II install and play scripts.
+
+## Foreground activation and dialog captions
+
+In Diablo II, Video Test can open its results window before the installer
+processes a request to activate Readme. Readme then becomes active on its
+own thread while Video Test has the foreground. When Video Test exits, the
+foreground changes but the installer's active window stays the same. Wine
+can leave Readme's caption gray even though the Yes button has keyboard
+focus. Clicking the title bar requests the foreground it already has.
+
+The [Wine 11 foreground patch](patches/wine11_win32u_foreground_caption.patch)
+sends the missing `WM_NCACTIVATE` on that handoff. Rebuild `win32u.so` for
+each filesystem. Keep the active-caption check in the Diablo II recording.
+
+Build the [two-thread probe](probes/foreground-caption.c) from this directory
+and run it on an isolated desktop with a fresh Wine prefix or Boxedwine root.
+
+```sh
+i686-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -fno-stack-protector \
+    -nostdlib -mwindows -Wl,--entry,_entry probes/foreground-caption.c \
+    -o foreground.exe -luser32 -lkernel32
+```
+
+Check `C:\foreground.log` for `checks=6 failures=0`. Both the helper and the
+dialog thread request the foreground. Each handoff should activate the
+caption once, with no second `WM_ACTIVATE`. Stock Wine 11.0 and 12.0-rc2
+under unmanaged X11 and filesystem 63 fail four checks.
 
 ## D3D10 Partial Stream Output
 

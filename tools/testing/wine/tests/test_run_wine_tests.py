@@ -213,7 +213,7 @@ class DownloadAndArchiveTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertFalse(destination.with_suffix(destination.suffix + ".part").exists())
 
-    def test_latest_filesystem_refreshes_and_preserves_each_run_archive(self) -> None:
+    def test_release_filesystem_refreshes_and_preserves_each_run_archive(self) -> None:
         def filesystem_bytes(revision):
             data = io.BytesIO()
             with zipfile.ZipFile(data, "w") as archive:
@@ -1276,12 +1276,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(arguments.tests_url, "file:///tmp/tests.zip")
         self.assertEqual(arguments.boxedwine, Path("/tmp/boxedwine"))
 
-    def test_default_filesystem_uses_latest_alias(self) -> None:
+    def test_default_filesystem_uses_release_directory(self) -> None:
         arguments = self.runner.parse_arguments([])
 
         self.assertEqual(
             arguments.filesystem_url,
-            "https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip",
+            "https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip",
         )
 
     def test_default_graphics_filesystem_uses_demo_version_3(self) -> None:

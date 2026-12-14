@@ -23,9 +23,9 @@ builds need a separate filesystem supplied as described below.
 
 ### Filesystem downloads
 
-- [Latest complete Wine 11 filesystem](https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip)
+- [26R2 complete Wine 11 filesystem](https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip)
   for desktop or browser use.
-- [Latest compact Wine 11 web filesystem](https://boxedwine.org/v2/latest/TinyCore15Wine11.0-web.zip)
+- [26R2 compact Wine 11 web filesystem](https://boxedwine.org/v2/26R2/TinyCore15Wine11.0-web.zip)
   for browser use. The smaller package may omit components needed by some apps;
   try the complete filesystem if an app needs additional Wine files.
 - [Current 26R2 base filesystem](https://boxedwine.org/v2/26R2/TinyCore15WineBase.zip)
@@ -185,7 +185,7 @@ filesystem version dependencies. For example, from `project/emscripten` after
 `make jit`:
 
 ```bash
-curl -fL https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
+curl -fL https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
 node server.mjs --root Build/Jit --port 8000
 ```
 

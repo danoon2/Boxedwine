@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle is `automation99.zip`: 57 native app recordings plus the
+The current bundle, `automation100.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -54,7 +54,7 @@ checks for Bang! Bang! All original demo files are retained. Automation97 adds
 the qualified 3DMark03 `webgl-asahi` browser profile for Linux ARM64, with exact
 Wings and Nature renderer references. Its ST and JIT recordings pass; a separate
 intermittent ST startup stall remains unresolved.
-The bundle retains automation96's runner and filesystem pin at revision 58.
+Automation97 through automation99 retained automation96's runner and filesystem pin at revision 58.
 Automation98 changes System Shock 2's installer recording to install Indeo
 instead of skipping it. It checks the codec welcome, license, component and
 browser-plugin dialogs, the successful installation message, and the final
@@ -83,7 +83,7 @@ Linux x86_64/native-intel qualification passed ten fresh installs without retrie
 three explicit Readme-front cases and one Video-Test-front case. A complete
 install/play run also passed with the existing CI engine and filesystem61.
 Other platforms and browser targets were not executed for this recording change.
-Rebuild from the pinned automation98 ZIP with Python and Pillow:
+Rebuild automation99 from the pinned automation98 ZIP with Python and Pillow:
 
 ```text
 python tools/automation/BoxedWineRunner/fix_diablo2_dialog_order.py automation98.zip automation99.zip --qualification qualification.json
@@ -93,6 +93,21 @@ The archive preserves the previous validation record under `automation/provenanc
 and records the new qualification in `automation/provenance/diablo2-dialog-order.json`.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
+
+Automation100 extends MechCommander 2's Adreno Load recovery to the base,
+Asahi, Intel, Metal and NVIDIA recordings. After the original click and wait,
+the runner retries Load every five seconds only until the mission HUD matches.
+It stops retrying before unit selection. All comparison images and game files
+are unchanged. The refreshed runner and launchers use the bundled filesystem
+64 pin at `/v2/26R2/` for standalone runs.
+
+To rebuild, supply the pinned automation99 ZIP, the built runner JAR and the
+qualification results as JSON. The packager checks the source digest and
+verifies the preserved files against the original archive.
+
+```text
+python tools/automation/BoxedWineRunner/fix_mc2_load.py automation99.zip automation100.zip --runner BoxedWineRunner.jar --qualification qualification.json
+```
 
 ## Native graphics recordings
 

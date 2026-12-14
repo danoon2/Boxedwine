@@ -152,27 +152,35 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation99.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation99.zip` from `/automation` on that
+The current app archive is `automation100.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation100.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem 63 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
-Full and web archives and the Wine catalog are also published under `/v2/63/`.
-This release branch stays pinned to `/v2/26R2/`. Revision 63 updates both
-`wineserver` and `winex11.so` to keep The Real Deal's installer dialogs
-above their owner. It retains the SimTower fix and requires the engine
-support from `17fe782f4`. A source-only engine update still downloads the old
-Wine binaries when the filesystem pin is unchanged.
-Artifacts and validation are in `tmp/filesystem-v63-release`. Automation99 retains automation98's
+the filesystem 64 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
+Full and web archives and the Wine catalog are also published under `/v2/64/`.
+This release branch stays pinned to `/v2/26R2/`. Revision 64 fixes the inactive
+Readme title bar after Diablo II's Video Test closes. It retains the stacking
+fixes for The Real Deal and SimTower and requires the engine support from
+`17fe782f4`. Artifacts and validation are in `tmp/filesystem-v64-release`.
+
+Automation100 also pins filesystem 64 for standalone runs. All native
+MechCommander 2 recordings now use `WHILEWAITING=5,LBUTTON,552,438` while
+waiting for the mission HUD and reset it immediately afterward. The Windows
+ARM64 Adreno recording already did this and is unchanged. Normal and dropped
+Load click tests passed on Windows and Linux. Both scenarios also passed from
+the packaged archive on Linux x64 with filesystem 64, with all eight gameplay
+checks and no Load clicks after the HUD appeared. The Metal recording was
+tested on Linux because the Mac SSH session could not open a native video display.
+
+Automation99 retains automation98's
 System Shock 2 Indeo installation and updates Diablo II's overlapping-dialog
 comparison as described below. The filesystem also retains revision 61's
 DirectMusic DirectSound8 interface fix;
 Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
-are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
-website remain on revision 58. The existing local website selects revision 59's web
-variant with the matching engine fix.
+are in `tmp/filesystem-v59-release`. Both local and published build site tools
+now select the web ZIP under `/v2/26R2/` by default.
 Automation98 installs System Shock 2's Indeo codec and checks the dialogs that
 the earlier recording skipped. Its clean Windows Win32 and x64 qualification
 includes successful codec installation and registration, all existing gameplay
