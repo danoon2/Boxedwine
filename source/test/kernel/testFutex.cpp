@@ -191,6 +191,35 @@ void testFutexExpiredTimeoutsUseTheRequestedClock() {
         0, "wake after timeouts");
 }
 
+void testFutexTime64TimeoutReadsWholeTimespec() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    constexpr U32 page = 0x63000000;
+    if (context.memory->mmap(context.thread, page, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+        K_MAP_FIXED | K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0) != page) {
+        testFail("map time64 timespec page");
+        return;
+    }
+    context.memory->unmap(page + K_PAGE_SIZE, K_PAGE_SIZE);
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+
+    // __kernel_timespec is 16 bytes; here only the first 12 are mapped.
+    U32 timespec = page + K_PAGE_SIZE - 12;
+    context.memory->writeq(timespec, 0);
+    context.memory->writed(timespec + 8, 0);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, timespec, 0, 0, true),
+        -K_EFAULT, "time64 timeout ending on an unmapped page");
+
+    // With all 16 bytes mapped, a 32-bit task's tv_nsec padding is ignored.
+    timespec = page + K_PAGE_SIZE - 16;
+    context.memory->writeq(timespec, 0);
+    context.memory->writed(timespec + 8, 0);
+    context.memory->writed(timespec + 12, 0xFFFFFFFF);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, timespec, 0, 0, true),
+        -K_ETIMEDOUT, "time64 zero timeout with tv_nsec padding set");
+    context.memory->unmap(page, K_PAGE_SIZE);
+}
+
 void testFutexWakeOpUpdatesSecondWord() {
     TestContext& context = testContext();
     KThread* thread = context.thread;
@@ -445,6 +474,35 @@ void testFutexWakeOpWakesBothFutexes() {
         }
         if (!waiter1.finished() || !waiter2.finished()) {
             testFail("wake-op waiters did not return");
+        }
+    }
+    KThread::setCurrentThread(mainThread);
+}
+
+void testFutexNonPositiveWakeCountsWakeOne() {
+    TestContext& context = testContext();
+    KThread* mainThread = context.thread;
+    const U32 privateFlag = TEST_FUTEX_PRIVATE_FLAG;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    context.memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    {
+        FutexTestWaiter first(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter second(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter third(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
+        FutexTestWaiter other(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | privateFlag, 0);
+        KThread::setCurrentThread(mainThread);
+        sleepUntilQueued();
+
+        // Linux treats the count as an int and wakes one waiter for 0 or -1.
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | privateFlag, 0, 0, 0, 0, false),
+            1, "FUTEX_WAKE with a count of 0");
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | privateFlag, (U32)-1, 0, 0, 0, false),
+            1, "FUTEX_WAKE with a count of -1");
+        // Both FUTEX_WAKE_OP counts behave the same way: one waiter on each futex.
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_OP | privateFlag, (U32)-1, (U32)-1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(1, 1, 0, 0), false),
+            2, "FUTEX_WAKE_OP with counts of -1");
+        if (!first.finished() || !second.finished() || !third.finished() || !other.finished()) {
+            testFail("waiters woken with non-positive counts did not return");
         }
     }
     KThread::setCurrentThread(mainThread);

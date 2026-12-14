@@ -460,11 +460,12 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, boo
     S64 seconds;
     S64 nanos;
     if (time64) {
-        if (!memory->canRead(pTime, 12)) {
+        // Linux copies the whole 16-byte __kernel_timespec, then keeps only
+        // the low 32 bits of tv_nsec for a 32-bit task (get_timespec64).
+        if (!memory->canRead(pTime, 16)) {
             return -K_EFAULT;
         }
         seconds = (S64)memory->readq(pTime);
-        // A 32-bit task's __kernel_timespec has 32 bits of tv_nsec followed by padding.
         nanos = (S64)memory->readd(pTime + 8);
     } else {
         if (!memory->canRead(pTime, 8)) {
@@ -517,6 +518,12 @@ void dequeueFutexWaiter(FutexWaiter* waiter) {
         }
     }
     waiter->queued = false;
+}
+
+// Linux takes FUTEX_WAKE and FUTEX_WAKE_OP counts as an int and stops after
+// `++woken >= count`, so a count of zero or less still wakes one waiter.
+U32 futexWakeCount(U32 count) {
+    return (S32)count <= 0 ? 1 : count;
 }
 
 // Wakes up to maxWake waiters on key, oldest first, whose bitset intersects bitset.
@@ -787,7 +794,7 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
             return result;
         }
         FutexTableLock lock;
-        return wakeFutexWaiters(key, value, bitset);
+        return wakeFutexWaiters(key, futexWakeCount(value), bitset);
     }
     case FUTEX_REQUEUE:
     case FUTEX_CMP_REQUEUE: {
@@ -845,10 +852,9 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
             return -K_EFAULT;
         }
         S32 old = (S32)futexWakeOpModify(ram2, wakeOp, oparg);
-        U32 woken = wakeFutexWaiters(key, value, FUTEX_BITSET_MATCH_ANY);
-        S32 maxWake2 = (S32)pTime;
-        if (maxWake2 > 0 && futexWakeOpCompare(cmp, old, cmparg)) {
-            woken += wakeFutexWaiters(key2, (U32)maxWake2, FUTEX_BITSET_MATCH_ANY);
+        U32 woken = wakeFutexWaiters(key, futexWakeCount(value), FUTEX_BITSET_MATCH_ANY);
+        if (futexWakeOpCompare(cmp, old, cmparg)) {
+            woken += wakeFutexWaiters(key2, futexWakeCount(pTime), FUTEX_BITSET_MATCH_ANY);
         }
         return woken;
     }

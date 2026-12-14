@@ -245,6 +245,7 @@ void testTerminatingThreadDoesNotEnterFutexWait();
 void testSharedFutexUnmappedAddressReturnsEFAULT();
 void testFutexArgumentErrors();
 void testFutexExpiredTimeoutsUseTheRequestedClock();
+void testFutexTime64TimeoutReadsWholeTimespec();
 void testFutexWakeOpUpdatesSecondWord();
 void testFutexCmpRequeueChecksValue();
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -253,6 +254,7 @@ void testFutexSharedMappingWake();
 void testFutexBitsetSelectsWaiters();
 void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
+void testFutexNonPositiveWakeCountsWakeOne();
 void testFutexMonotonicDeadlineWaits();
 #endif
 void testUnixSocketPollOutClearsPeerCondition();
@@ -1359,6 +1361,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
     {testFutexArgumentErrors, "Test futex argument errors"},
     {testFutexExpiredTimeoutsUseTheRequestedClock, "Test futex expired timeouts use the requested clock"},
+    {testFutexTime64TimeoutReadsWholeTimespec, "Test futex time64 timeout reads the whole timespec"},
     {testFutexWakeOpUpdatesSecondWord, "Test futex wake-op updates the second word"},
     {testFutexCmpRequeueChecksValue, "Test futex cmp-requeue checks the value"},
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -1368,6 +1371,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexBitsetSelectsWaiters, "Test futex bitset selects waiters", TEST_ENTRY_SERIAL},
     {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
+    {testFutexNonPositiveWakeCountsWakeOne, "Test futex non-positive wake counts wake one waiter", TEST_ENTRY_SERIAL},
     {testFutexMonotonicDeadlineWaits, "Test futex CLOCK_MONOTONIC deadline waits", TEST_ENTRY_SERIAL},
 #endif
     {testUnixSocketPollOutClearsPeerCondition, "Test Unix socket POLLOUT poll cleanup removes peer condition"},
