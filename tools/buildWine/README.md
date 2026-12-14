@@ -15,15 +15,28 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 61 is prepared locally in `tmp/filesystem-v61-release` for the existing
-unreleased `/v2/26R2/` download paths. It makes DirectMusic's automatically created
+Revision 62 ships the unmanaged X11 stacking fix for SimTower in both filesystem
+variants. Each release configuration rebuilds `winex11.so`; only that module,
+`version.txt` and `changes.txt` differ from revision 61. Initialized prefixes,
+update markers, Vulkan configuration and separate WebGL DLLs are preserved.
+The `release/26R2` UI and automation pins use `/v2/26R2/`. Identical archives are
+also retained at `/v2/62/` for the later master merge; `/v2/latest` is unchanged.
+Artifacts and qualification records are in `tmp/filesystem-v62-release`.
+The engine must include the XQueryTree and sibling-relative ConfigureWindow
+support from `17fe782f4` before using this Wine driver.
+Both archives pass SimTower installation/gameplay on Linux x64 and in browser
+ST, MT, JIT and MT-JIT, plus the 131-check native stacking probe. The full archive
+also passes Diablo II and System Shock 2. Smoke, builder, runner, Windows package
+and distribution checks pass; the entire multi-platform app suite was not rerun.
+
+Revision 61 made DirectMusic's automatically created
 sound object support DirectSound8, preventing Ski Resort Extreme from disabling
 all audio after initialization. Music still requires unimplemented DirectMusic
 scripting support. Both variants rebuild `dmime.dll.so`; only that module,
 `version.txt` and `changes.txt` differ from revision 60. Initialized prefixes,
 update markers, ZIP metadata and separate WebGL DLLs are preserved. The native
-catalog and automation pins select the candidate; publish the two ZIPs before
-the staged hosted catalog. Nothing from revision 61 has been uploaded.
+catalog and automation pins selected that release at `/v2/26R2/`. Its retained
+artifacts and receipts are in `tmp/filesystem-v61-release`.
 
 Both packaged variants pass the 64-check DirectMusic probe on native Windows.
 The web package also passes in ST, MT, ST JIT and MT JIT, with a full-package ST
@@ -34,7 +47,7 @@ Windows UI runtime checks and Java runner regressions pass. The qualification
 record retains corrected test setup failures. Host playback quality, sustained
 play and broad worker automation were not qualified.
 
-Revision 60 is hosted at `/v2/26R2/`, reusing the unreleased application release
+Revision 60 was hosted at `/v2/26R2/`, reusing the unreleased application release
 directory. Artifacts and receipts are in `tmp/filesystem-v60-release`. It corrects
 the existing X11 input-thread patch so capture uses the foreground application's
 cursor and visibility count. Both variants rebuild `winex11.so`; only that

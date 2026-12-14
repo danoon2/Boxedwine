@@ -79,17 +79,15 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog pins the locally prepared Wine 11.0 V61 candidate
-at `/v2/26R2/`, reusing the unreleased application release directory. Upload the
-two candidate ZIPs before activating the staged hosted catalog; revision 61 has
-not been published. Archives and validation records are in
-`tmp/filesystem-v61-release`. Revision 61 fixes Ski Resort Extreme disabling all
-audio when it queries DirectSound8; music still requires DirectMusic scripting
-support. It preserves revision 60's captured-cursor fix, the installer-dialog
-and flood-fill fixes, initialized prefixes and separate WebGL DLLs. The package
-requires the accompanying
-Boxedwine `Background=None` mapping fix as well as the X11 pointer-grab ownership
-fix in `51672e67e` or later. With a single catalog
+The shared native UI catalog pins Wine 11.0 filesystem62 at `/v2/26R2/`.
+The same full and web archives are retained at `/v2/62/` for the later master
+merge. Archives and validation records are in `tmp/filesystem-v62-release`.
+Revision 62 fixes unmanaged X11 stacking so SimTower's tutorial stays visible.
+It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
+from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
+The package preserves the DirectSound8, captured-cursor, installer-dialog and
+flood-fill fixes, initialized prefixes, Vulkan configuration and separate WebGL
+DLLs. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,
 and version selection, ZIP import and trial-copy controls and guidance are hidden.
 Settings still offers setup of the supported package when needed. Existing apps

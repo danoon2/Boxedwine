@@ -156,14 +156,16 @@ The current app archive is `automation99.zip`, served to Jenkins workers at
 `http://192.168.48.93/automation/automation99.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem61 candidate pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
-Revision 61 is prepared locally and has not been uploaded. Publish both candidate
-ZIPs before using the new pins and publishing the staged `26R2/filesV2.xml`.
-The paths reuse the unreleased application release directory. Artifacts and
-validation are in `tmp/filesystem-v61-release`. Automation99 retains automation98's
+the filesystem62 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
+Full and web archives and the Wine catalog are also published under `/v2/62/`;
+this release branch stays pinned to `/v2/26R2/` until the later master merge.
+Revision 62 includes the unmanaged Wine X11 stacking fix and requires the engine
+support from `17fe782f4`. A source-only engine update still downloads the old
+Wine driver when the filesystem pin is unchanged, as build9 demonstrated.
+Artifacts and validation are in `tmp/filesystem-v62-release`. Automation99 retains automation98's
 System Shock 2 Indeo installation and updates Diablo II's overlapping-dialog
-comparison as described below. The filesystem candidate
-fixes DirectMusic's DirectSound8 interface handoff;
+comparison as described below. The filesystem also retains revision 61's
+DirectMusic DirectSound8 interface fix;
 Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
