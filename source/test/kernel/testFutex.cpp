@@ -874,10 +874,10 @@ void testFutexSignalRestart() {
 
 #ifdef BOXEDWINE_MULTI_THREADED
 void testFutexProcessSignalRegistration() {
-    enum class Delivery { Pending, Registering, Masked, Ignored };
+    enum class Delivery { Pending, Registering, Woken, Masked, Ignored };
     constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);
     for (bool time64 : {false, true}) {
-        for (Delivery delivery : {Delivery::Pending, Delivery::Registering, Delivery::Masked, Delivery::Ignored}) {
+        for (Delivery delivery : {Delivery::Pending, Delivery::Registering, Delivery::Woken, Delivery::Masked, Delivery::Ignored}) {
             ScopedTestProcess fixture;
             prepareFutexSignalTest(fixture, false, time64);
             KThread* thread = fixture.thread;
@@ -896,6 +896,11 @@ void testFutexProcessSignalRegistration() {
                 if (!sent) {
                     sent = true;
                     fixture.process->signalCHLD(K_CLD_EXITED, 123, 1000, 0);
+                    if (delivery == Delivery::Woken) {
+                        // The wake wins before the waiter can process SIGCHLD.
+                        testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                            1, 0, 0, 0, false), 1, "wake before SIGCHLD dispatch");
+                    }
                 }
             };
             if (delivery == Delivery::Pending) {
@@ -905,7 +910,7 @@ void testFutexProcessSignalRegistration() {
             }
 
             // Release a real sleeper, including a waiter that missed the signal.
-            // A caught signal must interrupt this untimed wait without a wake.
+            // A caught signal must not need another wake.
             std::atomic<bool> done(false);
             bool blocked = false;
             U32 woken = 0;
@@ -921,7 +926,7 @@ void testFutexProcessSignalRegistration() {
             waker.join();
             thread->testBeforeFutexWaitRegistrationHook = nullptr;
 
-            const bool caught = delivery == Delivery::Pending || delivery == Delivery::Registering;
+            const bool caught = delivery != Delivery::Masked && delivery != Delivery::Ignored;
             testFutexExpect(sent, true, "SIGCHLD sent to process");
             testFutexExpect(blocked, !caught, "only masked or ignored SIGCHLD permits a futex sleep");
             testFutexExpect(woken, caught ? 0 : 1, "futex wake count after SIGCHLD");
@@ -933,10 +938,67 @@ void testFutexProcessSignalRegistration() {
                 testFutexExpect(EAX, K_SIGCHLD, "process signal handler");
                 returnFromFutexHandler(cpu);
             }
-            testFutexExpect(EAX, caught ? -K_EINTR : 0, "futex result after process signal");
+            testFutexExpect(EAX, caught && delivery != Delivery::Woken ? -K_EINTR : 0, "futex result after process signal");
             testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "futex EIP after process signal");
             testFutexExpect((fixture.process->pendingSignals & childBit) != 0, delivery == Delivery::Masked,
                 "only a masked SIGCHLD stays pending");
+        }
+    }
+}
+
+void testFutexProcessSignalWake() {
+    for (bool time64 : {false, true}) {
+        for (bool timed : {false, true}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture, timed, time64);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            auto& action = fixture.process->sigActions[K_SIGCHLD];
+            action.handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+            action.flags = K_SA_SIGINFO | K_SA_RESTART;
+
+            std::atomic<bool> done(false);
+            bool blocked = false;
+            U32 woken = 0;
+            const auto waiter = std::this_thread::get_id();
+            thread->testBeforeFutexSignalSaveHook = [&]() {
+                // Select the waiter after deciding between EINTR and restart,
+                // but before saving that decision in the signal frame.
+                std::thread waker([&]() {
+                    woken = thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false);
+                });
+                waker.join();
+                if (std::this_thread::get_id() != waiter) {
+                    // If the sender is building the frame, let the waiter finish first.
+                    waitForFutexWorker(done, 2000);
+                }
+            };
+            std::thread sender([&]() {
+                blocked = waitForFutexBlock(thread, done);
+                fixture.process->signalCHLD(K_CLD_EXITED, 123, 1000, 0);
+                if (!waitForFutexWorker(done, 2000)) {
+                    // A missed notification must fail the test without hanging an untimed wait.
+                    thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false);
+                }
+            });
+            ksyscall(cpu, 2);
+            done = true;
+            sender.join();
+            thread->testBeforeFutexSignalSaveHook = nullptr;
+
+            testFutexExpect(blocked, true, "futex blocked before SIGCHLD");
+            testFutexExpect(woken, 1, "wake during SIGCHLD frame construction");
+            if (thread->inSignal != 1) {
+                testFail("missing SIGCHLD handler for futex wait");
+                return;
+            }
+            testFutexExpect(EAX, K_SIGCHLD, "SIGCHLD handler signal number");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 0x100, "SIGCHLD handler entry");
+            returnFromFutexHandler(cpu);
+            testFutexExpect(EAX, 0, "successful wake survived SIGCHLD");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "SIGCHLD must not restart a woken wait");
         }
     }
 }

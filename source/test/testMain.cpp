@@ -258,6 +258,7 @@ void testFutexBitsetSelectsWaiters();
 void testFutexWakeHandoffPreservesBitset();
 void testInterruptedFutexWaitHandsOffWake();
 void testFutexProcessSignalRegistration();
+void testFutexProcessSignalWake();
 void testFutexSingleWaiterSignalWake();
 void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
@@ -1388,6 +1389,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexWakeHandoffPreservesBitset, "Test futex wake handoff preserves the original bitset", TEST_ENTRY_SERIAL},
     {testInterruptedFutexWaitHandsOffWake, "Test interrupted futex wait hands off a simultaneous wake", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalRegistration, "Test futex process signal during wait registration", TEST_ENTRY_SERIAL},
+    {testFutexProcessSignalWake, "Test futex wake during process signal frame construction", TEST_ENTRY_SERIAL},
     {testFutexSingleWaiterSignalWake, "Test futex signal and wake with a single waiter", TEST_ENTRY_SERIAL},
     {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},

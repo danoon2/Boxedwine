@@ -841,6 +841,9 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                     if (thread->process->pendingSignals & ~mask) {
                         continue; // release the wait locks before running the handler
                     }
+                    if (thread->futexCond != waiter->cond) {
+                        thread->futexCond = waiter->cond;
+                    }
                     thread->waitingCond = waiter->cond;
                 }
                 signalLock.unlock();
@@ -965,6 +968,11 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
 #endif
         U32 result = futexWait(this, addr, value, pTime, time64, cmd == FUTEX_WAIT_BITSET, clockRealtime, bitset, isPrivate);
 #ifdef BOXEDWINE_MULTI_THREADED
+        // A wake may have won before the wait loop could dispatch a process
+        // signal. Deliver it here while the syscall still owns the registers.
+        if (result == 0 && futexWaitEipCount && process->pendingSignals) {
+            runSignals();
+        }
         if (result == 0 && futexSignalContext) {
             // The handler is installed but has not run yet. Complete the wait
             // in its saved context and leave the handler's live registers alone.
@@ -2048,10 +2056,10 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
         } else {
 	        context = stackAddress - CONTEXT_SIZE;
         }
-        if (futexWaitEipCount) {
+        const U32 waitEipCount = futexWaitEipCount;
+        if (waitEipCount) {
 #ifdef BOXEDWINE_MULTI_THREADED
-            futexSignalContext = context;
-            futexReturnEip = cpu->eip.u32 + futexWaitEipCount;
+            futexReturnEip = cpu->eip.u32 + waitEipCount;
             if (!cpu->isBig()) {
                 futexReturnEip = (U16)futexReturnEip;
             }
@@ -2061,9 +2069,14 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
             // the word again. The handler may also redirect the saved EIP.
             if (futexResult != (U32)-K_EINTR || futexWaitTimed || !(action->flags & K_SA_RESTART)) {
                 this->cpu->reg[0].u32 = futexResult;
-                this->cpu->eip.u32 += futexWaitEipCount;
+                this->cpu->eip.u32 += waitEipCount;
             }
             futexWaitEipCount = 0;
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+            if (testBeforeFutexSignalSaveHook) {
+                testBeforeFutexSignalSaveHook();
+            }
+#endif
         }
         if (this->sigsuspendActive) {
             // sigsuspend is never restarted, even for SA_RESTART handlers.
@@ -2146,6 +2159,10 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
         this->cpu->setSegment(ES, BOXEDWINE_INTERNAL_USER_DATA_SELECTOR);
         this->cpu->setIsBig(1);
 #ifdef BOXEDWINE_MULTI_THREADED
+        if (waitEipCount) {
+            // Only a complete frame can receive the result of a racing wake.
+            futexSignalContext = context;
+        }
         if (!this->startSignal) {
             BOXEDWINE_CONDITION cond;
             {

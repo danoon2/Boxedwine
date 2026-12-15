@@ -212,9 +212,12 @@ public:
 #endif
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
+    // While waitingCond matches this condition, the futex loop handles process signals.
+    BOXEDWINE_CONDITION futexCond;
 #ifdef __TEST
     std::function<void()> testBeforeFutexWaitRegistrationHook;
     std::function<void()> testBeforeFutexWaitExitHook;
+    std::function<void()> testBeforeFutexSignalSaveHook;
 #endif
 #else
     KListNode<KThread*> scheduledThreadNode;

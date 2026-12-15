@@ -1609,12 +1609,23 @@ void KProcess::signalProcess(U32 signal) {
     // give each thread a chance to run a signal, some or all of them might have the signal masked off.
     // In that case when the user unmasks the signal with sigprocmask it will be caught then
     iterateThreads([](KThread* thread) {
-        bool waiting = false;
+        BOXEDWINE_CONDITION futexCond;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
-            waiting = thread->waitingCond != nullptr && thread->waitingCond != thread->waitingForSignalToEndCond;
+            if (!thread->waitingCond || thread->waitingCond == thread->waitingForSignalToEndCond) {
+                return true;
+            }
+            if (thread->waitingCond == thread->futexCond) {
+                futexCond = thread->waitingCond;
+            }
         }
-        if (waiting) {
+        if (futexCond) {
+            // Let the waiter build its own signal frame. A concurrent FUTEX_WAKE
+            // can select it during the save, but cannot finish the syscall until
+            // the frame is complete. Drop waitingCondSync before locking the condition.
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(futexCond);
+            BOXEDWINE_CONDITION_SIGNAL(futexCond);
+        } else {
             thread->runSignals();
         }
         return true;
