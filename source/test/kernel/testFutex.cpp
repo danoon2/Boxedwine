@@ -1073,6 +1073,78 @@ void testFutexProcessSignalRegistration() {
     }
 }
 
+void testFutexConsecutiveProcessSignals() {
+    enum class Delivery { Interrupted, Woken, Masked, Nested, IgnoredBetween };
+    constexpr U64 ioBit = 1ULL << (K_SIGIO - 1);
+    for (bool time64 : {false, true}) {
+        for (Delivery delivery : {Delivery::Interrupted, Delivery::Woken, Delivery::Masked, Delivery::Nested, Delivery::IgnoredBetween}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture, true, time64);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            auto& child = fixture.process->sigActions[K_SIGCHLD];
+            child.handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+            child.flags = K_SA_SIGINFO;
+            child.mask = delivery == Delivery::Nested ? ioBit : 0;
+            auto& io = fixture.process->sigActions[K_SIGIO];
+            io.handlerAndSigAction = TEST_CODE_ADDRESS + 0x200;
+            io.flags = K_SA_SIGINFO;
+            fixture.memory->writeb(io.handlerAndSigAction, 0xc3);
+            if (delivery == Delivery::Masked) {
+                thread->sigMask |= ioBit;
+            }
+
+            // Queue both signals before the futex loop can dispatch either.
+            thread->testBeforeFutexWaitRegistrationHook = [&]() {
+                fixture.process->signalCHLD(K_CLD_EXITED, 123, 1000, 0);
+                if (delivery == Delivery::IgnoredBetween) {
+                    fixture.process->signalProcess(K_SIGURG); // ignored by default
+                }
+                fixture.process->signalIO(K_POLL_IN, 0, 7);
+                if (delivery == Delivery::Woken) {
+                    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false), 1, "wake with two process signals pending");
+                }
+            };
+            ksyscall(cpu, 2);
+            thread->testBeforeFutexWaitRegistrationHook = nullptr;
+
+            if (thread->inSignal != 1 || EAX != K_SIGCHLD || !(fixture.process->pendingSignals & ioBit)) {
+                testFail("expected SIGCHLD with SIGIO pending after futex wait");
+                return;
+            }
+            if (delivery == Delivery::Nested) {
+                // Returning to SIGCHLD must restore its mask before checking SIGIO.
+                thread->runSignal(K_SIGUSR1, 0, 0);
+                returnFromFutexHandler(cpu);
+                if (thread->inSignal != 1 || EAX != K_SIGCHLD || !(fixture.process->pendingSignals & ioBit)) {
+                    testFail("nested signal return bypassed the SIGCHLD handler mask");
+                    return;
+                }
+            }
+            returnFromFutexHandler(cpu);
+            const S32 expected = delivery == Delivery::Woken ? 0 : -K_EINTR;
+            if (delivery == Delivery::Masked) {
+                testFutexExpect(thread->inSignal, 0, "masked SIGIO did not enter a handler");
+                testFutexExpect((fixture.process->pendingSignals & ioBit) != 0, true, "masked SIGIO stays pending");
+            } else {
+                if (thread->inSignal != 1 || EAX != K_SIGIO) {
+                    testFail("SIGIO not delivered on SIGCHLD return (case %d, time64 %d)", (int)delivery, time64);
+                    continue;
+                }
+                testFutexExpect(cpu->eip.u32, io.handlerAndSigAction, "SIGIO handler entry");
+                testFutexExpect(fixture.memory->readd(ECX + 16), 7, "SIGIO file descriptor");
+                testFutexExpect(fixture.memory->readd(EDX + 0x40), expected, "futex result saved for SIGIO");
+                returnFromFutexHandler(cpu);
+                testFutexExpect(thread->inSignal, 0, "both process handlers returned");
+                testFutexExpect(fixture.process->pendingSignals != 0, false, "both process signals consumed");
+            }
+            testFutexExpect(EAX, expected, "futex result after consecutive process signals");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "completed futex EIP after consecutive signals");
+        }
+    }
+}
+
 void testFutexProcessSignalTimeout() {
     enum class Delivery { BeforeTimeout, OnExit, Woken, Masked, Ignored, IgnoredFirst };
     constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);

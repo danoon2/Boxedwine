@@ -60,6 +60,17 @@ static bool signalShouldInterruptWaitingThread(KThread* thread, U32 signal) {
     return true;
 }
 
+// Skip ignored signals, but install only one handler at a time. Its return
+// will reconsider the remaining process signals with the restored mask.
+static void deliverPendingProcessSignal(KThread* thread) {
+    const U32 depth = thread->inSignal;
+    while (thread->process->pendingSignals) {
+        if (!thread->runSignals() || thread->inSignal != depth) {
+            break;
+        }
+    }
+}
+
 thread_local KThread* KThread::runningThread;
 
 KThread::~KThread() {
@@ -1012,11 +1023,8 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
 #ifdef BOXEDWINE_MULTI_THREADED
         if (result == 0 || result == (U32)-K_ETIMEDOUT) {
             // A wake or timeout can finish the wait after its last signal check.
-            // Skip ignored signals. Installing a handler clears futexWaitEipCount.
-            while (futexWaitEipCount && process->pendingSignals) {
-                if (!runSignals()) {
-                    break;
-                }
+            if (futexWaitEipCount) {
+                deliverPendingProcessSignal(this);
             }
             if (futexSignalContext) {
                 // The wait has completed. Preserve its result across sigreturn
@@ -2034,6 +2042,9 @@ void OPCALL onExitSignal(CPU* cpu, DecodedOp* op) {
         BOXEDWINE_CONDITION_SIGNAL_ALL(cpu->thread->waitingForSignalToEndCond);
     }
 
+    // A futex waiter can leave more process signals pending when it enters
+    // the first handler. Dispatch against the restored context before decoding.
+    deliverPendingProcessSignal(cpu->thread);
     cpu->nextOp = cpu->getNextOp();
 
     /*
