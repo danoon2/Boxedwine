@@ -383,17 +383,17 @@ struct FutexKeyHash {
 // thread leaves on its own (timeout, signal, termination).
 //
 // Lock order: futexTableMutex, then waiter->cond. key and queued change only
-// under the table lock. wake changes only while both are held, so either lock
-// is enough to read it.
+// under the table lock. A wake sets wakeBitset while holding both locks,
+// so either lock is enough to check for a wake.
 struct FutexWaiter {
     FutexWaiter() : cond(std::make_shared<BoxedWineCondition>(B("futex"))) {}
 
     BOXEDWINE_CONDITION cond;
     FutexKey key;
-    U32 bitset = 0;
+    U32 waitBitset = 0;
+    U32 wakeBitset = 0; // All valid wake masks are nonzero.
     U32 expireTimeInMillies = 0;
     bool hasTimeout = false;
-    bool wake = false;
     bool queued = false;
     // Single threaded builds return -K_WAIT and re-enter the syscall until it
     // completes; this marks a wait that is still in progress.
@@ -546,13 +546,13 @@ U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
     U32 count = 0;
     for (auto entry = queue.begin(); entry != queue.end() && count < maxWake;) {
         FutexWaiter* waiter = *entry;
-        if (!(waiter->bitset & bitset)) {
+        if (!(waiter->waitBitset & bitset)) {
             ++entry;
             continue;
         }
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
-            waiter->wake = true;
+            waiter->wakeBitset = bitset;
             waiter->queued = false;
             BOXEDWINE_CONDITION_SIGNAL(waiter->cond);
         }
@@ -600,15 +600,15 @@ U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
         dequeueFutexWaiter(waiter.get());
         return result;
     }
-    if (!waiter->wake) {
+    if (!waiter->wakeBitset) {
         return result; // the thread's futex state was cleared
     }
     // A wake arrived while the thread was leaving.
     if (result == (U32)-K_ETIMEDOUT) {
         return 0;
     }
-    // Hand the wake to another waiter so that it is not lost.
-    wakeFutexWaiters(waiter->key, 1, waiter->bitset);
+    // The next waiter must match the original wake, which may cover different bits.
+    wakeFutexWaiters(waiter->key, 1, waiter->wakeBitset);
     return result;
 }
 
@@ -669,8 +669,8 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             entry = std::make_shared<FutexWaiter>();
         }
         waiter = entry;
-        waiter->wake = false;
-        waiter->bitset = bitset;
+        waiter->wakeBitset = 0;
+        waiter->waitBitset = bitset;
         waiter->hasTimeout = hasTimeout;
         waiter->expireTimeInMillies = expire;
         waiter->inSyscall = true;
@@ -680,7 +680,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
     while (true) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
-            if (waiter->wake) {
+            if (waiter->wakeBitset) {
                 return finishFutexWait(waiter);
             }
         }
@@ -690,7 +690,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         U32 exitResult = 0;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
-            if (waiter->wake) {
+            if (waiter->wakeBitset) {
                 return finishFutexWait(waiter);
             }
             if (waiter->hasTimeout) {
@@ -705,7 +705,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             }
 #ifdef BOXEDWINE_MULTI_THREADED
             if (!exitResult) {
-                if (waiter->wake) {
+                if (waiter->wakeBitset) {
                     return finishFutexWait(waiter);
                 }
                 if (thread->terminating) {
@@ -718,6 +718,11 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
 #endif
         }
         if (exitResult) {
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+            if (thread->testBeforeFutexWaitExitHook) {
+                thread->testBeforeFutexWaitExitHook();
+            }
+#endif
             return leaveFutexWait(waiter, exitResult);
         }
     }

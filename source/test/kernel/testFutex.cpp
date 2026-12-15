@@ -433,6 +433,58 @@ void testFutexBitsetSelectsWaiters() {
     KThread::setCurrentThread(mainThread);
 }
 
+void testFutexWakeHandoffPreservesBitset() {
+    TestContext& context = testContext();
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    constexpr U32 wait = TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG;
+    constexpr U32 wake = TEST_FUTEX_WAKE_BITSET | TEST_FUTEX_PRIVATE_FLAG;
+
+    auto checkHandoff = [&](U32 firstMask, U32 wakeMask, U32 disjointMask, U32 eligibleMask) {
+        U32 woken = 0;
+        FutexTestWaiter first(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, firstMask);
+        if (!first.waitUntilBlocked()) {
+            testFail("first futex waiter did not block");
+            return;
+        }
+        FutexTestWaiter disjoint(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, disjointMask);
+        if (!disjoint.waitUntilBlocked()) {
+            testFail("disjoint futex waiter did not block");
+            return;
+        }
+        FutexTestWaiter eligible(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, eligibleMask);
+        if (!eligible.waitUntilBlocked()) {
+            testFail("eligible futex waiter did not block");
+            return;
+        }
+
+        // Deliver the wake after the signal interrupts the first waiter but
+        // before it can remove itself from the queue.
+        first.thread->testBeforeFutexWaitExitHook = [&]() {
+            woken = first.thread->futex(TEST_FUTEX_ADDRESS, wake, 1, 0, 0, wakeMask, false);
+        };
+        KSigAction saved = context.process->sigActions[K_SIGUSR1];
+        context.process->sigActions[K_SIGUSR1].handlerAndSigAction = TEST_CODE_ADDRESS;
+        first.thread->signal(K_SIGUSR1, false);
+        context.process->sigActions[K_SIGUSR1] = saved;
+        if (!first.finished()) {
+            testFail("interrupted futex waiter did not exit");
+            return;
+        }
+        testFutexExpect(first.value(), -K_CONTINUE, "signal interrupted first waiter");
+        testFutexExpect(woken, 1, "wake during signal exit");
+        testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, wake, 1, 0, 0, eligibleMask, false),
+            0, "handoff already woke the eligible waiter");
+        testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, wake, 1, 0, 0, disjointMask, false),
+            1, "handoff left the disjoint waiter queued");
+        if (!eligible.finished() || !disjoint.finished()) {
+            testFail("futex handoff waiters did not finish");
+        }
+    };
+    checkHandoff(0xffffffff, 0x1, 0x2, 0x1);
+    // The full wake mask also includes bits absent from the first waiter's mask.
+    checkHandoff(0x1, 0x3, 0x4, 0x2);
+}
+
 void testFutexRequeueMovesWaiters() {
     TestContext& context = testContext();
     KThread* mainThread = context.thread;

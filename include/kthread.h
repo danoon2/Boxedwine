@@ -209,6 +209,9 @@ public:
     BOXEDWINE_CONDITION pollCond;
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
+#ifdef __TEST
+    std::function<void()> testBeforeFutexWaitExitHook;
+#endif
 #else
     KListNode<KThread*> scheduledThreadNode;
     KListNode<KThread*> waitThreadNode;
