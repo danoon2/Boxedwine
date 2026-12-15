@@ -314,15 +314,24 @@ public:
             done.store(true, std::memory_order_release);
             KThread::setCurrentThread(nullptr);
         });
+        // Establish queue order before the test starts another waiter or wakes one.
+        if (!waitForFutexBlock(thread, done)) {
+            testFail("futex waiter %u did not block", thread->id);
+        }
     }
 
     ~FutexTestWaiter() {
-        if (!waitForFutexWorker(done, 0)) {
-            // Release a waiter that a failed test left blocked.
-            thread->terminating = true;
-            for (U32 address : {TEST_FUTEX_ADDRESS, TEST_FUTEX_ADDRESS2}) {
-                testContext().thread->futex(address, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false);
-                testContext().thread->futex(address, TEST_FUTEX_WAKE, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false);
+        if (!done.load()) {
+            // An alias or requeue can leave this worker on a different address.
+            BOXEDWINE_CONDITION cond;
+            {
+                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+                thread->terminating = true;
+                cond = thread->waitingCond;
+            }
+            if (cond) {
+                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(cond);
+                BOXEDWINE_CONDITION_SIGNAL(cond);
             }
         }
         worker.join();
@@ -331,10 +340,6 @@ public:
 
     bool finished(U32 timeoutMs = 2000) {
         return waitForFutexWorker(done, timeoutMs);
-    }
-
-    bool waitUntilBlocked() {
-        return waitForFutexBlock(thread, done);
     }
 
     U32 value() const {
@@ -347,23 +352,6 @@ public:
     std::thread worker;
 };
 
-// Waking returns 1 once the waiter is queued: retry until then, or give up.
-bool wakeOneWhenQueued(U32 addr, U32 op, U32 bitset = 0xffffffff) {
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (testContext().thread->futex(addr, op, 1, 0, 0, bitset, false) == 1) {
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return false;
-}
-
-void sleepUntilQueued() {
-    // Long enough for new waiter threads to reach their wait.
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-}
-
 } // namespace
 
 void testFutexWakeReleasesWaiter() {
@@ -371,10 +359,6 @@ void testFutexWakeReleasesWaiter() {
     context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
     for (U32 flags : {0u, TEST_FUTEX_PRIVATE_FLAG}) {
         FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE);
-        if (!waiter.waitUntilBlocked()) {
-            testFail("futex waiter with flags %u did not block", flags);
-            return;
-        }
         U32 other = flags ^ TEST_FUTEX_PRIVATE_FLAG;
         testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | other, 1, 0, 0, 0, false),
             0, "opposite-mode wake");
@@ -398,16 +382,10 @@ void testFutexSysVSharedWake() {
         testFail("could not attach a System V segment at two addresses");
     } else {
         context.memory->writed(first, TEST_FUTEX_VALUE);
-        // Bound the wait in case a failed wake leaves the alias queued.
-        testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 2, 0);
-        FutexTestWaiter waiter(first, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC);
-        if (!waiter.waitUntilBlocked()) {
-            testFail("System V futex waiter did not block");
-        } else {
-            testFutexExpect(thread->futex(second, TEST_FUTEX_WAKE, 1, 0, 0, 0, false), 1, "wake through shmat alias");
-            if (!waiter.finished() || waiter.value() != 0) {
-                testFail("shmat alias wake did not release the waiter");
-            }
+        FutexTestWaiter waiter(first, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE);
+        testFutexExpect(thread->futex(second, TEST_FUTEX_WAKE, 1, 0, 0, 0, false), 1, "wake through shmat alias");
+        if (!waiter.finished() || waiter.value() != 0) {
+            testFail("shmat alias wake did not release the waiter");
         }
     }
     if (second) {
@@ -431,9 +409,8 @@ void testFutexSharedMappingWake() {
     {
         FutexTestWaiter waiter(address, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE);
         KThread::setCurrentThread(mainThread);
-        if (!wakeOneWhenQueued(address, TEST_FUTEX_WAKE)) {
-            testFail("shared wake never found the waiter");
-        } else if (!waiter.finished()) {
+        testFutexExpect(mainThread->futex(address, TEST_FUTEX_WAKE, 1, 0, 0, 0, false), 1, "shared wake");
+        if (!waiter.finished()) {
             testFail("woken shared waiter did not return");
         } else {
             testFutexExpect(waiter.value(), 0, "woken shared waiter");
@@ -452,11 +429,9 @@ void testFutexBitsetSelectsWaiters() {
     {
         FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0x1);
         KThread::setCurrentThread(mainThread);
-        sleepUntilQueued();
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, wakeBitset, 1, 0, 0, 0x2, false), 0, "wake with a disjoint bitset");
-        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, wakeBitset, 0x1)) {
-            testFail("wake with a matching bitset did not wake the waiter");
-        } else if (!waiter.finished()) {
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, wakeBitset, 1, 0, 0, 0x1, false), 1, "wake with a matching bitset");
+        if (!waiter.finished()) {
             testFail("bitset waiter did not return");
         }
     }
@@ -464,9 +439,8 @@ void testFutexBitsetSelectsWaiters() {
         // A plain FUTEX_WAIT matches every bitset.
         FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
         KThread::setCurrentThread(mainThread);
-        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, wakeBitset, 0x80000000)) {
-            testFail("FUTEX_WAKE_BITSET did not wake a FUTEX_WAIT waiter");
-        } else if (!waiter.finished()) {
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, wakeBitset, 1, 0, 0, 0x80000000, false), 1, "bitset wake of a plain waiter");
+        if (!waiter.finished()) {
             testFail("plain waiter did not return");
         }
     }
@@ -482,18 +456,9 @@ void testFutexWakeHandoffPreservesBitset() {
     auto checkHandoff = [&](U32 firstMask, U32 wakeMask, U32 disjointMask, U32 eligibleMask) {
         U32 woken = 0;
         FutexTestWaiter first(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, firstMask);
-        if (!first.waitUntilBlocked()) {
-            testFail("first futex waiter did not block");
-            return;
-        }
         FutexTestWaiter disjoint(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, disjointMask);
-        if (!disjoint.waitUntilBlocked()) {
-            testFail("disjoint futex waiter did not block");
-            return;
-        }
         FutexTestWaiter eligible(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, eligibleMask);
-        if (!eligible.waitUntilBlocked()) {
-            testFail("eligible futex waiter did not block");
+        if (context.failed) {
             return;
         }
 
@@ -541,13 +506,8 @@ void testInterruptedFutexWaitHandsOffWake() {
             ksyscall(cpu, 2);
             return EAX;
         });
-        if (!first.waitUntilBlocked()) {
-            testFail("futex syscall did not block");
-            return;
-        }
         FutexTestWaiter peer(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
-        if (!peer.waitUntilBlocked()) {
-            testFail("peer futex waiter did not block");
+        if (context.failed) {
             return;
         }
 
@@ -594,15 +554,12 @@ void testFutexRequeueMovesWaiters() {
         FutexTestWaiter second(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
         FutexTestWaiter third(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
         KThread::setCurrentThread(mainThread);
-        sleepUntilQueued();
 
         // Wake one, move the other two.
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_CMP_REQUEUE | privateFlag, 1, TEST_FUTEX_MAX_COUNT, TEST_FUTEX_ADDRESS2, TEST_FUTEX_VALUE, false),
             3, "cmp-requeue of three waiters");
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        int finished = (int)first.done.load() + (int)second.done.load() + (int)third.done.load();
-        if (finished != 1) {
-            testFail("cmp-requeue should wake exactly one waiter, %d returned", finished);
+        if (!first.finished() || second.finished(0) || third.finished(0)) {
+            testFail("cmp-requeue should wake only the first waiter");
         }
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | privateFlag, TEST_FUTEX_MAX_COUNT, 0, 0, 0, false),
             0, "wake on the old futex after requeue");
@@ -629,10 +586,6 @@ void testFutexWakeOpWakesBothFutexes() {
         FutexTestWaiter waiter1(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
         FutexTestWaiter waiter2(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | privateFlag, 0);
         KThread::setCurrentThread(mainThread);
-        if (!waiter1.waitUntilBlocked() || !waiter2.waitUntilBlocked()) {
-            testFail("wake-op waiters did not block");
-            return;
-        }
 
         // An invalid comparison must leave both waiters for the next wake.
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_OP | privateFlag, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(0, 0, 6, 0), false),
@@ -663,7 +616,6 @@ void testFutexNonPositiveWakeCountsWakeOne() {
         FutexTestWaiter third(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
         FutexTestWaiter other(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | privateFlag, 0);
         KThread::setCurrentThread(mainThread);
-        sleepUntilQueued();
 
         // Linux treats the count as an int and wakes one waiter for 0 or -1.
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | privateFlag, 0, 0, 0, 0, false),
@@ -895,10 +847,6 @@ void testFutexCloneVmWake() {
         for (U32 flags : {0u, TEST_FUTEX_PRIVATE_FLAG}) {
 #ifdef BOXEDWINE_MULTI_THREADED
             FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE);
-            if (!waiter.waitUntilBlocked()) {
-                testFail("parent futex waiter did not block");
-                break;
-            }
 #else
             auto wait = [&]() {
                 return parent->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE, 0, 0, 0, false);
