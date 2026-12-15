@@ -150,6 +150,12 @@ void testFutexArgumentErrors() {
     testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG, (U32)-1, 0, TEST_FUTEX_ADDRESS2, 0, false),
         -K_EINVAL, "requeue with a negative wake count");
 
+    context.memory->memset(TEST_FUTEX_TIMESPEC, 0, 16);
+    for (bool time64 : {false, true}) {
+        testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_CLOCK_REALTIME,
+            TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, time64), -K_ENOSYS, "realtime flag on relative wait");
+    }
+
     testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 0, 1000000000);
     testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false),
         -K_EINVAL, "timeout with tv_nsec out of range");

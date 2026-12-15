@@ -791,7 +791,7 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
     bool isPrivate = (op & FUTEX_PRIVATE_FLAG) != 0;
     bool clockRealtime = (op & FUTEX_CLOCK_REALTIME) != 0;
 
-    if (clockRealtime && cmd != FUTEX_WAIT && cmd != FUTEX_WAIT_BITSET) {
+    if (clockRealtime && cmd != FUTEX_WAIT_BITSET) {
         return -K_ENOSYS;
     }
 
