@@ -260,6 +260,8 @@ void testInterruptedFutexWaitHandsOffWake();
 void testFutexProcessSignalRegistration();
 void testFutexProcessSignalWake();
 void testFutexSingleWaiterSignalWake();
+void testFutexWakeHandoffExcludesLateWaiters();
+void testFutexChainedWakeHandoff();
 void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
 void testFutexNonPositiveWakeCountsWakeOne();
@@ -1391,6 +1393,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexProcessSignalRegistration, "Test futex process signal during wait registration", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalWake, "Test futex wake during process signal frame construction", TEST_ENTRY_SERIAL},
     {testFutexSingleWaiterSignalWake, "Test futex signal and wake with a single waiter", TEST_ENTRY_SERIAL},
+    {testFutexWakeHandoffExcludesLateWaiters, "Test futex wake handoff excludes late waiters", TEST_ENTRY_SERIAL},
+    {testFutexChainedWakeHandoff, "Test chained futex handoff preserves the original wake cutoff", TEST_ENTRY_SERIAL},
     {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
     {testFutexNonPositiveWakeCountsWakeOne, "Test futex non-positive wake counts wake one waiter", TEST_ENTRY_SERIAL},

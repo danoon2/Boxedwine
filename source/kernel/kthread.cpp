@@ -405,6 +405,8 @@ struct FutexWaiter {
     FutexKey key;
     U32 waitBitset = 0;
     U32 wakeBitset = 0; // All valid wake masks are nonzero.
+    U64 enqueueSequence = 0;
+    U64 wakeCutoff = 0; // Last enqueue allowed to receive this wake, including further handoffs.
     U64 deadlineUs = 0;
     bool hasTimeout = false;
     bool clockRealtime = false;
@@ -549,11 +551,14 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, U64& timeoutUs) {
     return 0;
 }
 
-// The callers below hold the table lock.
+// The callers below hold the table lock. Keep the sequence across empty
+// queues so a later wait on the same key cannot inherit an earlier wake.
+U64 futexEnqueueSequence = 0;
 
-void enqueueFutexWaiter(FutexWaiter* waiter, const FutexKey& key) {
+void enqueueFutexWaiter(std::deque<FutexWaiter*>& queue, const FutexKey& key, FutexWaiter* waiter) {
+    queue.push_back(waiter);
     waiter->key = key;
-    futexBucket(key).queues[key].push_back(waiter);
+    waiter->enqueueSequence = ++futexEnqueueSequence;
     waiter->queued = true;
 }
 
@@ -577,7 +582,7 @@ U32 futexWakeCount(U32 count) {
 }
 
 // Wakes up to maxWake waiters on key, oldest first, whose bitset intersects bitset.
-U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
+U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset, U64 wakeCutoff = futexEnqueueSequence) {
     auto& futexQueues = futexBucket(key).queues;
     auto it = futexQueues.find(key);
     if (it == futexQueues.end() || !maxWake) {
@@ -587,6 +592,9 @@ U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
     U32 count = 0;
     for (auto entry = queue.begin(); entry != queue.end() && count < maxWake;) {
         FutexWaiter* waiter = *entry;
+        if (waiter->enqueueSequence > wakeCutoff) {
+            break; // Both new and requeued waiters join at the tail.
+        }
         if (!(waiter->waitBitset & bitset)) {
             ++entry;
             continue;
@@ -594,6 +602,7 @@ U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
             waiter->wakeBitset = bitset;
+            waiter->wakeCutoff = wakeCutoff;
             waiter->queued = false;
             BOXEDWINE_CONDITION_SIGNAL(waiter->cond);
         }
@@ -657,8 +666,7 @@ U32 requeueFutexWaiters(const FutexKey& from, const FutexKey& to, U32 maxRequeue
     while (!source.empty() && count < maxRequeue) {
         FutexWaiter* waiter = source.front();
         source.pop_front();
-        waiter->key = to;
-        target.push_back(waiter);
+        enqueueFutexWaiter(target, to, waiter);
         count++;
     }
     if (source.empty()) {
@@ -708,8 +716,8 @@ U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
     if (result == (U32)-K_ETIMEDOUT) {
         return 0;
     }
-    // The next waiter must match the original wake, which may cover different bits.
-    U32 handedOff = wakeFutexWaiters(waiter->key, 1, waiter->wakeBitset);
+    // Preserve both the original mask and the set of eligible queue entries.
+    U32 handedOff = wakeFutexWaiters(waiter->key, 1, waiter->wakeBitset, waiter->wakeCutoff);
     if (!handedOff && result == (U32)-K_CONTINUE) {
         // A signal interrupted the host wait, but a wake already selected us.
         // Without an eligible peer, restarting the syscall would lose that wake.
@@ -793,7 +801,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         waiter->clockRealtime = clockRealtime;
         waiter->deadlineUs = deadlineUs;
         waiter->inSyscall = true;
-        enqueueFutexWaiter(waiter.get(), key);
+        enqueueFutexWaiter(futexBucket(key).queues[key], key, waiter.get());
     }
 
     while (true) {

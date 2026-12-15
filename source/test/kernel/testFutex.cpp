@@ -306,7 +306,7 @@ public:
         }) {}
 
     explicit FutexTestWaiter(const std::function<U32(KThread*)>& call) {
-        thread = testContext().process->createThread();
+        thread = KThread::currentThread()->process->createThread();
         KThread* guest = thread;
         worker = std::thread([this, guest, call]() {
             KThread::setCurrentThread(guest);
@@ -335,7 +335,7 @@ public:
             }
         }
         worker.join();
-        testContext().process->deleteThread(thread);
+        thread->process->deleteThread(thread);
     }
 
     bool finished(U32 timeoutMs = 2000) {
@@ -1000,6 +1000,97 @@ void testFutexProcessSignalWake() {
             testFutexExpect(EAX, 0, "successful wake survived SIGCHLD");
             testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "SIGCHLD must not restart a woken wait");
         }
+    }
+}
+
+void testFutexWakeHandoffExcludesLateWaiters() {
+    constexpr U32 wait = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
+    for (U32 signal : {K_SIGUSR1, K_SIGQUIT}) {
+        for (bool requeue : {false, true}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            auto& action = fixture.process->sigActions[signal];
+            action.handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+            action.flags = K_SA_SIGINFO | K_SA_RESTART;
+
+            auto wake = [&]() {
+                return thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                    1, 0, 0, 0, false);
+            };
+            std::unique_ptr<FutexTestWaiter> late;
+            if (requeue) {
+                late = std::make_unique<FutexTestWaiter>(TEST_FUTEX_ADDRESS2, wait, 0);
+            }
+            thread->testBeforeFutexWaitExitHook = [&]() {
+                // FUTEX_WAKE has returned before the new waiter joins this key.
+                testFutexExpect(wake(), 1, "wake selected the interrupted waiter");
+                if (requeue) {
+                    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS2, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG,
+                        0, 1, TEST_FUTEX_ADDRESS, 0, false), 1, "move waiter onto the key after wake");
+                } else {
+                    late = std::make_unique<FutexTestWaiter>(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE);
+                }
+            };
+            if (!signalBlockedFutex(thread, signal)) {
+                return;
+            }
+            thread->testBeforeFutexWaitExitHook = nullptr;
+            if (thread->inSignal != 1 || !late) {
+                testFail("missing handler or late futex waiter");
+                return;
+            }
+            returnFromFutexHandler(cpu);
+            testFutexExpect(EAX, 0, "original waiter kept its wake");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "original wait must not restart");
+            testFutexExpect(wake(), 1, "late waiter still needs its own wake");
+            if (!late->finished() || late->value() != 0) {
+                testFail("late futex waiter did not complete successfully");
+            }
+        }
+    }
+}
+
+void testFutexChainedWakeHandoff() {
+    TestContext& context = testContext();
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    context.memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    constexpr U32 wait = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
+    U32 moved = 0;
+    FutexTestWaiter first(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE);
+    FutexTestWaiter second(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE);
+    FutexTestWaiter late(TEST_FUTEX_ADDRESS2, wait, 0);
+    if (context.failed) {
+        return;
+    }
+
+    // Move the third waiter onto the key between the wake and its first
+    // handoff. The second waiter must still use the original wake's cutoff.
+    first.thread->testBeforeFutexWaitExitHook = [&]() {
+        moved = first.thread->futex(TEST_FUTEX_ADDRESS2, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG,
+            0, 1, TEST_FUTEX_ADDRESS, 0, false);
+    };
+    for (KThread* thread : {first.thread, second.thread}) {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+        thread->startSignal = true;
+        thread->queuePendingSignal(K_SIGUSR1);
+    }
+    auto wake = [&]() {
+        return context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+            1, 0, 0, 0, false);
+    };
+    testFutexExpect(wake(), 1, "wake first interrupted waiter");
+    if (!first.finished() || !second.finished()) {
+        testFail("wake did not reach both interrupted waiters");
+        return;
+    }
+    testFutexExpect(moved, 1, "requeue before the first handoff");
+    testFutexExpect(first.value(), -K_CONTINUE, "first waiter handed off the wake");
+    testFutexExpect(second.value(), 0, "second waiter kept the original wake");
+    testFutexExpect(wake(), 1, "a chained handoff must skip the late waiter");
+    if (!late.finished() || late.value() != 0) {
+        testFail("requeued waiter did not receive its own wake");
     }
 }
 
