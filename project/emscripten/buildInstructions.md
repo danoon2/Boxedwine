@@ -304,25 +304,7 @@ this build to locate hotspots and validate speed changes with a normal build.
 Capture short samples during sustained rendering in Chrome's Performance
 panel, with CPU sampling enabled and no CPU throttling. Include pthread worker
 tracks. Profile startup separately, and measure benchmark scores with DevTools
-closed. The optional `BOXEDWINE_WASM_JIT_PROFILE` timing/counter instrumentation
-is independent and is not enabled by `WASM_PROFILING=1`.
-
-For logging-based diagnosis without a debugger connection, use another clean
-checkout and build with:
-
-```
-make multiThreadedJit WASM_PROFILING=1 'GCC_EXTRA_FLAGS=-DBOXEDWINE_WASM_JIT_PROFILE -DBOXEDWINE_WASM_JIT_NAMES'
-```
-
-The counter macro changes `CPU` layout, so every object must be rebuilt. It
-logs cumulative `[WASM JIT profile]` records about every five seconds. Compare
-deltas between records from the same phase of the workload. Most helper counts
-and timings are estimates from one-in-1024 sampling. Timings include nested
-calls, clock overhead and worker descheduling; they are not additive CPU
-self-time percentages. Some chaining fields apply only to the single-threaded
-dispatcher, and `instantiate` does not cover deferred MT group installation.
-Use counter builds to narrow a hypothesis, then confirm it with a short worker
-CPU profile and a normal build benchmark.
+closed.
 
 Before interpreting a render profile, check
 `Module.getWasmJitMtRuntimeBatchStats()` in the browser console. Installation

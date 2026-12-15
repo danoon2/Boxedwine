@@ -153,12 +153,6 @@
  *   BOXEDWINE_WASM_JIT          The backend itself (jit / multiThreadedJit /
  *                               testJit targets in project/emscripten).
  *
- *   BOXEDWINE_WASM_JIT_PROFILE  Profiling instrument: dispatch/exit/helper
- *                               counters and sampled wall times, printed
- *                               periodically. Hot-event totals are 1-in-1024
- *                               samples scaled back to estimated counts. In
- *                               MT builds trust the counts, not nanoseconds.
- *
  *   BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
  *                               Latches record/replay persistence on from
  *                               startup so the CPU test suite exercises the
@@ -1152,10 +1146,7 @@ protected:
     void emitBailoutCheck();
     void emitBranchBailoutCheck();
     void emitFunctionReturn();
-    void emitBlockExitWithProfile(U32 profileHelperIdx);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    void emitProfileSampledCall(U32 helperIdx, U32 detail = InstructionCount);
-#endif
+    void emitBlockExit();
     void syncStateBeforeFaultingMemoryHelper();
     U32 lastCompiledOpLen = 0;
     bool m_emulatedCurrentOp = false;
