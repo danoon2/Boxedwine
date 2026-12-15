@@ -703,7 +703,12 @@ U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
         return 0;
     }
     // The next waiter must match the original wake, which may cover different bits.
-    wakeFutexWaiters(waiter->key, 1, waiter->wakeBitset);
+    U32 handedOff = wakeFutexWaiters(waiter->key, 1, waiter->wakeBitset);
+    if (!handedOff && result == (U32)-K_CONTINUE) {
+        // A signal interrupted the host wait, but a wake already selected us.
+        // Without an eligible peer, restarting the syscall would lose that wake.
+        return 0;
+    }
     return result;
 }
 
@@ -827,8 +832,8 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             }
 #ifdef BOXEDWINE_MULTI_THREADED
             if (!exitResult) {
-                // ksyscall discards success when startSignal is set. Let leaveFutexWait
-                // pass a racing wake to another waiter on interruption or termination.
+                // Consume startSignal before settling a racing wake. Otherwise
+                // ksyscall would discard a successful return from leaveFutexWait.
                 if (thread->terminating) {
                     exitResult = -K_EINTR;
                 } else if (thread->startSignal) {
@@ -910,6 +915,9 @@ void KThread::clearFutexes() {
     futexWaiters.erase(it);
 }
 
+constexpr U32 SIGNAL_CONTEXT_EAX = 0x40;
+constexpr U32 SIGNAL_CONTEXT_EIP = 0x4C;
+
 // In the Linux ABI the fourth argument is the timeout for the wait commands
 // and a count (val2) for FUTEX_REQUEUE, FUTEX_CMP_REQUEUE and FUTEX_WAKE_OP;
 // the fifth argument (val2 here) is uaddr2.
@@ -931,7 +939,19 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
         }
         futexWaitEipCount = eipCount;
         futexWaitTimed = pTime != 0;
+#ifdef BOXEDWINE_MULTI_THREADED
+        futexSignalContext = 0;
+#endif
         U32 result = futexWait(this, addr, value, pTime, time64, cmd == FUTEX_WAIT_BITSET, clockRealtime, bitset, isPrivate);
+#ifdef BOXEDWINE_MULTI_THREADED
+        if (result == 0 && futexSignalContext) {
+            // The handler is installed but has not run yet. Complete the wait
+            // in its saved context and leave the handler's live registers alone.
+            memory->writed(futexSignalContext + SIGNAL_CONTEXT_EAX, 0);
+            memory->writed(futexSignalContext + SIGNAL_CONTEXT_EIP, futexReturnEip);
+            return -K_CONTINUE;
+        }
+#endif
         if (result != (U32)-K_WAIT && result != (U32)-K_CONTINUE) {
             futexWaitEipCount = 0;
         }
@@ -1752,10 +1772,10 @@ void writeToContext(KThread* thread, U32 stack, U32 context, bool wasOnAlternate
     memory->writed(context+0x34, cpu->reg[3].u32); // EBX
     memory->writed(context+0x38, cpu->reg[2].u32); // EDX
     memory->writed(context+0x3C, cpu->reg[1].u32); // ECX
-    memory->writed(context+0x40, cpu->reg[0].u32); // EAX
+    memory->writed(context + SIGNAL_CONTEXT_EAX, cpu->reg[0].u32); // EAX
     memory->writed(context+0x44, trapNo); // REG_TRAPNO
     memory->writed(context+0x48, errorNo); // REG_ERR
-    memory->writed(context+0x4C, cpu->isBig()?cpu->eip.u32:cpu->eip.u16);
+    memory->writed(context + SIGNAL_CONTEXT_EIP, cpu->isBig()?cpu->eip.u32:cpu->eip.u16);
     memory->writed(context+0x50, cpu->getSegValue(CS));
     memory->writed(context+0x54, cpu->flags);
     memory->writed(context+0x58, stack); // REG_UESP
@@ -1829,9 +1849,9 @@ void readFromContext(CPU* cpu, U32 context) {
     cpu->reg[3].u32 = memory->readd(context+0x34); // EBX
     cpu->reg[2].u32 = memory->readd(context+0x38); // EDX
     cpu->reg[1].u32 = memory->readd(context+0x3C); // ECX
-    cpu->reg[0].u32 = memory->readd(context+0x40); // EAX
+    cpu->reg[0].u32 = memory->readd(context + SIGNAL_CONTEXT_EAX); // EAX
     
-    cpu->eip.u32 = memory->readd(context+0x4C);
+    cpu->eip.u32 = memory->readd(context + SIGNAL_CONTEXT_EIP);
     cpu->setSegment(CS, memory->readd(context+0x50));
     cpu->flags = memory->readd(context+0x54);
     cpu->lazyFlagType = FLAGS_NONE;
@@ -2008,6 +2028,13 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
 	        context = stackAddress - CONTEXT_SIZE;
         }
         if (futexWaitEipCount) {
+#ifdef BOXEDWINE_MULTI_THREADED
+            futexSignalContext = context;
+            futexReturnEip = cpu->eip.u32 + futexWaitEipCount;
+            if (!cpu->isBig()) {
+                futexReturnEip = (U16)futexReturnEip;
+            }
+#endif
             // On x86 a caught signal interrupts timed waits even with SA_RESTART.
             // Leave an untimed restart at the syscall instruction so it checks
             // the word again. The handler may also redirect the saved EIP.

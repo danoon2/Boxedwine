@@ -720,6 +720,28 @@ static void returnFromFutexHandler(CPU* cpu) {
     cpu->nextOp = nullptr;
 }
 
+#ifdef BOXEDWINE_MULTI_THREADED
+static bool signalBlockedFutex(KThread* thread, U32 signal) {
+    std::atomic<bool> done(false);
+    bool blocked = false;
+    std::thread sender([&]() {
+        blocked = waitForFutexBlock(thread, done);
+        if (!done.load()) {
+            thread->signal(signal, false);
+        }
+    });
+    ksyscall(thread->cpu, 2);
+    done = true;
+    sender.join();
+    if (!blocked) {
+        testFail("futex syscall did not block before the signal");
+        return false;
+    }
+    thread->runSignals();
+    return true;
+}
+#endif
+
 static void checkFutexSignalRestart(bool time64) {
     for (bool timed : {false, true}) {
         for (bool restart : {false, true}) {
@@ -731,22 +753,9 @@ static void checkFutexSignalRestart(bool time64) {
             fixture.process->sigActions[K_SIGUSR1].flags = K_SA_SIGINFO | (restart ? K_SA_RESTART : 0);
             S32 syscallNumber = EAX;
 #ifdef BOXEDWINE_MULTI_THREADED
-            std::atomic<bool> done(false);
-            bool blocked = false;
-            std::thread sender([&]() {
-                blocked = waitForFutexBlock(thread, done);
-                if (!done.load()) {
-                    thread->signal(K_SIGUSR1, false);
-                }
-            });
-            ksyscall(cpu, 2);
-            done = true;
-            sender.join();
-            if (!blocked) {
-                testFail("futex syscall did not block before the signal");
+            if (!signalBlockedFutex(thread, K_SIGUSR1)) {
                 return;
             }
-            thread->runSignals();
 #else
             ksyscall(cpu, 2);
             thread->runSignal(K_SIGUSR1, 0, 0);
@@ -779,7 +788,43 @@ void testFutexSignalRestart() {
     checkFutexSignalRestart(true);
 }
 
-#ifndef BOXEDWINE_MULTI_THREADED
+#ifdef BOXEDWINE_MULTI_THREADED
+void testFutexSingleWaiterSignalWake() {
+    // SIGUSR1 queues a signal. SIGQUIT installs the handler before the host wait returns.
+    for (U32 signal : {K_SIGUSR1, K_SIGQUIT}) {
+        for (bool time64 : {false, true}) {
+            for (bool timed : {false, true}) {
+                ScopedTestProcess fixture;
+                prepareFutexSignalTest(fixture, timed, time64);
+                KThread* thread = fixture.thread;
+                CPU* cpu = thread->cpu;
+                fixture.process->sigActions[signal].handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+                fixture.process->sigActions[signal].flags = K_SA_SIGINFO | K_SA_RESTART;
+                U32 woken = 0;
+                // Wake after the signal breaks the host wait but before the only
+                // waiter can remove itself. There is no peer to take the wake.
+                thread->testBeforeFutexWaitExitHook = [&]() {
+                    woken = thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false);
+                };
+                if (!signalBlockedFutex(thread, signal)) {
+                    return;
+                }
+                testFutexExpect(woken, 1, "wake selected the only waiter");
+                if (thread->inSignal != 1) {
+                    testFail("woken futex waiter did not enter the signal handler");
+                    return;
+                }
+                testFutexExpect(EAX, signal, "signal number on handler entry");
+                testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 0x100, "handler entry point");
+                returnFromFutexHandler(cpu);
+                testFutexExpect(EAX, 0, "successful wake survived signal return");
+                testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "woken wait must not restart");
+            }
+        }
+    }
+}
+#else
 void testFutexWaitInSignalHandler() {
     ScopedTestProcess fixture;
     prepareFutexSignalTest(fixture);

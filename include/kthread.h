@@ -229,6 +229,11 @@ private:
     // The syscall may still need a signal frame after its host wait returns.
     U32 futexWaitEipCount = 0;
     bool futexWaitTimed = false;
+#ifdef BOXEDWINE_MULTI_THREADED
+    // An immediate signal can save the wait before the host thread leaves the queue.
+    U32 futexSignalContext = 0;
+    U32 futexReturnEip = 0;
+#endif
 
     U32 robustList = 0;
 
