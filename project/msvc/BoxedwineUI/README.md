@@ -80,11 +80,11 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog pins Wine 11.0 filesystem 65 at `/v2/26R2/`.
-The full and web archives are retained at `/v2/65/`. Archives and validation
-records are in `tmp/filesystem-v65-release`. Revision 65 fixes a hang when
-skipping the System Shock 2 intro and retains the Diablo II, The Real Deal
-and SimTower window fixes.
+The shared native UI catalog pins Wine 11.0 filesystem 66 at `/v2/26R2/`.
+The full and web archives are retained at `/v2/66/`. Archives and validation
+records are in `tmp/filesystem-v66-release`. Revision 66 fixes a MIDI crash
+in F-22 Raptor and retains the System Shock 2 intro fix and the Diablo II,
+The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
 from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
 The package preserves the DirectSound8, captured-cursor, installer-dialog and

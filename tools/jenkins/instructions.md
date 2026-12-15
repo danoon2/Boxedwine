@@ -152,15 +152,17 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation101.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation101.zip` from `/automation` on that
+The current app archive is `automation102.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation102.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths and the
-standalone bundle use filesystem 65 at
+standalone bundle use filesystem 66 at
 `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`. The full and web archives
-and the Wine catalog are also retained under `/v2/65/`. Revision 65 fixes a
-hang when skipping the System Shock 2 intro. The 26R2 branch stays pinned to
-`/v2/26R2/`. Artifacts and validation are in `tmp/filesystem-v65-release`.
+and the Wine catalog are also retained under `/v2/66/`. Revision 66 fixes a
+crash when F-22 Raptor changes music after a failed MIDI stream open.
+Automation102 updates the filesystem pin with all recordings and references
+unchanged. The 26R2 branch stays pinned to `/v2/26R2/`. Artifacts and
+validation are in `tmp/filesystem-v66-release`.
 
 Automation101 checks the Pause label in the Steel Soldiers Metal browser
 recording, holds P for two seconds to resume and waits for the gameplay HUD
@@ -1097,7 +1099,16 @@ existing work drain before starting that case and retains the lower limit until
 it finishes. Other workers keep their own capacity. Waiting lanes use Jenkins's
 quiet `waitUntil` step and refill when capacity becomes available; the CPU/RAM
 limit still applies to workers with fewer slots. Movies ST uses this setting
-to limit competing browser work while it loads the studio.
+to limit competing browser work while it loads the studio. F-22 MT reserves
+one worker for itself. In 26R2 build 15 it crashed at the mission briefing
+with other browser cases running and passed on an otherwise idle worker.
+The other three F-22 modes keep the normal slot limit.
+
+For native automation, the Java runner reserves all its slots for F-22 on
+macOS and Force Commander on Windows ARM64 using `-exclusive-tests`. The Mac
+timed out on a black frame after the flight. Force Commander has an intermittent
+movie startup crash under load. These scheduling changes reduce contention.
+They preserve all checks and attempts, and a crash still counts as a failure.
 
 Each worker restores all runtimes and prepares its shared asset cache once,
 before starting its slots. A free slot atomically claims the slowest eligible

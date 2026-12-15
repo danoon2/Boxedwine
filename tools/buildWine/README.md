@@ -15,11 +15,21 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 66 backports [Wine's MIDI stream cleanup](https://github.com/wine-mirror/wine/commit/0e7224e8522e8dab5aab43c73b94778891c035c8).
+When the MIDI output cannot open, Wine must remove the stream from its ID
+lookup tree before freeing it. Otherwise F-22 Raptor can crash on a later
+music change. The [failed-open probe](probes/midi-stream-open.c) reproduces
+the crash on the second call in revision 65. Run it in a fresh prefix and
+check for `PASS-64-MIDI-OPENS` in both release variants.
+
+Only `winmm.dll.so`, `version.txt` and `changes.txt` differ from revision 65.
+The `release/26R2` UI and automation use `/v2/26R2/`. Both archives are
+retained at `/v2/66/`. Validation records are in `tmp/filesystem-v66-release`.
+
 Revision 65 fixes a hang when skipping the System Shock 2 intro. Both
 variants rebuild the [DirectShow parser and GStreamer backend](#directshow-movie-shutdown).
 Only `winegstreamer.dll.so`, `winegstreamer.so`, `version.txt` and `changes.txt`
-differ from revision 64. The `release/26R2` UI and automation pins use
-`/v2/26R2/`. The same archives are retained at `/v2/65/`. Build and
+differ from revision 64. The archives are retained at `/v2/65/`. Build and
 validation records are in `tmp/filesystem-v65-release`.
 
 Revision 64 fixes Diablo II's inactive Readme title bar when Video Test closes.

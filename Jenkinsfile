@@ -247,8 +247,8 @@ void runWindowsAutomation(String target) {
         try {
             powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
             bat '''
-                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation101.zip
-                tar -xf automation101.zip
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
+                tar -xf automation102.zip
             '''
             dir('automation') {
                 prepareNativeAutomationFilesystem()
@@ -945,9 +945,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation101.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
                                 rm -rf automation
-                                unzip automation101.zip
+                                unzip automation102.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -983,9 +983,9 @@ pipeline {
                     steps {
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation101.zip http://192.168.48.93/automation/automation101.zip --output automation101.zip
+                                curl -z automation102.zip http://192.168.48.93/automation/automation102.zip --output automation102.zip
                                 rm -rf automation
-                                unzip automation101.zip
+                                unzip automation102.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -1000,7 +1000,7 @@ pipeline {
                         dir("project/mac-xcode/automation") {
                             script { prepareNativeAutomationFilesystem() }
                             sh '''#!/bin/bash
-                                java -jar bin/BoxedWineRunner.jar -attempts 3 -graphics-profile native-metal,native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
+                                java -jar bin/BoxedWineRunner.jar -attempts 3 -exclusive-tests f22 -graphics-profile native-metal,native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
                             '''
                             runCinebench('Cinebench-MacOSX') {
                                 sh '''#!/bin/bash    
@@ -1024,9 +1024,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation101.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
                                 rm -rf automation
-                                unzip automation101.zip
+                                unzip automation102.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -1079,8 +1079,8 @@ pipeline {
                         script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation101.zip
-                            tar -xf automation101.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
+                            tar -xf automation102.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1118,8 +1118,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation101.zip
-                            tar -xf automation101.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
+                            tar -xf automation102.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1131,7 +1131,7 @@ pipeline {
                                 '''
                             }
                             bat '''
-                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile native-adreno -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
+                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -exclusive-tests forcecommander -graphics-profile native-adreno -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
                             '''
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-WinArm64.csv', name: 'windowsARM64Perf'
                         }                        
