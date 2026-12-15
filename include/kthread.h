@@ -212,7 +212,9 @@ public:
 #endif
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
-    // While waitingCond matches this condition, the futex loop handles process signals.
+    // Cached across waits until clearFutexes(). Under waitingCondSync,
+    // signalProcess checks for a non-null waitingCond matching futexCond
+    // before deferring signal delivery to the futex loop.
     BOXEDWINE_CONDITION futexCond;
 #ifdef __TEST
     std::function<void()> testAfterFutexEnqueueHook;

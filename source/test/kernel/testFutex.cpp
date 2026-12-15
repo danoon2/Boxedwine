@@ -372,6 +372,45 @@ void testFutexWakeReleasesWaiter() {
     }
 }
 
+void testFutexConditionCacheOnExec() {
+    ScopedTestProcess fixture;
+    KThread* thread = fixture.thread;
+    KMemory* memory = fixture.memory;
+    // Advance 1 ms per clock read so each 2 ms timeout reaches the host wait.
+    thread->testFutexClock = [ms = 0ULL](bool) mutable { return ms++ * 1000; };
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        memory->mmap(thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+            K_MAP_FIXED | K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0);
+        memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+        memory->writed(TEST_FUTEX_TIMESPEC, 0);
+        memory->writed(TEST_FUTEX_TIMESPEC + 4, 2000000);
+
+        std::weak_ptr<BoxedWineCondition> cached;
+        for (int pass = 0; pass < 2; ++pass) {
+            testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG,
+                TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false), -K_ETIMEDOUT, "futex timeout before exec");
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+            if (thread->waitingCond || !thread->futexCond) {
+                testFail("expected an idle cached futex condition after timeout");
+                return;
+            }
+            if (pass && cached.lock() != thread->futexCond) {
+                testFail("successive waits did not reuse the futex condition");
+                return;
+            }
+            cached = thread->futexCond;
+        }
+
+        memory->execvReset(false);
+        thread->reset();
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+        if (thread->futexCond || !cached.expired()) {
+            testFail("exec reset retained the cached futex condition");
+            return;
+        }
+    }
+}
+
 void testFutexWakeAfterMismatchedWait() {
     TestContext& context = testContext();
     context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);

@@ -955,6 +955,12 @@ S32 signExtend12(U32 value) {
 
 void KThread::clearFutexes() {
     futexWaitEipCount = 0;
+#ifdef BOXEDWINE_MULTI_THREADED
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(waitingCondSync);
+        futexCond.reset();
+    }
+#endif
     FutexTableLock lock;
     auto it = futexWaiters.find(this);
     if (it == futexWaiters.end()) {
