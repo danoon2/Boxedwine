@@ -36,6 +36,11 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(BOXEDWINE_MULTI_THREADED) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#define BOXEDWINE_FUTEX_BACKOFF
+#endif
+
 static bool signalIsIgnoredByDefault(U32 signal) {
     return signal == K_SIGURG || signal == K_SIGCONT || signal == K_SIGCHLD || signal == K_SIGWINCH;
 }
@@ -400,7 +405,41 @@ struct FutexWaiter {
 };
 
 BOXEDWINE_MUTEX_NR futexTableMutex;
-std::unordered_map<FutexKey, std::deque<FutexWaiter*>, FutexKeyHash> futexQueues;
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+// Wine's critical sections race timed private waits against releases. After
+// repeated wait mismatches, a stream of empty wakes can keep the releaser
+// competing for the same lock. Give the other thread a chance to enter.
+//
+// Hints are protected by futexTableMutex. Collisions just evict a hint.
+// The real queue always decides who wakes and what the syscall returns.
+struct FutexContention {
+    U32 pid = 0;
+    U32 address = 0;
+    U32 waiterId = 0;
+    U32 since = 0;
+    U32 misses = 0;
+};
+#endif
+
+struct FutexBucket {
+    std::unordered_map<FutexKey, std::deque<FutexWaiter*>, FutexKeyHash> queues;
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+    FutexContention hint;
+#endif
+};
+
+// Keep the empty-queue fast path available when other words have sleepers.
+// The map still compares the full key, and one table lock covers all buckets.
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+FutexBucket futexBuckets[64];
+#else
+FutexBucket futexBuckets[1];
+#endif
+
+FutexBucket& futexBucket(const FutexKey& key) {
+    return futexBuckets[((key.address >> 2) ^ (key.address >> 8)) % std::size(futexBuckets)];
+}
+
 #ifdef BOXEDWINE_MULTI_THREADED
 // A host thread leaves futexWait before executing a signal handler.
 using ThreadFutexWaiters = std::array<std::shared_ptr<FutexWaiter>, 1>;
@@ -453,13 +492,12 @@ U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
     return 0;
 }
 
-// Reads a futex timeout and converts it to an expiry on the
-// KSystem::getMilliesSinceStart() clock. FUTEX_WAIT timeouts are relative.
+// Return the remaining time in milliseconds. FUTEX_WAIT timeouts are relative.
 // FUTEX_WAIT_BITSET timeouts are absolute, on CLOCK_REALTIME with
 // FUTEX_CLOCK_REALTIME and on CLOCK_MONOTONIC without it.
-U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, bool clockRealtime, bool& hasTimeout, U32& expire) {
+U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, bool clockRealtime, bool& hasTimeout, U32& timeoutMs) {
     hasTimeout = false;
-    expire = 0;
+    timeoutMs = 0;
     if (!pTime) {
         return 0;
     }
@@ -494,7 +532,6 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, boo
     }
     hasTimeout = true;
     if (remainingUs <= 0) {
-        expire = KSystem::getMilliesSinceStart();
         return 0;
     }
     S64 remainingMs = (remainingUs + 999) / 1000;
@@ -502,7 +539,7 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, boo
         hasTimeout = false; // longer than the millisecond clock can represent
         return 0;
     }
-    expire = KSystem::getMilliesSinceStart() + (U32)remainingMs;
+    timeoutMs = (U32)remainingMs;
     return 0;
 }
 
@@ -510,11 +547,12 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, boo
 
 void enqueueFutexWaiter(FutexWaiter* waiter, const FutexKey& key) {
     waiter->key = key;
-    futexQueues[key].push_back(waiter);
+    futexBucket(key).queues[key].push_back(waiter);
     waiter->queued = true;
 }
 
 void dequeueFutexWaiter(FutexWaiter* waiter) {
+    auto& futexQueues = futexBucket(waiter->key).queues;
     auto it = futexQueues.find(waiter->key);
     if (it != futexQueues.end()) {
         std::deque<FutexWaiter*>& queue = it->second;
@@ -534,6 +572,7 @@ U32 futexWakeCount(U32 count) {
 
 // Wakes up to maxWake waiters on key, oldest first, whose bitset intersects bitset.
 U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
+    auto& futexQueues = futexBucket(key).queues;
     auto it = futexQueues.find(key);
     if (it == futexQueues.end() || !maxWake) {
         return 0;
@@ -561,9 +600,43 @@ U32 wakeFutexWaiters(const FutexKey& key, U32 maxWake, U32 bitset) {
     return count;
 }
 
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+// A pair trading turns can miss a wait before each wake. Only publish a
+// hint after a second miss on the same word without a wake-one call
+// in between. An unaligned address cannot name a futex.
+constexpr U32 noFutexAddress = 0xffffffff;
+thread_local U32 lastMissedFutex = noFutexAddress;
+
+U32 wakeOnePrivateFutex(KThread* thread, const FutexKey& key) {
+    lastMissedFutex = noFutexAddress;
+    {
+        FutexTableLock lock;
+        FutexBucket& bucket = futexBucket(key);
+        U32 woken = bucket.queues.empty() ? 0 : wakeFutexWaiters(key, 1, FUTEX_BITSET_MATCH_ANY);
+        FutexContention& hint = bucket.hint;
+        if (!hint.waiterId || hint.address != key.address || hint.pid != thread->process->id) {
+            return woken;
+        }
+        if (woken || hint.waiterId == thread->id || KSystem::getMilliesSinceStart() - hint.since > 1) {
+            hint.waiterId = 0;
+            return woken;
+        }
+        if (++hint.misses == 8) {
+            hint.waiterId = 0;
+        }
+    }
+    // Bounded CPU backoff outside the table lock. Never delay a real wake.
+    for (int i = 0; i < 64; ++i) {
+        _mm_pause();
+    }
+    return 0;
+}
+#endif
+
 // Moves up to maxRequeue waiters, oldest first, from one futex to another
 // without waking them. Returns how many were moved.
 U32 requeueFutexWaiters(const FutexKey& from, const FutexKey& to, U32 maxRequeue) {
+    auto& futexQueues = futexBucket(from).queues;
     auto it = futexQueues.find(from);
     if (it == futexQueues.end() || !maxRequeue) {
         return 0;
@@ -573,7 +646,7 @@ U32 requeueFutexWaiters(const FutexKey& from, const FutexKey& to, U32 maxRequeue
     }
     // References to unordered_map elements survive a rehash, iterators do not.
     std::deque<FutexWaiter*>& source = it->second;
-    std::deque<FutexWaiter*>& target = futexQueues[to];
+    std::deque<FutexWaiter*>& target = futexBucket(to).queues[to];
     U32 count = 0;
     while (!source.empty() && count < maxRequeue) {
         FutexWaiter* waiter = source.front();
@@ -664,11 +737,12 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             return result;
         }
         bool hasTimeout;
-        U32 expire;
-        result = readFutexTimeout(memory, pTime, time64, absolute, clockRealtime, hasTimeout, expire);
+        U32 timeoutMs;
+        result = readFutexTimeout(memory, pTime, time64, absolute, clockRealtime, hasTimeout, timeoutMs);
         if (result) {
             return result;
         }
+        U32 start = hasTimeout ? KSystem::getMilliesSinceStart() : 0;
         FutexTableLock lock;
         U8* ram = memory->getRamPtr(addr, 4, false);
         if (!ram) {
@@ -678,6 +752,14 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         // atomic with respect to wake, requeue and wake-op, which all hold the
         // table lock.
         if (futexLoad(ram) != value) {
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+            if (isPrivate && timeoutMs && !absolute) {
+                if (lastMissedFutex == addr) {
+                    futexBucket(key).hint = {thread->process->id, addr, thread->id, start, 0};
+                }
+                lastMissedFutex = addr;
+            }
+#endif
             return -K_EWOULDBLOCK;
         }
         auto& waiters = futexWaiters[thread];
@@ -694,7 +776,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         waiter->wakeBitset = 0;
         waiter->waitBitset = bitset;
         waiter->hasTimeout = hasTimeout;
-        waiter->expireTimeInMillies = expire;
+        waiter->expireTimeInMillies = start + timeoutMs;
         waiter->inSyscall = true;
         enqueueFutexWaiter(waiter.get(), key);
     }
@@ -866,6 +948,11 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
         if (result) {
             return result;
         }
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+        if (isPrivate && cmd == FUTEX_WAKE && value == 1) {
+            return wakeOnePrivateFutex(this, key);
+        }
+#endif
         FutexTableLock lock;
         return wakeFutexWaiters(key, futexWakeCount(value), bitset);
     }

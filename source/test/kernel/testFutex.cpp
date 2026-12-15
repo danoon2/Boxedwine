@@ -372,6 +372,44 @@ void testFutexWakeReleasesWaiter() {
     }
 }
 
+void testFutexWakeAfterMismatchedWait() {
+    TestContext& context = testContext();
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 1, 0);
+    KThread* contender = context.process->createThread();
+    auto raceTimedWaits = [&]() {
+        ChangeThread current(contender);
+        for (int i = 0; i < 2; ++i) {
+            testFutexExpect(contender->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG,
+                TEST_FUTEX_VALUE + 1, TEST_FUTEX_TIMESPEC, 0, 0, false), -K_EWOULDBLOCK, "raced timed wait");
+        }
+    };
+    auto wake = [&](U32 address) {
+        return context.thread->futex(address, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, 1, 0, 0, 0, false);
+    };
+
+    raceTimedWaits();
+    for (int i = 0; i < 10; ++i) {
+        testFutexExpect(wake(TEST_FUTEX_ADDRESS), 0, "empty wake after a mismatched wait");
+    }
+    {
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+        // Flipping bits 2 and 8 keeps the same bucket but changes the futex key.
+        constexpr U32 otherAddress = TEST_FUTEX_ADDRESS ^ 0x104;
+        testFutexExpect(wake(otherAddress), 0, "wake a different word in the same bucket");
+
+        // A different thread losing the race must not hide a real sleeper.
+        raceTimedWaits();
+        testFutexExpect(wake(TEST_FUTEX_ADDRESS), 1, "wake an existing waiter after a mismatched wait");
+        if (!waiter.finished()) {
+            testFail("existing futex waiter was not released");
+        } else {
+            testFutexExpect(waiter.value(), 0, "existing wait result");
+        }
+    }
+    context.process->deleteThread(contender);
+}
+
 void testFutexSysVSharedWake() {
     TestContext& context = testContext();
     KThread* thread = context.thread;
