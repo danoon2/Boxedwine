@@ -277,12 +277,17 @@ namespace {
 // Runs one futex call on a new guest thread of the test process.
 class FutexTestWaiter {
 public:
-    FutexTestWaiter(U32 addr, U32 op, U32 value, U32 pTime = 0, U32 val3 = 0) {
+    FutexTestWaiter(U32 addr, U32 op, U32 value, U32 pTime = 0, U32 val3 = 0)
+        : FutexTestWaiter([=](KThread* guest) {
+            return guest->futex(addr, op, value, pTime, 0, val3, false);
+        }) {}
+
+    explicit FutexTestWaiter(const std::function<U32(KThread*)>& call) {
         thread = testContext().process->createThread();
         KThread* guest = thread;
-        worker = std::thread([this, guest, addr, op, value, pTime, val3]() {
+        worker = std::thread([this, guest, call]() {
             KThread::setCurrentThread(guest);
-            result.store(guest->futex(addr, op, value, pTime, 0, val3, false), std::memory_order_release);
+            result.store(call(guest), std::memory_order_release);
             done.store(true, std::memory_order_release);
             KThread::setCurrentThread(nullptr);
         });
@@ -483,6 +488,64 @@ void testFutexWakeHandoffPreservesBitset() {
     checkHandoff(0xffffffff, 0x1, 0x2, 0x1);
     // The full wake mask also includes bits absent from the first waiter's mask.
     checkHandoff(0x1, 0x3, 0x4, 0x2);
+}
+
+void testInterruptedFutexWaitHandsOffWake() {
+    TestContext& context = testContext();
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    constexpr U32 futexSyscall = 240;
+    for (bool terminate : {false, true}) {
+        FutexTestWaiter first([](KThread* guest) {
+            CPU* cpu = guest->cpu;
+            cpu->eip.u32 = TEST_CODE_ADDRESS;
+            EAX = futexSyscall;
+            EBX = TEST_FUTEX_ADDRESS;
+            ECX = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
+            EDX = TEST_FUTEX_VALUE;
+            ESI = EDI = EBP = 0;
+            ksyscall(cpu, 2);
+            return EAX;
+        });
+        if (!first.waitUntilBlocked()) {
+            testFail("futex syscall did not block");
+            return;
+        }
+        FutexTestWaiter peer(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+        if (!peer.waitUntilBlocked()) {
+            testFail("peer futex waiter did not block");
+            return;
+        }
+
+        // Publish the interruption without notifying the condition separately.
+        // The single wake below makes both events visible when the wait returns.
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(first.thread->waitingCondSync);
+            if (terminate) {
+                first.thread->terminating = true;
+            } else {
+                first.thread->startSignal = true;
+                first.thread->queuePendingSignal(K_SIGUSR1);
+            }
+        }
+        auto wake = [&]() {
+            return context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, 1, 0, 0, 0, false);
+        };
+        testFutexExpect(wake(), 1, "wake interrupted futex waiter");
+        if (!first.finished()) {
+            testFail("interrupted futex syscall did not return");
+            return;
+        }
+        if (terminate) {
+            testFutexExpect(first.value(), -K_EINTR, "terminating futex syscall");
+        } else {
+            testFutexExpect(first.value(), futexSyscall, "interrupted syscall number");
+            testFutexExpect(first.thread->cpu->eip.u32, TEST_CODE_ADDRESS, "interrupted syscall EIP");
+        }
+        testFutexExpect(wake(), 0, "peer must not need another wake");
+        if (!peer.finished() || peer.value() != 0) {
+            testFail("peer did not complete the futex wait successfully");
+        }
+    }
 }
 
 void testFutexRequeueMovesWaiters() {

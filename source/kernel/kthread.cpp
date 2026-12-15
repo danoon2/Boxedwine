@@ -705,14 +705,15 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             }
 #ifdef BOXEDWINE_MULTI_THREADED
             if (!exitResult) {
-                if (waiter->wakeBitset) {
-                    return finishFutexWait(waiter);
-                }
+                // ksyscall discards success when startSignal is set. Let leaveFutexWait
+                // pass a racing wake to another waiter on interruption or termination.
                 if (thread->terminating) {
                     exitResult = -K_EINTR;
                 } else if (thread->startSignal) {
                     thread->startSignal = false;
                     exitResult = -K_CONTINUE;
+                } else if (waiter->wakeBitset) {
+                    return finishFutexWait(waiter);
                 }
             }
 #endif

@@ -253,6 +253,7 @@ void testFutexWakeReleasesWaiter();
 void testFutexSharedMappingWake();
 void testFutexBitsetSelectsWaiters();
 void testFutexWakeHandoffPreservesBitset();
+void testInterruptedFutexWaitHandsOffWake();
 void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
 void testFutexNonPositiveWakeCountsWakeOne();
@@ -1374,6 +1375,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexSharedMappingWake, "Test futex wake in a shared mapping", TEST_ENTRY_SERIAL},
     {testFutexBitsetSelectsWaiters, "Test futex bitset selects waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeHandoffPreservesBitset, "Test futex wake handoff preserves the original bitset", TEST_ENTRY_SERIAL},
+    {testInterruptedFutexWaitHandsOffWake, "Test interrupted futex wait hands off a simultaneous wake", TEST_ENTRY_SERIAL},
     {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
     {testFutexNonPositiveWakeCountsWakeOne, "Test futex non-positive wake counts wake one waiter", TEST_ENTRY_SERIAL},
