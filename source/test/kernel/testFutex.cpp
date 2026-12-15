@@ -383,6 +383,36 @@ void testFutexWakeReleasesWaiter() {
     KThread::setCurrentThread(mainThread);
 }
 
+void testFutexSysVSharedWake() {
+    TestContext& context = testContext();
+    KThread* thread = context.thread;
+    U32 id = KSystem::shmget(thread, 0, K_PAGE_SIZE, 0600);
+    U32 first = 0, second = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &first) ||
+        KSystem::shmat(thread, id, 0, 0, 0, &second) || first == second) {
+        testFail("could not attach a System V segment at two addresses");
+    } else {
+        context.memory->writed(first, TEST_FUTEX_VALUE);
+        // Bound the wait in case a failed wake leaves the alias queued.
+        testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 2, 0);
+        FutexTestWaiter waiter(first, TEST_FUTEX_WAIT, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC);
+        if (!waiter.waitUntilBlocked()) {
+            testFail("System V futex waiter did not block");
+        } else {
+            testFutexExpect(thread->futex(second, TEST_FUTEX_WAKE, 1, 0, 0, 0, false), 1, "wake through shmat alias");
+            if (!waiter.finished() || waiter.value() != 0) {
+                testFail("shmat alias wake did not release the waiter");
+            }
+        }
+    }
+    if (second) {
+        KSystem::shmdt(thread, second);
+    }
+    if (first) {
+        KSystem::shmdt(thread, first);
+    }
+}
+
 void testFutexSharedMappingWake() {
     TestContext& context = testContext();
     KThread* mainThread = context.thread;

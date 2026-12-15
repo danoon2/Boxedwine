@@ -801,7 +801,7 @@ U32 KSystem::shmat(KThread* thread, U32 shmid, U32 shmaddr, U32 shmflg, U32 rtnA
     } else {
         permissions = K_PROT_READ | K_PROT_WRITE;
     }
-    U32 result = thread->process->memory->mapPages(thread, shmaddr >> K_PAGE_SHIFT, shm->pages, permissions);
+    U32 result = thread->process->memory->mapPages(thread, shmaddr >> K_PAGE_SHIFT, shm->pages, permissions | PAGE_SHARED);
     if (result == 0) {
         return -K_EINVAL;
     }

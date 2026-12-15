@@ -250,6 +250,7 @@ void testFutexWakeOpUpdatesSecondWord();
 void testFutexCmpRequeueChecksValue();
 #ifdef BOXEDWINE_MULTI_THREADED
 void testFutexWakeReleasesWaiter();
+void testFutexSysVSharedWake();
 void testFutexSharedMappingWake();
 void testFutexBitsetSelectsWaiters();
 void testFutexWakeHandoffPreservesBitset();
@@ -1372,6 +1373,7 @@ const TestEntry TEST_ENTRIES[] = {
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},
     {testFutexWakeReleasesWaiter, "Test futex wake releases a waiter", TEST_ENTRY_SERIAL},
+    {testFutexSysVSharedWake, "Test futex wake through System V aliases", TEST_ENTRY_SERIAL},
     {testFutexSharedMappingWake, "Test futex wake in a shared mapping", TEST_ENTRY_SERIAL},
     {testFutexBitsetSelectsWaiters, "Test futex bitset selects waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeHandoffPreservesBitset, "Test futex wake handoff preserves the original bitset", TEST_ENTRY_SERIAL},
