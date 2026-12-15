@@ -4,7 +4,8 @@ A WPF desktop frontend for Boxedwine, using the same workflows and saved-app
 format as the native Mac frontend. It uses Windows controls, native window chrome,
 file/folder pickers, keyboard navigation, drag and drop, and .NET's Fluent theme.
 Settings supports the Windows appearance setting, Light, and Dark, with live
-changes across open windows. System high-contrast colors are respected.
+changes across open windows. When Windows has no saved app color preference,
+the UI defaults to Light. System high-contrast colors are respected.
 
 App Settings → General includes an ordered CD-ROM image list. Add one or several
 ISO/CUE images, drag rows to reorder them (or use Alt+Up/Down or the row's context
@@ -286,6 +287,7 @@ for copy, refresh and backup behavior. Rebuild the native engine as well as the 
 
 Focused checks:
 
+    dotnet run --project Tests/UI/Boxedwine.UIChecks.csproj -c Release -- C:\Boxedwine2\tmp\theme-checks --themes
     dotnet run --project Tests/Boxedwine.Tests.csproj -c Release -- C:\Boxedwine2\tmp\shared-files-tests --shared-files-only
     dotnet run --project Tests/UI/Boxedwine.UIChecks.csproj -c Release -- C:\Boxedwine2\tmp\shared-files-ui-checks --shared-files
 

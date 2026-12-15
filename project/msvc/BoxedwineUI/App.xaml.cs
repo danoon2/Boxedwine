@@ -23,9 +23,12 @@ public partial class App : Application
     public static void ApplyTheme(string mode)
     {
         Appearance = mode is "Dark" or "Light" ? mode : "System";
-        Current.ThemeMode = Appearance switch { "Dark" => ThemeMode.Dark, "Light" => ThemeMode.Light, _ => ThemeMode.System };
+        // Windows 10 can omit AppsUseLightTheme. Resolve it once so Fluent controls
+        // and our custom backgrounds use the same light fallback.
+        bool dark = Appearance == "Dark" || Appearance == "System" &&
+            Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+        Current.ThemeMode = SystemParameters.HighContrast ? ThemeMode.System : dark ? ThemeMode.Dark : ThemeMode.Light;
         foreach (Window window in Current.Windows) window.ThemeMode = Current.ThemeMode;
-        bool dark = Appearance == "Dark" || Appearance == "System" && (int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) == 0;
         var colors = dark ? new[] { "#202020", "#292929", "#F3F3F3", "#BDBDBD", "#414141" } : new[] { "#F3F3F3", "#FFFFFF", "#1B1B1B", "#5C5C5C", "#DFDFDF" };
         string[] keys = ["PageBrush", "PanelBrush", "TextBrush", "MutedBrush", "LineBrush"];
         for (int i = 0; i < keys.Length; i++) Current.Resources[keys[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
