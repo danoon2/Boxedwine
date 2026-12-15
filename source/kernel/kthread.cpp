@@ -354,17 +354,16 @@ U32 KThread::signal(U32 signal, bool wait) {
 
 namespace {
 
-// A futex in private memory is identified by its address space and guest
-// address. A futex in a MAP_SHARED page is identified by the host RAM that
-// backs it, so every process sharing the page shares the futex. This follows
-// Linux, which keys private mappings by mm/address even without
-// FUTEX_PRIVATE_FLAG and shared mappings by their backing object and offset.
+// CLONE_VM shares KMemoryData across distinct KMemory wrappers. On anonymous
+// private pages Linux distinguishes ordinary futexes (FUT_OFF_MMSHARED)
+// from FUTEX_PRIVATE_FLAG even when the address space and address match.
 struct FutexKey {
-    const KMemoryData* space = nullptr; // null for shared mappings
-    U64 address = 0;             // guest address (private) or host RAM address (shared)
+    const KMemoryData* space = nullptr; // null for shared backing memory
+    U64 address = 0; // guest address or shared host RAM address
+    bool isPrivate = false;
 
     bool operator==(const FutexKey& other) const {
-        return space == other.space && address == other.address;
+        return space == other.space && address == other.address && isPrivate == other.isPrivate;
     }
     bool operator!=(const FutexKey& other) const {
         return !(*this == other);
@@ -374,7 +373,7 @@ struct FutexKey {
 struct FutexKeyHash {
     size_t operator()(const FutexKey& key) const {
         U64 h = key.address ^ ((U64)(uintptr_t)key.space * 0x9E3779B97F4A7C15ull);
-        return (size_t)(h ^ (h >> 29));
+        return (size_t)(h ^ (h >> 29)) ^ (size_t)key.isPrivate;
     }
 };
 
@@ -446,14 +445,11 @@ U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
             return -K_EFAULT;
         }
         if (memory->mapShared(address >> K_PAGE_SHIFT)) {
-            key.space = nullptr;
-            key.address = (U64)(uintptr_t)ram;
+            key = {nullptr, (U64)(uintptr_t)ram, false};
             return 0;
         }
     }
-    // CLONE_VM processes have distinct KMemory wrappers over the same address space.
-    key.space = memory->getData();
-    key.address = address;
+    key = {memory->getData(), address, isPrivate};
     return 0;
 }
 

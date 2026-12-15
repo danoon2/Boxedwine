@@ -355,32 +355,24 @@ void sleepUntilQueued() {
 
 void testFutexWakeReleasesWaiter() {
     TestContext& context = testContext();
-    KThread* mainThread = context.thread;
     context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
-    {
-        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
-        KThread::setCurrentThread(mainThread);
-        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG)) {
-            testFail("private wake never found the waiter");
-        } else if (!waiter.finished()) {
+    for (U32 flags : {0u, TEST_FUTEX_PRIVATE_FLAG}) {
+        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE);
+        if (!waiter.waitUntilBlocked()) {
+            testFail("futex waiter with flags %u did not block", flags);
+            return;
+        }
+        U32 other = flags ^ TEST_FUTEX_PRIVATE_FLAG;
+        testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | other, 1, 0, 0, 0, false),
+            0, "opposite-mode wake");
+        testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | flags, 1, 0, 0, 0, false),
+            1, "matching wake");
+        if (!waiter.finished()) {
             testFail("woken waiter did not return");
         } else {
-            testFutexExpect(waiter.value(), 0, "woken private waiter");
+            testFutexExpect(waiter.value(), 0, "futex wait result");
         }
     }
-    {
-        // Linux keys private memory by address space whether or not
-        // FUTEX_PRIVATE_FLAG is given: a shared-style wake (as robust-list and
-        // CLONE_CHILD_CLEARTID cleanup issue) reaches a private waiter.
-        FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
-        KThread::setCurrentThread(mainThread);
-        if (!wakeOneWhenQueued(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE)) {
-            testFail("wake without FUTEX_PRIVATE_FLAG did not reach a private waiter");
-        } else if (!waiter.finished()) {
-            testFail("woken waiter did not return");
-        }
-    }
-    KThread::setCurrentThread(mainThread);
 }
 
 void testFutexSysVSharedWake() {
