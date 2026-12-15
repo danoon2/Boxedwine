@@ -1,3 +1,5 @@
+v65 Dec 14, 2026 Fix a hang when skipping the System Shock 2 intro. Wine now cancels pending GStreamer buffer reads before waiting for DirectShow playback threads to stop.
+
 v64 Dec 14, 2026 Fix Diablo II's gray Readme title bar after Video Test closes. When a window is already active on its own thread and gains the foreground, Wine now activates its caption without repeating keyboard focus or window activation. Rebuild win32u.so for both filesystems and preserve the existing X11 stacking fixes.
 
 v63 Dec 14, 2026 Keep The Real Deal's installer dialogs above their owner. Ignore stale mouse events when reconciling unmanaged X11 window order and correct hidden popups shown below a newly assigned owner. Rebuild wineserver and winex11.so for both filesystems. Preserve the SimTower tutorial fix, initialized prefixes and separate WebGL DLLs.

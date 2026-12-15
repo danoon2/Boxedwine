@@ -15,13 +15,19 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 65 fixes a hang when skipping the System Shock 2 intro. Both
+variants rebuild the [DirectShow parser and GStreamer backend](#directshow-movie-shutdown).
+Only `winegstreamer.dll.so`, `winegstreamer.so`, `version.txt` and `changes.txt`
+differ from revision 64. The `release/26R2` UI and automation pins use
+`/v2/26R2/`. The same archives are retained at `/v2/65/`. Build and
+validation records are in `tmp/filesystem-v65-release`.
+
 Revision 64 fixes Diablo II's inactive Readme title bar when Video Test closes.
 The [foreground caption patch](patches/wine11_win32u_foreground_caption.patch)
 updates the caption when a locally active window gains the foreground, without
 repeating keyboard focus or window activation. Only `win32u.so`, `version.txt`
 and `changes.txt` differ from revision 63 in each variant.
-The `release/26R2` UI and automation pins use `/v2/26R2/`. The same archives
-are retained at `/v2/64/`. Build and validation records are in
+The archives are retained at `/v2/64/`. Build and validation records are in
 `tmp/filesystem-v64-release`.
 
 Revision 63 fixes The Real Deal's hidden installer dialog. Both release
@@ -297,7 +303,8 @@ Build the incremental base with `build_avi_base.py --work-dir <fresh WSL directo
 non-documentation parent member and its permissions. `runtime_documents.py`
 defines the shared packaging exclusions. `*-records.zip` contains excluded
 records; `TinyCore15WineBase-avi-sources.zip` contains the parser source and recipe.
-`probes/avi-playback.c` checks demuxing, duration, a decoded frame and completion.
+`probes/avi-playback.c` checks demuxing, duration, a decoded frame, stopping
+while paused and playing the same graph to completion after restart.
 
 Wine 11 includes
 [`wine11_desktop_close_timer.patch`](patches/wine11_desktop_close_timer.patch)
@@ -1249,6 +1256,33 @@ tmp_oss/        staged OSS header tree
 ```
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
+
+## DirectShow movie shutdown
+
+Skipping the System Shock 2 intro can leave a Wine 11 output thread waiting
+for a buffer while Stop waits for that thread to exit. The
+[GStreamer patch](patches/wine11_gstreamer_stop_streams.patch) disables all
+connected streams before joining any output thread. Disabling a stream wakes
+both readers and writers. A cancelled read during Stop must not send an
+end-of-stream notification. Rebuild both `winegstreamer.dll.so` and
+`winegstreamer.so` for each filesystem.
+
+From a configured 32-bit Wine build directory, set `src` to the absolute Wine
+source path and `probes` to this directory's `probes` folder. Build the
+[blocked reader test](probes/gstreamer-stop.c) using the i386 development files.
+
+```sh
+export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+gcc -m32 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -D__WINESRC__ -DWINE_UNIX_LIB -Iinclude -I"$src/include" \
+    -I"$src/dlls/winegstreamer" -Idlls/winegstreamer \
+    "$probes/gstreamer-stop.c" -o gstreamer-stop $(pkg-config --cflags --libs gstreamer-1.0)
+timeout 5s ./gstreamer-stop
+```
+
+Stock Wine 11.0 times out. The patched parser should cancel 1,000 reads.
+Also run the [AVI probe](probes/avi-playback.c) and the unmodified System
+Shock 2 browser recording in single-threaded mode through the exit summary.
 
 ## Unmanaged X11 window stacking
 

@@ -21,7 +21,7 @@ def member_sha256(archive, name):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def package(source, output, runner, *, recordings=None, qualification=None):
+def package(source, output, runner, *, recordings=None, references=None, qualification=None):
     if output.exists():
         raise ValueError(f'Output already exists: {output}')
     replacements = {'automation/' + path.name: path.read_bytes()
@@ -40,6 +40,13 @@ def package(source, output, runner, *, recordings=None, qualification=None):
             if name not in names or not name.startswith('automation/scripts/') or not name.endswith('/script.txt'):
                 raise ValueError(f'Expected an existing recording: {name}')
             replacements[name] = script
+        for name, image in (references or {}).items():
+            path = PurePosixPath(name)
+            script = str(path.with_name('script.txt'))
+            if (name in names or str(path) != name or '..' in path.parts or '\\' in name or
+                    path.suffix != '.png' or script not in (recordings or {})):
+                raise ValueError(f'Expected a new PNG beside an updated recording: {name}')
+            replacements[name] = image
         for entry in original.infolist():
             name = entry.filename
             if not name.startswith('automation/') or '..' in PurePosixPath(name).parts or '\\' in name:

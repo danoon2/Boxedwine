@@ -1,7 +1,7 @@
 <XML>
   <Wine>
     <Name>Wine 11.0</Name>
-    <FileVersion>64</FileVersion>
+    <FileVersion>65</FileVersion>
     <WineVersion>11.0</WineVersion>
     <FileURL>https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip</FileURL>
     <FileSizeMB>207</FileSizeMB>

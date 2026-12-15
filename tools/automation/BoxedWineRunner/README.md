@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
 running that app alongside four other native tests exhausted memory in build49.
 
-The current bundle, `automation100.zip`, contains 57 native app recordings plus the
+The current bundle, `automation101.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -107,6 +107,17 @@ verifies the preserved files against the original archive.
 
 ```text
 python tools/automation/BoxedWineRunner/fix_mc2_load.py automation99.zip automation100.zip --runner BoxedWineRunner.jar --qualification qualification.json
+```
+
+Automation101 pins filesystem 65 at `/v2/26R2/` for standalone runs. It
+changes the Steel Soldiers `webgl-metal` play recording
+and adds its Pause reference. The base can be visible while the game is
+paused. Wait for the Pause label, hold P for two seconds to resume, restore
+the 500 ms press duration and require the gameplay HUD before Escape.
+Rebuild from automation100 with the Mac run results as JSON.
+
+```text
+python tools/automation/BoxedWineRunner/fix_steel_soldiers.py automation100.zip automation101.zip --runner BoxedWineRunner.jar --qualification steel-results.json
 ```
 
 ## Native graphics recordings

@@ -501,6 +501,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_gstreamer_stop_streams.patch",
+      "reason": "Cancel pending GStreamer buffer reads before joining DirectShow streaming threads when a game skips a movie"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_qasf_writer_creation.patch",
       "reason": "Allow WM ASF Writer availability checks and graph setup while explicitly rejecting unsupported movie encoding"
     },

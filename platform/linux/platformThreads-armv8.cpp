@@ -177,7 +177,12 @@ void signalHandler(CPU* cpu) {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cpu->memory->mutex); // jitCache needs this
         U32 eip = 0;
         if (!getMemData(cpu->memory)->findOpFromJitAddress((U8*)cpu->exceptionIp, eip)) {
-            klog("probably about to crash, could not find emulation instruction that caused exception");
+            // The saved guest EIP can predate the fault when the lookup fails.
+            klog_fmt("probably about to crash, could not find emulation instruction that caused exception "
+                "(pid=%X tid=%X signal=%d code=%d host_pc=%llx in_jit=%d fault=%llx last_eip=%X)",
+                cpu->thread->process->id, cpu->thread->id, cpu->exceptionSigNo, cpu->exceptionSigCode,
+                cpu->exceptionIp, getMemData(cpu->memory)->codeMemory.containsAddress((void*)cpu->exceptionIp),
+                cpu->exceptionAddress, cpu->getEipAddress());
             cpu->returnHostAddress = cpu->thread->process->blockExit;
         } else {
             cpu->eip.u32 = eip;

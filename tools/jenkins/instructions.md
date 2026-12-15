@@ -152,18 +152,21 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation100.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation100.zip` from `/automation` on that
+The current app archive is `automation101.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation101.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
-The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem 64 pin at `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`.
-Full and web archives and the Wine catalog are also published under `/v2/64/`.
-This release branch stays pinned to `/v2/26R2/`. Revision 64 fixes the inactive
-Readme title bar after Diablo II's Video Test closes. It retains the stacking
-fixes for The Real Deal and SimTower and requires the engine support from
-`17fe782f4`. Artifacts and validation are in `tmp/filesystem-v64-release`.
+The browser manifest pins its size and SHA-256. Both automation paths and the
+standalone bundle use filesystem 65 at
+`https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`. The full and web archives
+and the Wine catalog are also retained under `/v2/65/`. Revision 65 fixes a
+hang when skipping the System Shock 2 intro. The 26R2 branch stays pinned to
+`/v2/26R2/`. Artifacts and validation are in `tmp/filesystem-v65-release`.
 
-Automation100 also pins filesystem 64 for standalone runs. All native
+Automation101 checks the Pause label in the Steel Soldiers Metal browser
+recording, holds P for two seconds to resume and waits for the gameplay HUD
+before opening the mission menu.
+
+Automation100 pinned filesystem 64 for standalone runs. All native
 MechCommander 2 recordings now use `WHILEWAITING=5,LBUTTON,552,438` while
 waiting for the mission HUD and reset it immediately afterward. The Windows
 ARM64 Adreno recording already did this and is unchanged. Normal and dropped

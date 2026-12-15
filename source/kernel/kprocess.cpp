@@ -2607,6 +2607,11 @@ void KProcess::requestThreadTermination(U32 threadId) {
 #endif
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
             thread->terminating = true;
+#ifdef BOXEDWINE_JIT
+            // A running thread can loop entirely in translated code. Ask its
+            // next backedge to return to the dispatcher so it can exit.
+            thread->cpu->jitSignalPending.store(1, std::memory_order_release);
+#endif
             cond = thread->waitingCond;
         }
     }

@@ -857,6 +857,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testArmJitPollExitState, "Test ARM JIT poll exit state", TEST_ENTRY_SERIAL},
 #endif
     {testJitSignalPendingReset, "Test JIT signal pending reset", TEST_ENTRY_SERIAL},
+    {testJitThreadTermination, "Test JIT thread termination", TEST_ENTRY_SERIAL},
     {testJitSignalPendingQueuedSignal, "Test JIT signal pending queued signal", TEST_ENTRY_SERIAL},
     {testJitSignalPendingDispatch, "Test JIT signal pending dispatch", TEST_ENTRY_SERIAL},
     {testHardwareBreakpointRaisesTrap, "Test hardware breakpoint raises trap", TEST_ENTRY_SERIAL},
