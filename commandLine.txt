@@ -232,12 +232,6 @@ Browser and diagnostic options
     but this behavior applies to multithreaded WASM JIT builds. Browser URLs
     can use safe-memory=true. See project/emscripten/buildInstructions.md.
 
--disableWasmJitForWrittenCode
-    Diagnostic option for the single-threaded WASM JIT: mark written code
-    addresses as dynamic to avoid recompiling affected code. Other
-    configurations do not use that handling. The browser shell also exposes a
-    matching URL parameter.
-
 -disableLinearMemory
     Disable the linear-memory optimization where available and use the
     non-linear memory path. Intended for diagnostics and comparisons.
