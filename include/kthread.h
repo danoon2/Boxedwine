@@ -102,7 +102,7 @@ public:
     void setTLS(struct user_desc* desc);
 
     // syscalls
-    U32 futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64) ;
+    U32 futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64, U32 eipCount = 0);
     U32 modify_ldt(U32 func, U32 ptr, U32 count);
     U32 signalstack(U32 ss, U32 oss);
     U32 sigprocmask(U32 how, U32 set, U32 oset, U32 sigsetSize);
@@ -225,6 +225,10 @@ private:
     void internalCleanup();
     void exitRobustList();
     U32 handleFutexDeath(U32 uaddr, bool pi, bool pending_op);
+
+    // The syscall may still need a signal frame after its host wait returns.
+    U32 futexWaitEipCount = 0;
+    bool futexWaitTimed = false;
 
     U32 robustList = 0;
 

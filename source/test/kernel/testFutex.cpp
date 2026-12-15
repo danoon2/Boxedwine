@@ -283,6 +283,20 @@ void testFutexCmpRequeueChecksValue() {
 #ifdef BOXEDWINE_MULTI_THREADED
 namespace {
 
+bool waitForFutexBlock(KThread* thread, const std::atomic<bool>& done) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+            if (thread->waitingCond) {
+                return true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
 // Runs one futex call on a new guest thread of the test process.
 class FutexTestWaiter {
 public:
@@ -320,17 +334,7 @@ public:
     }
 
     bool waitUntilBlocked() {
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!done.load() && std::chrono::steady_clock::now() < deadline) {
-            {
-                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
-                if (thread->waitingCond) {
-                    return true;
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return false;
+        return waitForFutexBlock(thread, done);
     }
 
     U32 value() const {
@@ -690,38 +694,113 @@ void testFutexMonotonicDeadlineWaits() {
         testFail("CLOCK_MONOTONIC deadline 60ms ahead waited %d ms", (int)elapsedMs);
     }
 }
-#else
-void testFutexWaitInSignalHandler() {
-    ScopedTestProcess fixture;
+#endif
+
+static void prepareFutexSignalTest(ScopedTestProcess& fixture, bool timed = false, bool time64 = false) {
     KThread* thread = fixture.thread;
     KMemory* memory = fixture.memory;
     CPU* cpu = thread->cpu;
     memory->mmap(thread, TEST_STACK_ADDRESS - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
     memory->mmap(thread, TEST_CODE_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE | K_PROT_EXEC, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
-    memory->writeb(TEST_CODE_ADDRESS, 0xc3);
+    memory->writew(TEST_CODE_ADDRESS, 0x80cd); // int 0x80
+    memory->writeb(TEST_CODE_ADDRESS + 2, 0xc3);
     memory->writeb(TEST_CODE_ADDRESS + 0x100, 0xc3);
     cpu->reg[4].u32 = TEST_STACK_ADDRESS;
     cpu->eip.u32 = TEST_CODE_ADDRESS;
+    EAX = time64 ? 422 : 240; // futex_time64 or futex
+    EBX = TEST_FUTEX_ADDRESS;
+    ECX = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
+    EDX = TEST_FUTEX_VALUE;
+    ESI = timed ? TEST_FUTEX_TIMESPEC : 0;
+    EDI = EBP = 0;
     for (U32 signal : {K_SIGUSR1, K_SIGUSR2}) {
         fixture.process->sigActions[signal].handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
-        fixture.process->sigActions[signal].flags = K_SA_RESTART;
+        fixture.process->sigActions[signal].flags = K_SA_RESTART | K_SA_SIGINFO;
     }
-    auto returnFromHandler = [&]() {
-        testFutexExpect(cpu->pop32(), SIG_RETURN_ADDRESS, "signal return address");
-        onExitSignal(cpu, nullptr);
-        cpu->nextOp = nullptr;
-    };
+    memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    memory->writeq(TEST_FUTEX_TIMESPEC, timed ? 60 : 0);
+    memory->writeq(TEST_FUTEX_TIMESPEC + 8, 0);
+}
+
+static void returnFromFutexHandler(CPU* cpu) {
+    testFutexExpect(cpu->pop32(), SIG_RETURN_ADDRESS, "signal return address");
+    onExitSignal(cpu, nullptr);
+    cpu->nextOp = nullptr;
+}
+
+static void checkFutexSignalRestart(bool time64) {
+    for (bool timed : {false, true}) {
+        for (bool restart : {false, true}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture, timed, time64);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            KMemory* memory = fixture.memory;
+            fixture.process->sigActions[K_SIGUSR1].flags = K_SA_SIGINFO | (restart ? K_SA_RESTART : 0);
+            S32 syscallNumber = EAX;
+#ifdef BOXEDWINE_MULTI_THREADED
+            std::atomic<bool> done(false);
+            bool blocked = false;
+            std::thread sender([&]() {
+                blocked = waitForFutexBlock(thread, done);
+                if (!done.load()) {
+                    thread->signal(K_SIGUSR1, false);
+                }
+            });
+            ksyscall(cpu, 2);
+            done = true;
+            sender.join();
+            if (!blocked) {
+                testFail("futex syscall did not block before the signal");
+                return;
+            }
+            thread->runSignals();
+#else
+            ksyscall(cpu, 2);
+            thread->runSignal(K_SIGUSR1, 0, 0);
+#endif
+            if (thread->inSignal != 1) {
+                testFail("futex syscall did not enter the signal handler");
+                return;
+            }
+            testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                1, 0, 0, 0, false), 0, "interrupted futex left the queue");
+            bool retry = restart && !timed;
+            testFutexExpect(memory->readd(EDX + 0x40), retry ? syscallNumber : -K_EINTR, "saved futex result");
+            testFutexExpect(memory->readd(EDX + 0x4c), TEST_CODE_ADDRESS + (retry ? 0 : 2), "saved futex EIP");
+            memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE + 1);
+            returnFromFutexHandler(cpu);
+            if (retry) {
+                ksyscall(cpu, 2);
+            }
+            testFutexExpect(EAX, retry ? -K_EAGAIN : -K_EINTR, "futex return after handler");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "completed futex EIP");
+            if (thread->interrupted) {
+                testFail("futex interruption leaked into a later syscall");
+            }
+        }
+    }
+}
+
+void testFutexSignalRestart() {
+    checkFutexSignalRestart(false);
+    checkFutexSignalRestart(true);
+}
+
+#ifndef BOXEDWINE_MULTI_THREADED
+void testFutexWaitInSignalHandler() {
+    ScopedTestProcess fixture;
+    prepareFutexSignalTest(fixture);
+    KThread* thread = fixture.thread;
+    CPU* cpu = thread->cpu;
     auto wait = [&](U32 address, U32 value, U32 timeout = 0) {
         return thread->futex(address, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, value, timeout, 0, 0, false);
     };
     auto wake = [&](U32 address) {
         return thread->futex(address, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, 1, 0, 0, 0, false);
     };
-    memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
-    memory->writed(TEST_FUTEX_ADDRESS2, 0);
-    memory->writeq(TEST_FUTEX_TIMESPEC, 0);
-
     testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), -K_WAIT, "outer wait");
     thread->runSignal(K_SIGUSR1, 0, 0);
     U32 result = wait(TEST_FUTEX_ADDRESS2, 1);
@@ -734,14 +813,70 @@ void testFutexWaitInSignalHandler() {
     // Even a wait on the same address in a nested handler has its own timeout.
     thread->runSignal(K_SIGUSR2, 0, 0);
     testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0, TEST_FUTEX_TIMESPEC), -K_ETIMEDOUT, "nested handler timeout");
-    returnFromHandler();
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS), 0, "outer wait removed during handler");
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS2), 0, "handler wait removed during nested handler");
+    returnFromFutexHandler(cpu);
 
-    // A wake for the interrupted syscall must survive until its handler returns.
-    testFutexExpect(wake(TEST_FUTEX_ADDRESS), 1, "wake outer wait");
-    testFutexExpect(wake(TEST_FUTEX_ADDRESS2), 1, "wake handler wait");
-    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0), 0, "resume handler wait");
-    returnFromHandler();
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0), -K_WAIT, "restart handler wait");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS2, TEST_FUTEX_REQUEUE | TEST_FUTEX_PRIVATE_FLAG,
+        0, 1, TEST_FUTEX_ADDRESS, 0, false), 1, "requeue handler wait");
+    fixture.memory->writed(TEST_FUTEX_ADDRESS2, 1);
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS), 1, "wake requeued handler wait");
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0), 0, "resume requeued handler wait");
+    returnFromFutexHandler(cpu);
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), -K_WAIT, "restart outer wait");
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS), 1, "wake restarted outer wait");
     testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), 0, "resume outer wait");
+}
+
+void testFutexSignalRedirect() {
+    ScopedTestProcess fixture;
+    prepareFutexSignalTest(fixture);
+    KThread* thread = fixture.thread;
+    CPU* cpu = thread->cpu;
+    ksyscall(cpu, 2);
+    thread->runSignal(K_SIGUSR1, 0, 0);
+    // Skip the restart by editing the saved registers in the signal frame.
+    fixture.memory->writed(EDX + 0x4c, TEST_CODE_ADDRESS + 2);
+    fixture.memory->writed(EDX + 0x40, -K_EINTR);
+    returnFromFutexHandler(cpu);
+    testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "redirected futex EIP");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG,
+        0, TEST_FUTEX_TIMESPEC, 0, 0, false), -K_ETIMEDOUT, "new wait uses its own zero timeout");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+        1, 0, 0, 0, false), 0, "skipped wait left no waiter behind");
+}
+
+void testFutexSignalAfterWake() {
+    ScopedTestProcess fixture;
+    prepareFutexSignalTest(fixture, true);
+    KThread* thread = fixture.thread;
+    CPU* cpu = thread->cpu;
+    ksyscall(cpu, 2);
+    if (!thread->waitingCond || !thread->condTimer.active) {
+        testFail("timed futex did not block");
+        return;
+    }
+    // An ignored signal and a spurious notification must keep the deadline
+    // even if the caller's relative timeout has since changed.
+    fixture.memory->writed(TEST_FUTEX_TIMESPEC, 0);
+    fixture.process->sigActions[K_SIGUSR2].handlerAndSigAction = K_SIG_IGN;
+    thread->runSignal(K_SIGUSR2, 0, 0);
+    if (!thread->waitingCond || !thread->condTimer.active) {
+        testFail("ignored signal cancelled the futex timer");
+        return;
+    }
+    thread->waitingCond->signalAll();
+    ksyscall(cpu, 2);
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+        1, 0, 0, 0, false), 1, "wake after ignored signal");
+    // Deliver a real signal before the dispatcher can consume that wake.
+    thread->runSignal(K_SIGUSR1, 0, 0);
+    returnFromFutexHandler(cpu);
+    testFutexExpect(EAX, 0, "wake completed before signal delivery");
+    testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "woken futex EIP");
+    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG,
+        TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0, false), -K_ETIMEDOUT, "no stale wake after signal return");
 }
 #endif
 

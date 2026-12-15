@@ -405,7 +405,7 @@ std::unordered_map<FutexKey, std::deque<FutexWaiter*>, FutexKeyHash> futexQueues
 // A host thread leaves futexWait before executing a signal handler.
 using ThreadFutexWaiters = std::array<std::shared_ptr<FutexWaiter>, 1>;
 #else
-// A suspended syscall can still be queued or woken while its handler waits.
+// A suspended syscall is resumed only in its original signal context.
 using ThreadFutexWaiters = std::vector<std::shared_ptr<FutexWaiter>>;
 #endif
 std::unordered_map<KThread*, ThreadFutexWaiters> futexWaiters;
@@ -588,6 +588,32 @@ U32 requeueFutexWaiters(const FutexKey& from, const FutexKey& to, U32 maxRequeue
     return count;
 }
 
+#ifndef BOXEDWINE_MULTI_THREADED
+// A signal can arrive after a wake or timer made the thread runnable but
+// before the dispatcher resumed the syscall. Settle that wait exactly once.
+bool interruptFutexWait(KThread* thread, U32& result) {
+    FutexTableLock lock;
+    auto it = futexWaiters.find(thread);
+    if (it == futexWaiters.end() || thread->inSignal >= it->second.size()) {
+        return false;
+    }
+    const auto& waiter = it->second[thread->inSignal];
+    if (!waiter || !waiter->inSyscall) {
+        return false;
+    }
+    waiter->inSyscall = false;
+    if (waiter->queued) {
+        dequeueFutexWaiter(waiter.get());
+    }
+    if (waiter->wakeBitset) {
+        result = 0;
+    } else if (waiter->hasTimeout && (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart()) <= 0) {
+        result = -K_ETIMEDOUT;
+    }
+    return true;
+}
+#endif
+
 // Ends a wait that the thread is leaving without having been woken.
 U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
     FutexTableLock lock;
@@ -680,8 +706,19 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                 return finishFutexWait(waiter);
             }
         }
-        if (thread->pendingSignals && thread->runSignals()) {
-            return leaveFutexWait(waiter, -K_CONTINUE);
+#ifdef BOXEDWINE_MULTI_THREADED
+        // As in sigsuspend, serialize the pending check and registration
+        // with signal(). Otherwise a signal can be queued just before sleep.
+        std::unique_lock<std::mutex> signalLock(thread->sigWaitCond->m);
+#endif
+        if (thread->pendingSignals) {
+            U32 signalDepth = thread->inSignal;
+            if (thread->runSignals()) {
+                if (thread->inSignal == signalDepth && !thread->terminating) {
+                    continue; // ignored signal, retain the original deadline
+                }
+                return leaveFutexWait(waiter, -K_CONTINUE);
+            }
         }
         U32 exitResult = 0;
         {
@@ -689,15 +726,22 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             if (waiter->wakeBitset) {
                 return finishFutexWait(waiter);
             }
-            if (waiter->hasTimeout) {
-                S32 diff = (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart());
-                if (diff <= 0) {
-                    exitResult = -K_ETIMEDOUT;
-                } else {
-                    BOXEDWINE_CONDITION_WAIT_TIMEOUT(waiter->cond, (U32)diff);
-                }
+            S32 diff = waiter->hasTimeout ? (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart()) : 0;
+            if (waiter->hasTimeout && diff <= 0) {
+                exitResult = -K_ETIMEDOUT;
             } else {
-                BOXEDWINE_CONDITION_WAIT(waiter->cond);
+#ifdef BOXEDWINE_MULTI_THREADED
+                {
+                    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+                    thread->waitingCond = waiter->cond;
+                }
+                signalLock.unlock();
+#endif
+                if (waiter->hasTimeout) {
+                    BOXEDWINE_CONDITION_WAIT_TIMEOUT(waiter->cond, (U32)diff);
+                } else {
+                    BOXEDWINE_CONDITION_WAIT(waiter->cond);
+                }
             }
 #ifdef BOXEDWINE_MULTI_THREADED
             if (!exitResult) {
@@ -769,6 +813,7 @@ S32 signExtend12(U32 value) {
 } // namespace
 
 void KThread::clearFutexes() {
+    futexWaitEipCount = 0;
     FutexTableLock lock;
     auto it = futexWaiters.find(this);
     if (it == futexWaiters.end()) {
@@ -786,7 +831,7 @@ void KThread::clearFutexes() {
 // In the Linux ABI the fourth argument is the timeout for the wait commands
 // and a count (val2) for FUTEX_REQUEUE, FUTEX_CMP_REQUEUE and FUTEX_WAKE_OP;
 // the fifth argument (val2 here) is uaddr2.
-U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64) {
+U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, bool time64, U32 eipCount) {
     U32 cmd = (op & FUTEX_CMD_MASK);
     bool isPrivate = (op & FUTEX_PRIVATE_FLAG) != 0;
     bool clockRealtime = (op & FUTEX_CLOCK_REALTIME) != 0;
@@ -797,12 +842,19 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
 
     switch (cmd) {
     case FUTEX_WAIT:
-        return futexWait(this, addr, value, pTime, time64, false, clockRealtime, FUTEX_BITSET_MATCH_ANY, isPrivate);
-    case FUTEX_WAIT_BITSET:
-        if (!val3) {
+    case FUTEX_WAIT_BITSET: {
+        U32 bitset = cmd == FUTEX_WAIT ? FUTEX_BITSET_MATCH_ANY : val3;
+        if (!bitset) {
             return -K_EINVAL;
         }
-        return futexWait(this, addr, value, pTime, time64, true, clockRealtime, val3, isPrivate);
+        futexWaitEipCount = eipCount;
+        futexWaitTimed = pTime != 0;
+        U32 result = futexWait(this, addr, value, pTime, time64, cmd == FUTEX_WAIT_BITSET, clockRealtime, bitset, isPrivate);
+        if (result != (U32)-K_WAIT && result != (U32)-K_CONTINUE) {
+            futexWaitEipCount = 0;
+        }
+        return result;
+    }
     case FUTEX_WAKE:
     case FUTEX_WAKE_BITSET: {
         U32 bitset = (cmd == FUTEX_WAKE) ? FUTEX_BITSET_MATCH_ANY : val3;
@@ -1848,11 +1900,14 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
         } else if (!(action->flags & K_SA_NODEFER)) {
             this->inSigMask|= 1ULL << (signal-1);
         }	
+        U32 futexResult = -K_EINTR;
 #ifndef BOXEDWINE_MULTI_THREADED
+        bool wasFutex = interruptFutexWait(this, futexResult);
         if (this->waitingCond) {
-            if (!(action->flags & K_SA_RESTART))
+            if (!wasFutex && !(action->flags & K_SA_RESTART)) {
                 interrupted = 1;
-            this->waitingCond->signalAll(); // this will make sure it gets cleaned up properly
+            }
+            this->waitingCond->signalAll();
         }		
 #endif
         // move to front of the queue
@@ -1864,6 +1919,16 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
 			context = this->alternateStack + this->alternateStackSize - CONTEXT_SIZE;
         } else {
 	        context = stackAddress - CONTEXT_SIZE;
+        }
+        if (futexWaitEipCount) {
+            // On x86 a caught signal interrupts timed waits even with SA_RESTART.
+            // Leave an untimed restart at the syscall instruction so it checks
+            // the word again. The handler may also redirect the saved EIP.
+            if (futexResult != (U32)-K_EINTR || futexWaitTimed || !(action->flags & K_SA_RESTART)) {
+                this->cpu->reg[0].u32 = futexResult;
+                this->cpu->eip.u32 += futexWaitEipCount;
+            }
+            futexWaitEipCount = 0;
         }
         if (this->sigsuspendActive) {
             // sigsuspend is never restarted, even for SA_RESTART handlers.
