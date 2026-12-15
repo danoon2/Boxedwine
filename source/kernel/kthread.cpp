@@ -382,6 +382,15 @@ struct FutexKeyHash {
     }
 };
 
+U64 futexClockUs(KThread* thread, bool realtime) {
+#ifdef __TEST
+    if (thread->testFutexClock) {
+        return thread->testFutexClock(realtime);
+    }
+#endif
+    return realtime ? KSystem::getSystemTimeAsMicroSeconds() : KSystem::getMicroCounter();
+}
+
 // One reusable waiter per thread and signal context. It is queued from the moment
 // its value check succeeds until a wake or requeue moves it, or until the
 // thread leaves on its own (timeout, signal, termination).
@@ -396,12 +405,25 @@ struct FutexWaiter {
     FutexKey key;
     U32 waitBitset = 0;
     U32 wakeBitset = 0; // All valid wake masks are nonzero.
-    U32 expireTimeInMillies = 0;
+    U64 deadlineUs = 0;
     bool hasTimeout = false;
+    bool clockRealtime = false;
     bool queued = false;
     // Single threaded builds return -K_WAIT and re-enter the syscall until it
     // completes; this marks a wait that is still in progress.
     bool inSyscall = false;
+
+    U32 nextWaitMs(KThread* thread) const {
+        U64 nowUs = futexClockUs(thread, clockRealtime);
+        if (nowUs >= deadlineUs) {
+            return 0;
+        }
+        // Only the condition wait is bounded. Recheck the original deadline
+        // after each interval. An hour also fits the host clock scaling (ms * 100).
+        constexpr U64 maxWaitMs = 60 * 60 * 1000;
+        U64 remainingMs = (deadlineUs - nowUs - 1) / 1000 + 1;
+        return (U32)std::min(remainingMs, maxWaitMs);
+    }
 };
 
 BOXEDWINE_MUTEX_NR futexTableMutex;
@@ -492,12 +514,10 @@ U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
     return 0;
 }
 
-// Return the remaining time in milliseconds. FUTEX_WAIT timeouts are relative.
-// FUTEX_WAIT_BITSET timeouts are absolute, on CLOCK_REALTIME with
-// FUTEX_CLOCK_REALTIME and on CLOCK_MONOTONIC without it.
-U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, bool clockRealtime, bool& hasTimeout, U32& timeoutMs) {
-    hasTimeout = false;
-    timeoutMs = 0;
+// FUTEX_WAIT supplies a duration. FUTEX_WAIT_BITSET supplies an absolute
+// timestamp in the selected clock, which can be beyond the time32 range.
+U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, U64& timeoutUs) {
+    timeoutUs = 0;
     if (!pTime) {
         return 0;
     }
@@ -521,25 +541,11 @@ U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, bool absolute, boo
     if (seconds < 0 || nanos < 0 || nanos >= 1000000000) {
         return -K_EINVAL;
     }
-    if (seconds > 0x7FFFFFFF) {
-        return 0; // over 68 years: treat as no timeout
-    }
-    S64 requestedUs = seconds * 1000000 + (nanos + 999) / 1000;
-    S64 remainingUs = requestedUs;
-    if (absolute) {
-        S64 nowUs = (S64)(clockRealtime ? KSystem::getSystemTimeAsMicroSeconds() : KSystem::getMicroCounter());
-        remainingUs = requestedUs - nowUs;
-    }
-    hasTimeout = true;
-    if (remainingUs <= 0) {
-        return 0;
-    }
-    S64 remainingMs = (remainingUs + 999) / 1000;
-    if (remainingMs >= 0x7FFFFFFF) {
-        hasTimeout = false; // longer than the millisecond clock can represent
-        return 0;
-    }
-    timeoutMs = (U32)remainingMs;
+    // A valid time64 value can exceed the range of a microsecond counter.
+    // Saturate it without confusing it with an absent timeout.
+    U64 micros = (nanos + 999) / 1000;
+    timeoutUs = (U64)seconds > (UINT64_MAX - micros) / 1000000
+        ? UINT64_MAX : (U64)seconds * 1000000 + micros;
     return 0;
 }
 
@@ -680,7 +686,7 @@ bool interruptFutexWait(KThread* thread, U32& result) {
     }
     if (waiter->wakeBitset) {
         result = 0;
-    } else if (waiter->hasTimeout && (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart()) <= 0) {
+    } else if (waiter->hasTimeout && !waiter->nextWaitMs(thread)) {
         result = -K_ETIMEDOUT;
     }
     return true;
@@ -741,13 +747,16 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         if (result) {
             return result;
         }
-        bool hasTimeout;
-        U32 timeoutMs;
-        result = readFutexTimeout(memory, pTime, time64, absolute, clockRealtime, hasTimeout, timeoutMs);
+        U64 timeoutUs;
+        result = readFutexTimeout(memory, pTime, time64, timeoutUs);
         if (result) {
             return result;
         }
-        U32 start = hasTimeout ? KSystem::getMilliesSinceStart() : 0;
+        U64 deadlineUs = timeoutUs;
+        if (!absolute && timeoutUs) {
+            U64 startUs = futexClockUs(thread, false);
+            deadlineUs = startUs + std::min<U64>(timeoutUs, UINT64_MAX - startUs);
+        }
         FutexTableLock lock;
         U8* ram = memory->getRamPtr(addr, 4, false);
         if (!ram) {
@@ -758,9 +767,9 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         // table lock.
         if (futexLoad(ram) != value) {
 #ifdef BOXEDWINE_FUTEX_BACKOFF
-            if (isPrivate && timeoutMs && !absolute) {
+            if (isPrivate && timeoutUs && !absolute) {
                 if (lastMissedFutex == addr) {
-                    futexBucket(key).hint = {thread->process->id, addr, thread->id, start, 0};
+                    futexBucket(key).hint = {thread->process->id, addr, thread->id, KSystem::getMilliesSinceStart(), 0};
                 }
                 lastMissedFutex = addr;
             }
@@ -780,8 +789,9 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         waiter = entry;
         waiter->wakeBitset = 0;
         waiter->waitBitset = bitset;
-        waiter->hasTimeout = hasTimeout;
-        waiter->expireTimeInMillies = start + timeoutMs;
+        waiter->hasTimeout = pTime != 0;
+        waiter->clockRealtime = clockRealtime;
+        waiter->deadlineUs = deadlineUs;
         waiter->inSyscall = true;
         enqueueFutexWaiter(waiter.get(), key);
     }
@@ -818,8 +828,8 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             if (waiter->wakeBitset) {
                 return finishFutexWait(waiter);
             }
-            S32 diff = waiter->hasTimeout ? (S32)(waiter->expireTimeInMillies - KSystem::getMilliesSinceStart()) : 0;
-            if (waiter->hasTimeout && diff <= 0) {
+            U32 waitMs = waiter->hasTimeout ? waiter->nextWaitMs(thread) : 0;
+            if (waiter->hasTimeout && !waitMs) {
                 exitResult = -K_ETIMEDOUT;
             } else {
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -836,7 +846,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                 signalLock.unlock();
 #endif
                 if (waiter->hasTimeout) {
-                    BOXEDWINE_CONDITION_WAIT_TIMEOUT(waiter->cond, (U32)diff);
+                    BOXEDWINE_CONDITION_WAIT_TIMEOUT(waiter->cond, waitMs);
                 } else {
                     BOXEDWINE_CONDITION_WAIT(waiter->cond);
                 }

@@ -207,6 +207,9 @@ public:
 
     BOXEDWINE_CONDITION waitingCond = nullptr;    
     BOXEDWINE_CONDITION pollCond;
+#ifdef __TEST
+    std::function<U64(bool realtime)> testFutexClock;
+#endif
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
 #ifdef __TEST

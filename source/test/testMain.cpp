@@ -246,6 +246,7 @@ void testSharedFutexUnmappedAddressReturnsEFAULT();
 void testFutexArgumentErrors();
 void testFutexExpiredTimeoutsUseTheRequestedClock();
 void testFutexTime64TimeoutReadsWholeTimespec();
+void testFutexLongTimeouts();
 void testFutexWakeOpUpdatesSecondWord();
 void testFutexCmpRequeueChecksValue();
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -1374,6 +1375,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexArgumentErrors, "Test futex argument errors"},
     {testFutexExpiredTimeoutsUseTheRequestedClock, "Test futex expired timeouts use the requested clock"},
     {testFutexTime64TimeoutReadsWholeTimespec, "Test futex time64 timeout reads the whole timespec"},
+    {testFutexLongTimeouts, "Test futex long timeouts stay finite", TEST_ENTRY_SERIAL},
     {testFutexWakeOpUpdatesSecondWord, "Test futex wake-op updates the second word"},
     {testFutexCmpRequeueChecksValue, "Test futex cmp-requeue checks the value"},
 #ifdef BOXEDWINE_MULTI_THREADED

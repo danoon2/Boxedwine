@@ -415,11 +415,22 @@ void Platform::startMicroCounter()
     CounterStart = li.QuadPart;
 }
 
+static constexpr U64 counterMicroseconds(U64 ticks, U64 frequency) {
+    // Keep the common case to one division. At 10 MHz even an unsigned
+    // ticks * 1000000 overflows after about 21 days.
+    if (ticks <= UINT64_MAX / 1000000) {
+        return ticks * 1000000 / frequency;
+    }
+    return ticks / frequency * 1000000 + ticks % frequency * 1000000 / frequency;
+}
+
+static_assert(counterMicroseconds(25ULL * 86400 * 10000000 + 123, 10000000) == 25ULL * 86400 * 1000000 + 12);
+
 ULONGLONG Platform::getMicroCounter()
 {
     LARGE_INTEGER li;
     QueryPerformanceCounter(&li);
-    return (li.QuadPart-CounterStart)*1000000/PCFreq;
+    return counterMicroseconds(li.QuadPart - CounterStart, PCFreq);
 }
 
 ULONGLONG Platform::getSystemTimeAsMicroSeconds() {

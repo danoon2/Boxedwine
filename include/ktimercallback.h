@@ -30,6 +30,22 @@ public:
     U32 millies;
     U32 resetMillies;
     bool active;
+
+#ifndef BOXEDWINE_MULTI_THREADED
+    void setDelay(U32 now, U32 delay) {
+        startMillies = now;
+        millies = now + delay;
+    }
+
+    U32 remainingMs(U32 now) const {
+        // Unsigned elapsed time spans a tick rollover. Timers that set
+        // millies directly retain their absolute comparison against zero.
+        return now - startMillies < millies - startMillies ? millies - now : 0;
+    }
+
+private:
+    U32 startMillies = 0;
+#endif
 };
 
 #endif

@@ -415,6 +415,12 @@ void testSingleThreadSchedulerTimers() {
     if (getNextTimer() != 0xffffffff || context.thread->scheduledThreadNode.isInList()) {
         testFail("scheduler timer test requires an idle scheduler");
     }
+    BoxedWineConditionTimer wrappingTimer;
+    wrappingTimer.setDelay(0xfffffff0, 32);
+    if (wrappingTimer.remainingMs(0xfffffff8) != 24 || wrappingTimer.remainingMs(0) != 16 ||
+        wrappingTimer.remainingMs(16) || wrappingTimer.remainingMs(17)) {
+        testFail("condition timer must expire across tick rollover");
+    }
     timer.millies = KSystem::getMilliesSinceStart() + 60000;
     addTimer(&timer);
     U32 remaining = getNextTimer();

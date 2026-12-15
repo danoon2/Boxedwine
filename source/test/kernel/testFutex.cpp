@@ -686,6 +686,90 @@ void testFutexMonotonicDeadlineWaits() {
 }
 #endif
 
+static void checkLongFutexTimeout(U32 op, bool time64, U64 durationMs) {
+    constexpr U64 monotonicStartMs = 123000;
+    constexpr U64 realtimeStartMs = 2147483643000ULL; // Five seconds before the signed time32 limit is exceeded.
+    const bool realtime = (op & TEST_FUTEX_CLOCK_REALTIME) != 0;
+    const U64 startMs = realtime ? realtimeStartMs : monotonicStartMs;
+    const U64 requestedMs = op == TEST_FUTEX_WAIT ? durationMs : startMs + durationMs;
+    std::atomic<U64> elapsedMs{0};
+    auto clock = [&](bool wallTime) {
+        return ((wallTime ? realtimeStartMs : monotonicStartMs) + elapsedMs.load()) * 1000;
+    };
+#ifdef BOXEDWINE_MULTI_THREADED
+    TestContext& context = testContext();
+#else
+    ScopedTestProcess context;
+    context.memory->mmap(context.thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+#endif
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    U32 nanos = (U32)(requestedMs % 1000) * 1000000;
+    if (time64) {
+        context.memory->writeq(TEST_FUTEX_TIMESPEC, requestedMs / 1000);
+        context.memory->writeq(TEST_FUTEX_TIMESPEC + 8, nanos);
+    } else {
+        context.memory->writed(TEST_FUTEX_TIMESPEC, (U32)(requestedMs / 1000));
+        context.memory->writed(TEST_FUTEX_TIMESPEC + 4, nanos);
+    }
+    auto wait = [&](KThread* thread) {
+        thread->testFutexClock = clock;
+        return thread->futex(TEST_FUTEX_ADDRESS, op | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE,
+            TEST_FUTEX_TIMESPEC, 0, 0xffffffff, time64);
+    };
+
+#ifdef BOXEDWINE_MULTI_THREADED
+    FutexTestWaiter waiter(wait);
+    BOXEDWINE_CONDITION cond;
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(waiter.thread->waitingCondSync);
+        cond = waiter.thread->waitingCond;
+    }
+    if (!cond) {
+        testFail("long futex wait returned before its deadline");
+        return;
+    }
+    // Notify the host condition without issuing FUTEX_WAKE. The waiter must
+    // check its original deadline again and leave the queue with ETIMEDOUT.
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(cond);
+        elapsedMs = durationMs;
+        BOXEDWINE_CONDITION_SIGNAL(cond);
+    }
+    if (!waiter.finished()) {
+        testFail("long futex wait did not expire (op %u, time64 %d)", op, time64);
+        return;
+    }
+    testFutexExpect(waiter.value(), -K_ETIMEDOUT, "long futex wait result");
+#else
+    KThread* thread = context.thread;
+    testFutexExpect(wait(thread), -K_WAIT, "initial long futex wait");
+    // Resume before expiration, then exactly at the original deadline. A
+    // subsequent change to the guest timespec must not restart the timeout.
+    context.memory->memset(TEST_FUTEX_TIMESPEC, 0, 16);
+    for (U64 elapsed : {durationMs - 1, durationMs}) {
+        if (!thread->waitingCond || !thread->condTimer.active) {
+            testFail("long futex wait has no timer (op %u, time64 %d)", op, time64);
+            return;
+        }
+        elapsedMs = elapsed;
+        thread->waitingCond->signalAll();
+        testFutexExpect(wait(thread), elapsed == durationMs ? -K_ETIMEDOUT : -K_WAIT, "long futex deadline");
+    }
+#endif
+    testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+        1, 0, 0, 0, false), 0, "expired futex waiter left the queue");
+}
+
+void testFutexLongTimeouts() {
+    constexpr U64 dayMs = 86400000;
+    for (bool time64 : {false, true}) {
+        checkLongFutexTimeout(TEST_FUTEX_WAIT, time64, 0x7fffffff);
+        checkLongFutexTimeout(TEST_FUTEX_WAIT, time64, 25 * dayMs);
+        checkLongFutexTimeout(TEST_FUTEX_WAIT_BITSET, time64, 60 * dayMs);
+    }
+    checkLongFutexTimeout(TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_CLOCK_REALTIME, true, 5000);
+}
+
 static void prepareFutexSignalTest(ScopedTestProcess& fixture, bool timed = false, bool time64 = false) {
     KThread* thread = fixture.thread;
     KMemory* memory = fixture.memory;

@@ -271,7 +271,7 @@ U32 BoxedWineCondition::wait() {
 
 U32 BoxedWineCondition::waitWithTimeout(U32 ms) {
     KThread* thread = KThread::currentThread();
-    thread->condTimer.millies = ms + KSystem::getMilliesSinceStart();
+    thread->condTimer.setDelay(KSystem::getMilliesSinceStart(), ms);
     thread->condTimer.cond = this;
     addTimer(&thread->condTimer);
     this->waitingThreads.addToBack(&KThread::currentThread()->waitThreadNode);

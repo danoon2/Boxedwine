@@ -270,7 +270,7 @@ void runTimers() {
     timers.for_each([millies] (KListNode<KTimerCallback*>* node) {
         KTimerCallback* timer = node->data;
 
-        if (timer->millies<=millies) {
+        if (!timer->remainingMs(millies)) {
             if (timer->run()) {                
                 timer->node.remove();
             }
@@ -365,8 +365,7 @@ U32 getNextTimer() {
     U32 now = KSystem::getMilliesSinceStart();
     U32 result = 0xffffffff;
     timers.for_each([now, &result](KListNode<KTimerCallback*>* node) {
-        U32 deadline = node->data->millies;
-        U32 remaining = deadline <= now ? 0 : deadline - now;
+        U32 remaining = node->data->remainingMs(now);
         if (remaining < result) {
             result = remaining;
         }
