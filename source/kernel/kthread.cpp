@@ -395,9 +395,10 @@ U64 futexClockUs(KThread* thread, bool realtime) {
 // its value check succeeds until a wake or requeue moves it, or until the
 // thread leaves on its own (timeout, signal, termination).
 //
-// Lock order: futexTableMutex, then waiter->cond. key and queued change only
-// under the table lock. A wake sets wakeBitset while holding both locks,
-// so either lock is enough to check for a wake.
+// When nested, lock futexTableMutex, waiter->cond and waitingCondSync in
+// that order. Only the table lock protects key and queued. A wake sets
+// wakeBitset under both the table and condition locks, so either suffices
+// to check for a wake.
 struct FutexWaiter {
     FutexWaiter() : cond(std::make_shared<BoxedWineCondition>(B("futex"))) {}
 
@@ -701,9 +702,21 @@ bool interruptFutexWait(KThread* thread, U32& result) {
 }
 #endif
 
-// Ends a wait that the thread is leaving without having been woken.
-U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
+bool futexWaitTerminating(KThread* thread) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+#endif
+    return thread->terminating;
+}
+
+// Settle a timeout or interruption against any wake that selected this waiter.
+U32 leaveFutexWait(KThread* thread, const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
     FutexTableLock lock;
+    // Check termination after taking the table lock so a racing wake cannot
+    // turn a terminating thread's timeout into success and bypass handoff.
+    if (result == (U32)-K_ETIMEDOUT && futexWaitTerminating(thread)) {
+        result = -K_EINTR;
+    }
     waiter->inSyscall = false;
     if (waiter->queued) {
         dequeueFutexWaiter(waiter.get());
@@ -724,13 +737,6 @@ U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
         return 0;
     }
     return result;
-}
-
-bool futexWaitTerminating(KThread* thread) {
-#ifdef BOXEDWINE_MULTI_THREADED
-    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
-#endif
-    return thread->terminating;
 }
 
 U32 finishFutexWait(const std::shared_ptr<FutexWaiter>& waiter) {
@@ -834,7 +840,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                 if (thread->inSignal == signalDepth && !futexWaitTerminating(thread)) {
                     continue; // ignored signal, retain the original deadline
                 }
-                return leaveFutexWait(waiter, -K_CONTINUE);
+                return leaveFutexWait(thread, waiter, -K_CONTINUE);
             }
         }
 #if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
@@ -895,7 +901,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                 thread->testBeforeFutexWaitExitHook();
             }
 #endif
-            return leaveFutexWait(waiter, exitResult);
+            return leaveFutexWait(thread, waiter, exitResult);
         }
     }
 
@@ -904,7 +910,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
     // concurrent termination after dropping the wait locks, since handing
     // the wake to an eligible peer takes the futex table lock.
     if (futexWaitTerminating(thread)) {
-        return leaveFutexWait(waiter, -K_EINTR);
+        return leaveFutexWait(thread, waiter, -K_EINTR);
     }
 #endif
     return finishFutexWait(waiter);

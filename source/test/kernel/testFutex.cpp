@@ -946,6 +946,60 @@ void testFutexTerminationDuringRegistration() {
     }
 }
 
+void testFutexTerminationAtTimeout() {
+    TestContext& parent = testContext();
+    parent.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, 1, 0);
+    for (U32 flags : {0u, TEST_FUTEX_PRIVATE_FLAG}) {
+        for (bool terminateOnExit : {false, true}) {
+            KProcessPtr child = KProcess::create();
+            child->memory = KMemory::create(child.get());
+            child->memory->clone(parent.memory, true); // CLONE_VM
+            KThread* thread = child->createThread();
+            std::unique_ptr<FutexTestWaiter> peer;
+            auto wake = [&]() {
+                return parent.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | flags, 1, 0, 0, 0, false);
+            };
+
+            U64 nowUs = 0;
+            thread->testFutexClock = [&](bool) { return nowUs; };
+            thread->testBeforeFutexWaitRegistrationHook = [&]() {
+                // Queue the parent behind the child, then expire the child's deadline.
+                ChangeThread current(parent.thread);
+                peer = std::make_unique<FutexTestWaiter>(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE);
+                if (!terminateOnExit) {
+                    child->requestThreadTermination(thread->id);
+                }
+                nowUs = 1000000;
+            };
+            thread->testBeforeFutexWaitExitHook = [&]() {
+                // The timeout was observed, but the child is still first in the queue.
+                ChangeThread current(parent.thread);
+                if (terminateOnExit) {
+                    child->requestThreadTermination(thread->id);
+                }
+                testFutexExpect(wake(), 1, "wake selected the exiting child");
+            };
+
+            U32 result;
+            {
+                ChangeThread current(thread);
+                result = thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE,
+                    TEST_FUTEX_TIMESPEC, 0, 0, false);
+                child->memory->execvReset(true); // Detach before destroying the child's memory.
+            }
+            child->deleteThread(thread);
+            KSystem::eraseProcess(child->id);
+
+            testFutexExpect(result, -K_EINTR, "terminating child at futex timeout");
+            testFutexExpect(wake(), 0, "parent must not need a second wake after child timeout");
+            if (!peer || !peer->finished() || peer->value() != 0) {
+                testFail("parent did not receive the terminating child's wake");
+            }
+        }
+    }
+}
+
 void testFutexProcessSignalRegistration() {
     enum class Delivery { Pending, Registering, Woken, Masked, Ignored };
     constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);
