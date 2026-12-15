@@ -27,12 +27,14 @@
 #include "knativesystem.h"
 #endif
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 static bool signalIsIgnoredByDefault(U32 signal) {
     return signal == K_SIGURG || signal == K_SIGCONT || signal == K_SIGCHLD || signal == K_SIGWINCH;
@@ -376,7 +378,7 @@ struct FutexKeyHash {
     }
 };
 
-// One waiter per thread, reused for each wait. It is queued from the moment
+// One reusable waiter per thread and signal context. It is queued from the moment
 // its value check succeeds until a wake or requeue moves it, or until the
 // thread leaves on its own (timeout, signal, termination).
 //
@@ -400,7 +402,14 @@ struct FutexWaiter {
 
 BOXEDWINE_MUTEX_NR futexTableMutex;
 std::unordered_map<FutexKey, std::deque<FutexWaiter*>, FutexKeyHash> futexQueues;
-std::unordered_map<KThread*, std::shared_ptr<FutexWaiter>> futexWaiters;
+#ifdef BOXEDWINE_MULTI_THREADED
+// A host thread leaves futexWait before executing a signal handler.
+using ThreadFutexWaiters = std::array<std::shared_ptr<FutexWaiter>, 1>;
+#else
+// A suspended syscall can still be queued or woken while its handler waits.
+using ThreadFutexWaiters = std::vector<std::shared_ptr<FutexWaiter>>;
+#endif
+std::unordered_map<KThread*, ThreadFutexWaiters> futexWaiters;
 
 class FutexTableLock {
 public:
@@ -610,19 +619,22 @@ U32 finishFutexWait(const std::shared_ptr<FutexWaiter>& waiter) {
 U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool absolute, bool clockRealtime, U32 bitset, bool isPrivate) {
     KMemory* memory = thread->memory;
     std::shared_ptr<FutexWaiter> waiter;
-    bool fresh = true;
 
-#ifndef BOXEDWINE_MULTI_THREADED
+#ifdef BOXEDWINE_MULTI_THREADED
+    constexpr U32 depth = 0;
+#else
+    // Only resume a wait in its original signal frame. Its key may have
+    // changed through requeue, and a handler can wait on the same address.
+    const U32 depth = thread->inSignal;
     {
         FutexTableLock lock;
         auto it = futexWaiters.find(thread);
-        if (it != futexWaiters.end() && it->second->inSyscall) {
-            waiter = it->second;
-            fresh = false;
+        if (it != futexWaiters.end() && depth < it->second.size()) {
+            waiter = it->second[depth];
         }
     }
 #endif
-    if (fresh) {
+    if (!waiter || !waiter->inSyscall) {
         FutexKey key;
         U32 result = getFutexKey(memory, addr, isPrivate, key);
         if (result) {
@@ -645,7 +657,13 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         if (futexLoad(ram) != value) {
             return -K_EWOULDBLOCK;
         }
-        std::shared_ptr<FutexWaiter>& entry = futexWaiters[thread];
+        auto& waiters = futexWaiters[thread];
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (depth >= waiters.size()) {
+            waiters.resize(depth + 1);
+        }
+#endif
+        auto& entry = waiters[depth];
         if (!entry) {
             entry = std::make_shared<FutexWaiter>();
         }
@@ -754,11 +772,11 @@ void KThread::clearFutexes() {
         return;
     }
     // A thread still inside futexWait keeps the waiter alive through its own reference.
-    std::shared_ptr<FutexWaiter> waiter = it->second;
-    if (waiter->queued) {
-        dequeueFutexWaiter(waiter.get());
+    for (const auto& waiter : it->second) {
+        if (waiter && waiter->queued) {
+            dequeueFutexWaiter(waiter.get());
+        }
     }
-    waiter->inSyscall = false;
     futexWaiters.erase(it);
 }
 

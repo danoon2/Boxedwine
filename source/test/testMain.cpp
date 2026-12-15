@@ -256,6 +256,8 @@ void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
 void testFutexNonPositiveWakeCountsWakeOne();
 void testFutexMonotonicDeadlineWaits();
+#else
+void testFutexWaitInSignalHandler();
 #endif
 void testUnixSocketPollOutClearsPeerCondition();
 void testUnixSocketAcceptCompletesPendingConnect();
@@ -1373,6 +1375,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
     {testFutexNonPositiveWakeCountsWakeOne, "Test futex non-positive wake counts wake one waiter", TEST_ENTRY_SERIAL},
     {testFutexMonotonicDeadlineWaits, "Test futex CLOCK_MONOTONIC deadline waits", TEST_ENTRY_SERIAL},
+#else
+    {testFutexWaitInSignalHandler, "Test futex waits in nested signal handlers", TEST_ENTRY_SERIAL},
 #endif
     {testUnixSocketPollOutClearsPeerCondition, "Test Unix socket POLLOUT poll cleanup removes peer condition"},
     {testUnixSocketAcceptCompletesPendingConnect, "Test Unix socket accept completes pending connect"},

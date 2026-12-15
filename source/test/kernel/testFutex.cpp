@@ -12,6 +12,7 @@
 #ifdef __TEST
 
 #include "../cpu/testCPU.h"
+#include "ksignal.h"
 
 #include <atomic>
 #include <chrono>
@@ -521,6 +522,59 @@ void testFutexMonotonicDeadlineWaits() {
     if (elapsedMs < 50 || elapsedMs > 2000) {
         testFail("CLOCK_MONOTONIC deadline 60ms ahead waited %d ms", (int)elapsedMs);
     }
+}
+#else
+void testFutexWaitInSignalHandler() {
+    ScopedTestProcess fixture;
+    KThread* thread = fixture.thread;
+    KMemory* memory = fixture.memory;
+    CPU* cpu = thread->cpu;
+    memory->mmap(thread, TEST_STACK_ADDRESS - K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->mmap(thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->mmap(thread, TEST_CODE_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE | K_PROT_EXEC, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+    memory->writeb(TEST_CODE_ADDRESS, 0xc3);
+    memory->writeb(TEST_CODE_ADDRESS + 0x100, 0xc3);
+    cpu->reg[4].u32 = TEST_STACK_ADDRESS;
+    cpu->eip.u32 = TEST_CODE_ADDRESS;
+    for (U32 signal : {K_SIGUSR1, K_SIGUSR2}) {
+        fixture.process->sigActions[signal].handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+        fixture.process->sigActions[signal].flags = K_SA_RESTART;
+    }
+    auto returnFromHandler = [&]() {
+        testFutexExpect(cpu->pop32(), SIG_RETURN_ADDRESS, "signal return address");
+        onExitSignal(cpu, nullptr);
+        cpu->nextOp = nullptr;
+    };
+    auto wait = [&](U32 address, U32 value, U32 timeout = 0) {
+        return thread->futex(address, TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, value, timeout, 0, 0, false);
+    };
+    auto wake = [&](U32 address) {
+        return thread->futex(address, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG, 1, 0, 0, 0, false);
+    };
+    memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    memory->writed(TEST_FUTEX_ADDRESS2, 0);
+    memory->writeq(TEST_FUTEX_TIMESPEC, 0);
+
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), -K_WAIT, "outer wait");
+    thread->runSignal(K_SIGUSR1, 0, 0);
+    U32 result = wait(TEST_FUTEX_ADDRESS2, 1);
+    if (result != (U32)-K_EAGAIN) {
+        testFail("handler wait with a different value expected EAGAIN, got %d", (S32)result);
+        return;
+    }
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0), -K_WAIT, "handler wait");
+
+    // Even a wait on the same address in a nested handler has its own timeout.
+    thread->runSignal(K_SIGUSR2, 0, 0);
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0, TEST_FUTEX_TIMESPEC), -K_ETIMEDOUT, "nested handler timeout");
+    returnFromHandler();
+
+    // A wake for the interrupted syscall must survive until its handler returns.
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS), 1, "wake outer wait");
+    testFutexExpect(wake(TEST_FUTEX_ADDRESS2), 1, "wake handler wait");
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS2, 0), 0, "resume handler wait");
+    returnFromHandler();
+    testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), 0, "resume outer wait");
 }
 #endif
 
