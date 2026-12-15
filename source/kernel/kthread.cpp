@@ -726,6 +726,13 @@ U32 leaveFutexWait(const std::shared_ptr<FutexWaiter>& waiter, U32 result) {
     return result;
 }
 
+bool futexWaitTerminating(KThread* thread) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+#endif
+    return thread->terminating;
+}
+
 U32 finishFutexWait(const std::shared_ptr<FutexWaiter>& waiter) {
     waiter->inSyscall = false;
     return 0;
@@ -803,12 +810,17 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         waiter->inSyscall = true;
         enqueueFutexWaiter(futexBucket(key).queues[key], key, waiter.get());
     }
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+    if (thread->testAfterFutexEnqueueHook) {
+        thread->testAfterFutexEnqueueHook();
+    }
+#endif
 
     while (true) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
             if (waiter->wakeBitset) {
-                return finishFutexWait(waiter);
+                break;
             }
         }
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -819,7 +831,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         if (thread->pendingSignals || thread->process->pendingSignals) {
             U32 signalDepth = thread->inSignal;
             if (thread->runSignals()) {
-                if (thread->inSignal == signalDepth && !thread->terminating) {
+                if (thread->inSignal == signalDepth && !futexWaitTerminating(thread)) {
                     continue; // ignored signal, retain the original deadline
                 }
                 return leaveFutexWait(waiter, -K_CONTINUE);
@@ -834,7 +846,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
             if (waiter->wakeBitset) {
-                return finishFutexWait(waiter);
+                break;
             }
             U32 waitMs = waiter->hasTimeout ? waiter->nextWaitMs(thread) : 0;
             if (waiter->hasTimeout && !waitMs) {
@@ -866,7 +878,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             if (!exitResult) {
                 // Consume startSignal before settling a racing wake. Otherwise
                 // ksyscall would discard a successful return from leaveFutexWait.
-                if (thread->terminating) {
+                if (futexWaitTerminating(thread)) {
                     exitResult = -K_EINTR;
                 } else if (thread->startSignal) {
                     thread->startSignal = false;
@@ -886,6 +898,16 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             return leaveFutexWait(waiter, exitResult);
         }
     }
+
+#ifdef BOXEDWINE_MULTI_THREADED
+    // A wake can select us before we publish waitingCond. Check for a
+    // concurrent termination after dropping the wait locks, since handing
+    // the wake to an eligible peer takes the futex table lock.
+    if (futexWaitTerminating(thread)) {
+        return leaveFutexWait(waiter, -K_EINTR);
+    }
+#endif
+    return finishFutexWait(waiter);
 }
 
 // Applies a FUTEX_WAKE_OP operation to *ram and returns the old value.

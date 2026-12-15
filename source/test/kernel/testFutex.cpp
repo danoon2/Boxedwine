@@ -873,6 +873,40 @@ void testFutexSignalRestart() {
 }
 
 #ifdef BOXEDWINE_MULTI_THREADED
+void testFutexTerminationDuringRegistration() {
+    for (bool afterEnqueue : {true, false}) {
+        ScopedTestProcess fixture;
+        prepareFutexSignalTest(fixture);
+        KThread* thread = fixture.thread;
+        CPU* cpu = thread->cpu;
+        std::unique_ptr<FutexTestWaiter> peer;
+        auto wake = [&]() {
+            return thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                1, 0, 0, 0, false);
+        };
+        auto& hook = afterEnqueue ? thread->testAfterFutexEnqueueHook : thread->testBeforeFutexWaitRegistrationHook;
+        hook = [&]() {
+            // Both waiters are queued, but the first has not published its
+            // host wait condition yet. The wake selects it before it can exit.
+            peer = std::make_unique<FutexTestWaiter>(TEST_FUTEX_ADDRESS,
+                TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE);
+            fixture.process->requestThreadTermination(thread->id);
+            testFutexExpect(wake(), 1, "wake selected the terminating waiter");
+        };
+        ksyscall(cpu, 2);
+        hook = nullptr;
+        if (!peer || !thread->terminating) {
+            testFail("missed futex termination during registration");
+            return;
+        }
+        testFutexExpect(EAX, -K_EINTR, "terminating waiter must not consume a wake");
+        testFutexExpect(wake(), 0, "surviving waiter must not need another wake");
+        if (!peer->finished() || peer->value() != 0) {
+            testFail("surviving futex waiter did not complete successfully");
+        }
+    }
+}
+
 void testFutexProcessSignalRegistration() {
     enum class Delivery { Pending, Registering, Woken, Masked, Ignored };
     constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);

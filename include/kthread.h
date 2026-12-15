@@ -215,6 +215,7 @@ public:
     // While waitingCond matches this condition, the futex loop handles process signals.
     BOXEDWINE_CONDITION futexCond;
 #ifdef __TEST
+    std::function<void()> testAfterFutexEnqueueHook;
     std::function<void()> testBeforeFutexWaitRegistrationHook;
     std::function<void()> testBeforeFutexWaitExitHook;
     std::function<void()> testBeforeFutexSignalSaveHook;
