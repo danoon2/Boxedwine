@@ -259,6 +259,7 @@ void testFutexMonotonicDeadlineWaits();
 #else
 void testFutexWaitInSignalHandler();
 #endif
+void testFutexCloneVmWake();
 void testUnixSocketPollOutClearsPeerCondition();
 void testUnixSocketAcceptCompletesPendingConnect();
 void testUnixSocketConnectAfterEarlyAccept();
@@ -1378,6 +1379,7 @@ const TestEntry TEST_ENTRIES[] = {
 #else
     {testFutexWaitInSignalHandler, "Test futex waits in nested signal handlers", TEST_ENTRY_SERIAL},
 #endif
+    {testFutexCloneVmWake, "Test futex wake across CLONE_VM processes", TEST_ENTRY_SERIAL},
     {testUnixSocketPollOutClearsPeerCondition, "Test Unix socket POLLOUT poll cleanup removes peer condition"},
     {testUnixSocketAcceptCompletesPendingConnect, "Test Unix socket accept completes pending connect"},
     {testUnixSocketConnectAfterEarlyAccept, "Test Unix socket connect after early accept", TEST_ENTRY_SERIAL},

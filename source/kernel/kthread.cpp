@@ -360,7 +360,7 @@ namespace {
 // Linux, which keys private mappings by mm/address even without
 // FUTEX_PRIVATE_FLAG and shared mappings by their backing object and offset.
 struct FutexKey {
-    const void* space = nullptr; // KMemory* for private memory, nullptr for shared
+    const KMemoryData* space = nullptr; // null for shared mappings
     U64 address = 0;             // guest address (private) or host RAM address (shared)
 
     bool operator==(const FutexKey& other) const {
@@ -451,7 +451,8 @@ U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
             return 0;
         }
     }
-    key.space = memory;
+    // CLONE_VM processes have distinct KMemory wrappers over the same address space.
+    key.space = memory->getData();
     key.address = address;
     return 0;
 }

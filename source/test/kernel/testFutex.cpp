@@ -305,6 +305,20 @@ public:
         return waitForFutexWorker(done, timeoutMs);
     }
 
+    bool waitUntilBlocked() {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+            {
+                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+                if (thread->waitingCond) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+
     U32 value() const {
         return result.load(std::memory_order_acquire);
     }
@@ -577,5 +591,60 @@ void testFutexWaitInSignalHandler() {
     testFutexExpect(wait(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE), 0, "resume outer wait");
 }
 #endif
+
+void testFutexCloneVmWake() {
+    TestContext& context = testContext();
+    KThread* parent = context.thread;
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+
+    // Both children see the same guest address in a private mapping. Only
+    // the CLONE_VM child shares the parent's address space and futex queue.
+    for (bool cloneVM : {false, true}) {
+        KProcessPtr child = KProcess::create();
+        child->memory = KMemory::create(child.get());
+        child->memory->clone(context.memory, cloneVM);
+        KThread* childThread = child->createThread();
+        for (U32 flags : {0u, TEST_FUTEX_PRIVATE_FLAG}) {
+#ifdef BOXEDWINE_MULTI_THREADED
+            FutexTestWaiter waiter(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE);
+            if (!waiter.waitUntilBlocked()) {
+                testFail("parent futex waiter did not block");
+                break;
+            }
+#else
+            auto wait = [&]() {
+                return parent->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | flags, TEST_FUTEX_VALUE, 0, 0, 0, false);
+            };
+            testFutexExpect(wait(), -K_WAIT, "parent futex wait");
+#endif
+            U32 woken;
+            {
+                ChangeThread current(childThread);
+                woken = childThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | flags, 1, 0, 0, 0, false);
+            }
+            if (woken != (U32)cloneVM) {
+                testFail("child futex wake with CLONE_VM=%d flags=%u returned %d", cloneVM, flags, (S32)woken);
+            }
+            if (!woken) {
+                testFutexExpect(parent->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | flags, 1, 0, 0, 0, false),
+                    1, "parent wakes its own waiter");
+            }
+#ifdef BOXEDWINE_MULTI_THREADED
+            if (!waiter.finished() || waiter.value() != 0) {
+                testFail("parent futex wait did not complete successfully");
+            }
+#else
+            testFutexExpect(wait(), 0, "resume parent futex wait");
+#endif
+        }
+        if (cloneVM) {
+            // Detach the child wrapper before teardown destroys its memory.
+            ChangeThread current(childThread);
+            child->memory->execvReset(true);
+        }
+        child->deleteThread(childThread);
+        KSystem::eraseProcess(child->id);
+    }
+}
 
 #endif
