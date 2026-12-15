@@ -258,10 +258,13 @@ void testFutexWakeOpUpdatesSecondWord() {
     context.memory->writed(TEST_FUTEX_ADDRESS2, 9);
     testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, command, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(5, 1, 0, 0), false),
         -K_ENOSYS, "unknown wake-op operation");
+    if (context.memory->readd(TEST_FUTEX_ADDRESS2) != 9) {
+        testFail("an unknown wake-op operation changed the second word");
+    }
     testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, command, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(0, 1, 6, 0), false),
         -K_ENOSYS, "unknown wake-op comparison");
-    if (context.memory->readd(TEST_FUTEX_ADDRESS2) != 9) {
-        testFail("a rejected wake-op must not modify the second word");
+    if (context.memory->readd(TEST_FUTEX_ADDRESS2) != 1) {
+        testFail("an invalid comparison must still perform the SET");
     }
 }
 
@@ -622,7 +625,14 @@ void testFutexWakeOpWakesBothFutexes() {
         FutexTestWaiter waiter1(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT | privateFlag, TEST_FUTEX_VALUE);
         FutexTestWaiter waiter2(TEST_FUTEX_ADDRESS2, TEST_FUTEX_WAIT | privateFlag, 0);
         KThread::setCurrentThread(mainThread);
-        sleepUntilQueued();
+        if (!waiter1.waitUntilBlocked() || !waiter2.waitUntilBlocked()) {
+            testFail("wake-op waiters did not block");
+            return;
+        }
+
+        // An invalid comparison must leave both waiters for the next wake.
+        testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_OP | privateFlag, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(0, 0, 6, 0), false),
+            -K_ENOSYS, "invalid wake-op comparison with waiters");
 
         // *uaddr2 += 1, then wake uaddr2 too if its old value was 0.
         testFutexExpect(mainThread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE_OP | privateFlag, 1, 1, TEST_FUTEX_ADDRESS2, testFutexWakeOp(1, 1, 0, 0), false),

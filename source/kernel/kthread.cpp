@@ -855,7 +855,7 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
             // Linux warns about and masks an out of range shift.
             oparg = 1u << (oparg & 31);
         }
-        if (wakeOp > FUTEX_OP_XOR || cmp > FUTEX_OP_CMP_GE) {
+        if (wakeOp > FUTEX_OP_XOR) {
             return -K_ENOSYS;
         }
         FutexKey key;
@@ -873,6 +873,10 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
             return -K_EFAULT;
         }
         S32 old = (S32)futexWakeOpModify(ram2, wakeOp, oparg);
+        // Linux validates the comparison after the atomic operation, before either wake.
+        if (cmp > FUTEX_OP_CMP_GE) {
+            return -K_ENOSYS;
+        }
         U32 woken = wakeFutexWaiters(key, futexWakeCount(value), FUTEX_BITSET_MATCH_ANY);
         if (futexWakeOpCompare(cmp, old, cmparg)) {
             woken += wakeFutexWaiters(key2, futexWakeCount(pTime), FUTEX_BITSET_MATCH_ANY);
