@@ -789,6 +789,74 @@ void testFutexSignalRestart() {
 }
 
 #ifdef BOXEDWINE_MULTI_THREADED
+void testFutexProcessSignalRegistration() {
+    enum class Delivery { Pending, Registering, Masked, Ignored };
+    constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);
+    for (bool time64 : {false, true}) {
+        for (Delivery delivery : {Delivery::Pending, Delivery::Registering, Delivery::Masked, Delivery::Ignored}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture, false, time64);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            auto& action = fixture.process->sigActions[K_SIGCHLD];
+            action.handlerAndSigAction = delivery == Delivery::Ignored ? K_SIG_IGN : TEST_CODE_ADDRESS + 0x100;
+            action.flags = K_SA_SIGINFO;
+            if (delivery == Delivery::Masked) {
+                thread->sigMask |= childBit;
+            }
+
+            // Queue SIGCHLD once, either before the syscall or between the
+            // pending check and publication of the wait condition.
+            bool sent = false;
+            auto send = [&]() {
+                if (!sent) {
+                    sent = true;
+                    fixture.process->signalCHLD(K_CLD_EXITED, 123, 1000, 0);
+                }
+            };
+            if (delivery == Delivery::Pending) {
+                send();
+            } else {
+                thread->testBeforeFutexWaitRegistrationHook = send;
+            }
+
+            // Release a real sleeper, including a waiter that missed the signal.
+            // A caught signal must interrupt this untimed wait without a wake.
+            std::atomic<bool> done(false);
+            bool blocked = false;
+            U32 woken = 0;
+            std::thread waker([&]() {
+                blocked = waitForFutexBlock(thread, done);
+                if (!done.load()) {
+                    woken = thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false);
+                }
+            });
+            ksyscall(cpu, 2);
+            done = true;
+            waker.join();
+            thread->testBeforeFutexWaitRegistrationHook = nullptr;
+
+            const bool caught = delivery == Delivery::Pending || delivery == Delivery::Registering;
+            testFutexExpect(sent, true, "SIGCHLD sent to process");
+            testFutexExpect(blocked, !caught, "only masked or ignored SIGCHLD permits a futex sleep");
+            testFutexExpect(woken, caught ? 0 : 1, "futex wake count after SIGCHLD");
+            if (thread->inSignal != (caught ? 1u : 0u)) {
+                testFail("unexpected SIGCHLD handler depth %u (case %d, time64 %d)", thread->inSignal, (int)delivery, time64);
+                continue;
+            }
+            if (caught) {
+                testFutexExpect(EAX, K_SIGCHLD, "process signal handler");
+                returnFromFutexHandler(cpu);
+            }
+            testFutexExpect(EAX, caught ? -K_EINTR : 0, "futex result after process signal");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "futex EIP after process signal");
+            testFutexExpect((fixture.process->pendingSignals & childBit) != 0, delivery == Delivery::Masked,
+                "only a masked SIGCHLD stays pending");
+        }
+    }
+}
+
 void testFutexSingleWaiterSignalWake() {
     // SIGUSR1 queues a signal. SIGQUIT installs the handler before the host wait returns.
     for (U32 signal : {K_SIGUSR1, K_SIGQUIT}) {

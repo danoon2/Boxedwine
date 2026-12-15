@@ -210,6 +210,7 @@ public:
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
 #ifdef __TEST
+    std::function<void()> testBeforeFutexWaitRegistrationHook;
     std::function<void()> testBeforeFutexWaitExitHook;
 #endif
 #else

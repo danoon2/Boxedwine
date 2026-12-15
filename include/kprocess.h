@@ -355,7 +355,8 @@ public:
     U32 userId = 0;
     U32 effectiveUserId = 0;
     U32 effectiveGroupId = 0;
-    U64 pendingSignals = 0;
+    // Futex registration can check for signals without taking the delivery mutex.
+    std::atomic<U64> pendingSignals{0};
     BOXEDWINE_MUTEX pendingSignalsMutex;
     U32 signaled = 0;
     U32 exitCode = 0;

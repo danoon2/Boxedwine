@@ -798,7 +798,7 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
         // with signal(). Otherwise a signal can be queued just before sleep.
         std::unique_lock<std::mutex> signalLock(thread->sigWaitCond->m);
 #endif
-        if (thread->pendingSignals) {
+        if (thread->pendingSignals || thread->process->pendingSignals) {
             U32 signalDepth = thread->inSignal;
             if (thread->runSignals()) {
                 if (thread->inSignal == signalDepth && !thread->terminating) {
@@ -807,6 +807,11 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
                 return leaveFutexWait(waiter, -K_CONTINUE);
             }
         }
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+        if (thread->testBeforeFutexWaitRegistrationHook) {
+            thread->testBeforeFutexWaitRegistrationHook();
+        }
+#endif
         U32 exitResult = 0;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waiter->cond);
@@ -820,6 +825,12 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
 #ifdef BOXEDWINE_MULTI_THREADED
                 {
                     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+                    // signalProcess sets the pending bit before checking waitingCond
+                    // under this lock. Either we see the bit or it sees the waiter.
+                    const U64 mask = thread->inSignal ? thread->inSigMask : thread->sigMask;
+                    if (thread->process->pendingSignals & ~mask) {
+                        continue; // release the wait locks before running the handler
+                    }
                     thread->waitingCond = waiter->cond;
                 }
                 signalLock.unlock();
