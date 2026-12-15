@@ -998,17 +998,21 @@ U32 KThread::futex(U32 addr, U32 op, U32 value, U32 pTime, U32 val2, U32 val3, b
 #endif
         U32 result = futexWait(this, addr, value, pTime, time64, cmd == FUTEX_WAIT_BITSET, clockRealtime, bitset, isPrivate);
 #ifdef BOXEDWINE_MULTI_THREADED
-        // A wake may have won before the wait loop could dispatch a process
-        // signal. Deliver it here while the syscall still owns the registers.
-        if (result == 0 && futexWaitEipCount && process->pendingSignals) {
-            runSignals();
-        }
-        if (result == 0 && futexSignalContext) {
-            // The handler is installed but has not run yet. Complete the wait
-            // in its saved context and leave the handler's live registers alone.
-            memory->writed(futexSignalContext + SIGNAL_CONTEXT_EAX, 0);
-            memory->writed(futexSignalContext + SIGNAL_CONTEXT_EIP, futexReturnEip);
-            return -K_CONTINUE;
+        if (result == 0 || result == (U32)-K_ETIMEDOUT) {
+            // A wake or timeout can finish the wait after its last signal check.
+            // Skip ignored signals. Installing a handler clears futexWaitEipCount.
+            while (futexWaitEipCount && process->pendingSignals) {
+                if (!runSignals()) {
+                    break;
+                }
+            }
+            if (futexSignalContext) {
+                // The wait has completed. Preserve its result across sigreturn
+                // without changing the handler's live registers.
+                memory->writed(futexSignalContext + SIGNAL_CONTEXT_EAX, result);
+                memory->writed(futexSignalContext + SIGNAL_CONTEXT_EIP, futexReturnEip);
+                return -K_CONTINUE;
+            }
         }
 #endif
         if (result != (U32)-K_WAIT && result != (U32)-K_CONTINUE) {
@@ -2190,7 +2194,7 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
         this->cpu->setIsBig(1);
 #ifdef BOXEDWINE_MULTI_THREADED
         if (waitEipCount) {
-            // Only a complete frame can receive the result of a racing wake.
+            // Only a complete frame can receive the final futex result.
             futexSignalContext = context;
         }
         if (!this->startSignal) {

@@ -980,6 +980,64 @@ void testFutexProcessSignalRegistration() {
     }
 }
 
+void testFutexProcessSignalTimeout() {
+    enum class Delivery { BeforeTimeout, OnExit, Woken, Masked, Ignored, IgnoredFirst };
+    constexpr U64 childBit = 1ULL << (K_SIGCHLD - 1);
+    for (bool time64 : {false, true}) {
+        for (Delivery delivery : {Delivery::BeforeTimeout, Delivery::OnExit, Delivery::Woken,
+                Delivery::Masked, Delivery::Ignored, Delivery::IgnoredFirst}) {
+            ScopedTestProcess fixture;
+            prepareFutexSignalTest(fixture, true, time64);
+            KThread* thread = fixture.thread;
+            CPU* cpu = thread->cpu;
+            fixture.memory->writeq(TEST_FUTEX_TIMESPEC, 0);
+            auto& action = fixture.process->sigActions[K_SIGCHLD];
+            action.handlerAndSigAction = delivery == Delivery::Ignored ? K_SIG_IGN : TEST_CODE_ADDRESS + 0x100;
+            action.flags = K_SA_SIGINFO | K_SA_RESTART;
+            if (delivery == Delivery::Masked) {
+                thread->sigMask |= childBit;
+            }
+
+            // Queue SIGCHLD after the pending check, just before or just after
+            // the wait loop observes the zero timeout.
+            auto& hook = delivery == Delivery::BeforeTimeout ?
+                thread->testBeforeFutexWaitRegistrationHook : thread->testBeforeFutexWaitExitHook;
+            hook = [&]() {
+                if (delivery == Delivery::IgnoredFirst) {
+                    // runSignals checks SIGUSR1 before SIGCHLD.
+                    fixture.process->sigActions[K_SIGUSR1].handlerAndSigAction = K_SIG_IGN;
+                    fixture.process->signalProcess(K_SIGUSR1);
+                }
+                fixture.process->signalCHLD(K_CLD_EXITED, 123, 1000, 0);
+                if (delivery == Delivery::Woken) {
+                    testFutexExpect(thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+                        1, 0, 0, 0, false), 1, "wake before timed-out waiter leaves the queue");
+                }
+            };
+            ksyscall(cpu, 2);
+            hook = nullptr;
+
+            const bool caught = delivery != Delivery::Masked && delivery != Delivery::Ignored;
+            const S32 expected = delivery == Delivery::Woken ? 0 : -K_ETIMEDOUT;
+            if (thread->inSignal != (caught ? 1u : 0u)) {
+                testFail("unexpected SIGCHLD handler depth %u at futex timeout (case %d, time64 %d)", thread->inSignal, (int)delivery, time64);
+                continue;
+            }
+            if (caught) {
+                testFutexExpect(EAX, K_SIGCHLD, "SIGCHLD handler signal number at timeout");
+                testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 0x100, "SIGCHLD handler entry at timeout");
+                testFutexExpect(fixture.memory->readd(EDX + 0x40), expected, "saved futex result at timeout");
+                testFutexExpect(fixture.memory->readd(EDX + 0x4c), TEST_CODE_ADDRESS + 2, "saved futex EIP at timeout");
+                returnFromFutexHandler(cpu);
+            }
+            testFutexExpect(EAX, expected, "futex result after SIGCHLD at timeout");
+            testFutexExpect(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "completed futex EIP at timeout");
+            testFutexExpect((fixture.process->pendingSignals & childBit) != 0, delivery == Delivery::Masked,
+                "only a masked SIGCHLD stays pending at timeout");
+        }
+    }
+}
+
 void testFutexProcessSignalWake() {
     for (bool time64 : {false, true}) {
         for (bool timed : {false, true}) {

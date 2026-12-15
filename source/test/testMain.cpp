@@ -259,6 +259,7 @@ void testFutexWakeHandoffPreservesBitset();
 void testInterruptedFutexWaitHandsOffWake();
 void testFutexTerminationDuringRegistration();
 void testFutexProcessSignalRegistration();
+void testFutexProcessSignalTimeout();
 void testFutexProcessSignalWake();
 void testFutexSingleWaiterSignalWake();
 void testFutexWakeHandoffExcludesLateWaiters();
@@ -1393,6 +1394,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testInterruptedFutexWaitHandsOffWake, "Test interrupted futex wait hands off a simultaneous wake", TEST_ENTRY_SERIAL},
     {testFutexTerminationDuringRegistration, "Test termination during futex registration hands off a wake", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalRegistration, "Test futex process signal during wait registration", TEST_ENTRY_SERIAL},
+    {testFutexProcessSignalTimeout, "Test process signal delivery at futex timeout", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalWake, "Test futex wake during process signal frame construction", TEST_ENTRY_SERIAL},
     {testFutexSingleWaiterSignalWake, "Test futex signal and wake with a single waiter", TEST_ENTRY_SERIAL},
     {testFutexWakeHandoffExcludesLateWaiters, "Test futex wake handoff excludes late waiters", TEST_ENTRY_SERIAL},
