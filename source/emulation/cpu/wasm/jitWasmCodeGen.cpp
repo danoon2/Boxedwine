@@ -997,126 +997,6 @@ static inline U32 wasmJitFinalizeBlockHash(U32 decodedOpsHash, U32 blockOpCount,
     return hash ? hash : 1;
 }
 
-// ---------------------------------------------------------------------------
-// Helper-call diagnostics (opt-in, BOXEDWINE_WASM_JIT_HELPER_CALL_STATS).
-//
-// Counts every generated-wasm -> C++ helper call by family and, for the
-// bounded x87/SSE helpers, by specific helper. Used to decide which helper to
-// inline or specialize next in the cache-pipeline improvement work (see
-// docs/Wasm-JIT-Cache-Direct-Call-Improvements.md). Intentionally not part of
-// normal benchmark builds: the counters sit inside hot helper paths and can
-// perturb timing.
-// ---------------------------------------------------------------------------
-#if defined(BOXEDWINE_WASM_JIT_HELPER_CALL_STATS) && !defined(BOXEDWINE_MULTI_THREADED)
-enum class WasmJitHelperStat : U8 {
-    ReadMem,
-    WriteMem,
-    WriteMemCheck,
-    FetchNext,
-    Emulate,
-    Flags,
-    Cond,
-    X87,
-    Sse,
-    Movsd32r,
-    BlockEnter,
-    Count,
-};
-
-enum class WasmJitHelperDetail : U8 {
-    CacheFloat,
-    MovsdXmmE64,
-    MovsdE64Xmm,
-    Movsd32r,
-    Count,
-};
-
-static U64 g_wasmJitHelperStatCounts[(U32)WasmJitHelperStat::Count] = {};
-static U64 g_wasmJitHelperDetailCounts[(U32)WasmJitHelperDetail::Count] = {};
-static U64 g_wasmJitHelperStatTotal = 0;
-
-static const char* wasmJitHelperStatName(WasmJitHelperStat stat) {
-    switch (stat) {
-    case WasmJitHelperStat::ReadMem:       return "mem_r";
-    case WasmJitHelperStat::WriteMem:      return "mem_w";
-    case WasmJitHelperStat::WriteMemCheck: return "mem_wc";
-    case WasmJitHelperStat::FetchNext:     return "fetch_next";
-    case WasmJitHelperStat::Emulate:       return "emulate";
-    case WasmJitHelperStat::Flags:         return "flags";
-    case WasmJitHelperStat::Cond:          return "cond";
-    case WasmJitHelperStat::X87:           return "x87";
-    case WasmJitHelperStat::Sse:           return "sse";
-    case WasmJitHelperStat::Movsd32r:      return "movsd32r";
-    case WasmJitHelperStat::BlockEnter:    return "enter";
-    default:                               return "unknown";
-    }
-}
-
-static const char* wasmJitHelperDetailName(WasmJitHelperDetail detail) {
-    switch (detail) {
-    case WasmJitHelperDetail::CacheFloat:      return "cache_float";
-    case WasmJitHelperDetail::MovsdXmmE64:     return "movsd_xmm_e64";
-    case WasmJitHelperDetail::MovsdE64Xmm:     return "movsd_e64_xmm";
-    case WasmJitHelperDetail::Movsd32r:        return "movsd32r";
-    default:                                   return "unknown";
-    }
-}
-
-static void wasmJitRecordHelperCall(WasmJitHelperStat stat) {
-    g_wasmJitHelperStatCounts[(U32)stat]++;
-    g_wasmJitHelperStatTotal++;
-    if (g_wasmJitHelperStatTotal % 5000000 != 0) {
-        return;
-    }
-    char counts[512] = {};
-    size_t offset = 0;
-    for (U32 i = 0; i < (U32)WasmJitHelperStat::Count; i++) {
-        int written = snprintf(counts + offset, sizeof(counts) - offset,
-            "%s%s=%llu",
-            i ? "," : "",
-            wasmJitHelperStatName((WasmJitHelperStat)i),
-            g_wasmJitHelperStatCounts[i]);
-        if (written <= 0) {
-            break;
-        }
-        offset += (size_t)written;
-        if (offset >= sizeof(counts)) {
-            counts[sizeof(counts) - 1] = 0;
-            break;
-        }
-    }
-    char details[512] = {};
-    offset = 0;
-    for (U32 i = 0; i < (U32)WasmJitHelperDetail::Count; i++) {
-        int written = snprintf(details + offset, sizeof(details) - offset,
-            "%s%s=%llu",
-            i ? "," : "",
-            wasmJitHelperDetailName((WasmJitHelperDetail)i),
-            g_wasmJitHelperDetailCounts[i]);
-        if (written <= 0) {
-            break;
-        }
-        offset += (size_t)written;
-        if (offset >= sizeof(details)) {
-            details[sizeof(details) - 1] = 0;
-            break;
-        }
-    }
-    klog_fmt("[WASM JIT helper calls] total=%llu counts[%s] detail[%s]",
-        g_wasmJitHelperStatTotal, counts, details);
-}
-
-static void wasmJitRecordHelperDetail(WasmJitHelperDetail detail) {
-    g_wasmJitHelperDetailCounts[(U32)detail]++;
-}
-
-#define WASM_JIT_HELPER_STAT(STAT) wasmJitRecordHelperCall(WasmJitHelperStat::STAT)
-#define WASM_JIT_HELPER_DETAIL(DETAIL) wasmJitRecordHelperDetail(WasmJitHelperDetail::DETAIL)
-#else
-#define WASM_JIT_HELPER_STAT(STAT) do {} while (0)
-#define WASM_JIT_HELPER_DETAIL(DETAIL) do {} while (0)
-#endif
-
 #ifdef BOXEDWINE_MULTI_THREADED
 #ifndef WASM_JIT_MT_CHAIN_BLOCK_LIMIT
 #define WASM_JIT_MT_CHAIN_BLOCK_LIMIT 32
@@ -4255,7 +4135,6 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
 // (rather than cpu->src.u32 / cpu->dst.u32) keeps lazy-flag state intact
 // across an RMW op's callback.
 static void wasmHelper_readMem32(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemRead();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4263,7 +4142,6 @@ static void wasmHelper_readMem32(CPU* cpu) {
     cpu->memHelperValue = cpu->memory->readd(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem32(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWrite();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4271,7 +4149,6 @@ static void wasmHelper_writeMem32(CPU* cpu) {
     cpu->memory->writed(cpu->memHelperAddr, cpu->memHelperValue);
 }
 static void wasmHelper_readMem8(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemRead();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4279,7 +4156,6 @@ static void wasmHelper_readMem8(CPU* cpu) {
     cpu->memHelperValue = cpu->memory->readb(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem8(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWrite();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4287,7 +4163,6 @@ static void wasmHelper_writeMem8(CPU* cpu) {
     cpu->memory->writeb(cpu->memHelperAddr, (U8)cpu->memHelperValue);
 }
 static void wasmHelper_readMem16(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemRead();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4295,7 +4170,6 @@ static void wasmHelper_readMem16(CPU* cpu) {
     cpu->memHelperValue = cpu->memory->readw(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem16(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWrite();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4334,7 +4208,6 @@ static inline void checkActiveBlockAfterWrite(CPU* cpu) {
     }
 }
 static void wasmHelper_writeMem32_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWriteCheck();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4343,7 +4216,6 @@ static void wasmHelper_writeMem32_check(CPU* cpu) {
     checkActiveBlockAfterWrite(cpu);
 }
 static void wasmHelper_writeMem16_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWriteCheck();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4352,7 +4224,6 @@ static void wasmHelper_writeMem16_check(CPU* cpu) {
     checkActiveBlockAfterWrite(cpu);
 }
 static void wasmHelper_writeMem8_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperMemWriteCheck();
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4363,7 +4234,6 @@ static void wasmHelper_writeMem8_check(CPU* cpu) {
 
 // Update cpu->nextOp by decoding the block at cpu->eip.u32
 static void wasmHelper_fetchNextOp(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(FetchNext);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     static thread_local U32 profileSampleCounter = 0;
     bool profileSample = wasmJitProfileSample(profileSampleCounter);
@@ -4419,18 +4289,15 @@ static void wasmHelper_specialOp(CPU* cpu) {
     if ((helperOp & 0xff) == WASM_JIT_HELPER_OP_INT99) {
         wasmHelper_int99(cpu, cpu->memHelperValue, (helperOp >> 8) & 0xff);
     } else if (helperOp == WASM_JIT_HELPER_OP_FXSAVE) {
-        WASM_JIT_HELPER_STAT(Sse);
         common_fxsave(cpu, cpu->memHelperAddr);
         checkActiveBlockAfterWrite(cpu);
     } else if (helperOp == WASM_JIT_HELPER_OP_FXRSTOR) {
-        WASM_JIT_HELPER_STAT(Sse);
         common_fxrstor(cpu, cpu->memHelperAddr);
     }
 }
 
 // Fall back to the normal CPU interpreter for one instruction.
 static void wasmHelper_emulateSingleOp(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Emulate);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperEmulate();
     if (profileSample && cpu->tmpReg < InstructionCount) {
@@ -4477,7 +4344,6 @@ static void wasmHelper_int99(CPU* cpu, U32 index, U32 len) {
         cpu->wasmJitBailout = WASM_JIT_BAILOUT_CONTROL_FLOW;
         return;
     }
-    WASM_JIT_HELPER_STAT(Emulate);
 #if defined(__TEST) && defined(BOXEDWINE_OPENGL)
     jitOpenGLFastCallCount++;
 #endif
@@ -4502,7 +4368,6 @@ static void wasmHelper_int99(CPU* cpu, U32 index, U32 len) {
 // cpu->tmpReg. Used by the WASM backend's getCF() override since it can't
 // do a nakedCall to the per-flag-type computation functions.
 static void wasmHelper_computeCF(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperFlags(0);
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4510,7 +4375,6 @@ static void wasmHelper_computeCF(CPU* cpu) {
     cpu->tmpReg = cpu->getCF() ? 1 : 0;
 }
 static void wasmHelper_computeZF(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperFlags(1);
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4521,7 +4385,6 @@ static void wasmHelper_computeZF(CPU* cpu) {
 // Materialize all lazy flags into cpu->flags; reset lazyFlagType to FLAGS_NONE.
 void common_fillFlags(CPU* cpu);
 static void wasmHelper_fillFlags(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
 #ifdef BOXEDWINE_WASM_JIT_PROFILE
     bool profileSample = wasmJitProfileHelperFlags(2);
     WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
@@ -4535,7 +4398,6 @@ static void wasmHelper_fillFlags(CPU* cpu) {
 // cpu->src.u32 would clobber live lazy-flag state.
 #define WASM_COND_HELPER(NAME, EXPR)                                           \
     static void wasmHelper_cond_##NAME(CPU* cpu) {                             \
-        WASM_JIT_HELPER_STAT(Cond);                                            \
         WASM_JIT_PROFILE_ONLY(bool profileSample = wasmJitProfileHelperCond((U32)JitConditional::NAME, (U32)cpu->lazyFlagType);) \
         WASM_JIT_PROFILE_ONLY(WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperCondUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);) \
         cpu->tmpReg = (EXPR) ? 1 : 0;                                          \
@@ -4594,22 +4456,18 @@ static void wasmHelper_profileRmw(CPU* cpu) {
 #endif
 
 static void wasmHelper_cacheFloat(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
-    WASM_JIT_HELPER_DETAIL(CacheFloat);
     U32 regIndex = cpu->memHelperValue;
     cpu->fpu.getF64(cpu->fpu.STV(regIndex));
     cpu->fpu.getF64(cpu->fpu.STV(0));
 }
 
 static void wasmHelper_storeExtendedI64(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     S64 value = cpu->fpu.toInt64(cpu->memHelperValue & 7, (cpu->memHelperValue & 8) != 0);
     // The write wrapper has checked the entire operand and excluded code pages.
     memcpy((void*)(uintptr_t)cpu->memHelperAddr, &value, sizeof(value));
 }
 
 static void wasmHelper_transferFpu80(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     U32 index = cpu->memHelperValue & 7;
     U32 operation = cpu->memHelperValue >> 3;
     U8* address = (U8*)(uintptr_t)cpu->memHelperAddr;
@@ -4631,7 +4489,6 @@ static void wasmHelper_transferFpu80(CPU* cpu) {
 }
 
 static void wasmHelper_fpuSlotArithmetic(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     U32 st0 = cpu->memHelperValue & 7;
     U32 st1 = (cpu->memHelperValue >> 3) & 7;
     switch (cpu->memHelperValue >> 6) {
@@ -4643,21 +4500,15 @@ static void wasmHelper_fpuSlotArithmetic(CPU* cpu) {
 }
 
 static void wasmHelper_movsdXmmE64(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Sse);
-    WASM_JIT_HELPER_DETAIL(MovsdXmmE64);
     common_movsdXmmE64(cpu, cpu->memHelperValue, cpu->memHelperAddr);
 }
 
 static void wasmHelper_movsdE64Xmm(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Sse);
-    WASM_JIT_HELPER_DETAIL(MovsdE64Xmm);
     common_movsdE64Xmm(cpu, cpu->memHelperValue, cpu->memHelperAddr);
 }
 
 static void wasmHelper_movsd32r(CPU* cpu) {
     // Retain this import for saved modules generated before typed RAM helpers.
-    WASM_JIT_HELPER_STAT(Movsd32r);
-    WASM_JIT_HELPER_DETAIL(Movsd32r);
     movsd32r(cpu, cpu->memHelperValue);
     checkActiveBlockAfterWrite(cpu);
 }
@@ -14302,69 +14153,6 @@ void JitWasmCodeGen::dynamic_int99(DecodedOp* op) {
     m_emitter.emitCall(HELPER_SPECIAL_OP);
     emitBailoutCheck();
     m_gpLoaded.fill(false);
-}
-
-void JitWasmCodeGen::fallbackToEmulateSingleOp(const char* family) {
-#ifdef BOXEDWINE_WASM_JIT_FALLBACK_STATS
-    static std::mutex fallbackStatsMutex;
-    static std::unordered_map<const char*, U64> fallbackStats;
-    static constexpr U32 FALLBACK_TOP_COUNT = 8;
-    static U64 fallbackTotal = 0;
-    U64 total;
-    bool shouldLog;
-    const char* topFamilies[FALLBACK_TOP_COUNT] = {};
-    U64 topCounts[FALLBACK_TOP_COUNT] = {};
-    char topText[256] = {};
-
-    {
-        std::lock_guard<std::mutex> lock(fallbackStatsMutex);
-        ++fallbackStats[family];
-        total = ++fallbackTotal;
-        shouldLog = (total % 5) == 0;
-
-        if (shouldLog) {
-            for (const auto& entry : fallbackStats) {
-                for (U32 i = 0; i < FALLBACK_TOP_COUNT; ++i) {
-                    if (entry.second > topCounts[i]) {
-                        for (U32 j = FALLBACK_TOP_COUNT - 1; j > i; --j) {
-                            topCounts[j] = topCounts[j - 1];
-                            topFamilies[j] = topFamilies[j - 1];
-                        }
-                        topCounts[i] = entry.second;
-                        topFamilies[i] = entry.first;
-                        break;
-                    }
-                }
-            }
-            U32 offset = 0;
-            for (U32 i = 0; i < FALLBACK_TOP_COUNT && topCounts[i]; ++i) {
-                int written = std::snprintf(
-                    topText + offset,
-                    sizeof(topText) - offset,
-                    "%s%s:%llu",
-                    i ? "," : "",
-                    topFamilies[i],
-                    (unsigned long long)topCounts[i]);
-                if (written < 0) {
-                    break;
-                }
-                if ((U32)written >= sizeof(topText) - offset) {
-                    offset = sizeof(topText) - 1;
-                    break;
-                }
-                offset += (U32)written;
-            }
-        }
-    }
-
-    if (shouldLog) {
-        klog_fmt("[WASM JIT fallback] total=%llu top=%s",
-            (unsigned long long)total, topText);
-    }
-#else
-    (void)family;
-#endif
-    emulateSingleOp();
 }
 
 // ---------------------------------------------------------------------------

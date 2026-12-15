@@ -166,27 +166,11 @@
  *                               (see the comment at g_wasmJitPersistenceActive
  *                               in jitWasmCodeGen.cpp).
  *
- *   BOXEDWINE_WASM_JIT_HELPER_CALL_STATS
- *                               Per-helper call counters (ST only); used to
- *                               pick the next helper to inline/specialize.
- *                               Perturbs timing — not for benchmark builds.
- *
- *   BOXEDWINE_WASM_JIT_FALLBACK_STATS
- *                               Counts emulateSingleOp fallbacks by family
- *                               (the list above) to spot hot fallbacks.
- *
  *   BOXEDWINE_WASM_JIT_LOCK_STATS
  *                               MT only: counts lock-prefixed ops executed
  *                               natively vs in the interpreter, per
  *                               instruction, logged to the browser console
  *                               every 5 s (wasmJitLockStats.h).
- *
- *   BOXEDWINE_WASM_JIT_NO_DIRECT_INTERP
- *                               Diagnostic opt-out in normalCPU.cpp: reverts
- *                               the interpreter's non-bridge chains to
- *                               indirect pfn dispatch. Direct dispatch is
- *                               default-on and was measured at MT 62 -> 82,
- *                               ST 27 -> 28 (30 with piped modules).
  *
  *   BOXEDWINE_NO_DIRECT_NORMAL_DISPATCH
  *                               (platformBoxedwine.h, non-JIT builds.)
@@ -570,39 +554,39 @@ public:
     // has side effects that do not match the WASM backend.
     void dynamic_popSeg16(DecodedOp* op) override {
         cpu->thread->process->hasSetSeg[op->reg] = true;
-        fallbackToEmulateSingleOp("popSeg16");
+        emulateSingleOp();
     }
     void dynamic_popSeg32(DecodedOp* op) override {
         cpu->thread->process->hasSetSeg[op->reg] = true;
-        fallbackToEmulateSingleOp("popSeg32");
+        emulateSingleOp();
     }
 
     // Shift/rotate family: narrow rol/ror inline when CF/OF are not needed;
     // the shared dynamic ops still fall back for those flag-producing cases.
-    void dynamic_rcl8_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl8_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl8cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl8cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl16_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl16_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl16cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl16cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl32_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl32_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl32cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcl32cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcl"); }
-    void dynamic_rcr8_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr8_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr8cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr8cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr16_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr16_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr16cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr16cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr32_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr32_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr32cl_reg_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
-    void dynamic_rcr32cl_mem_op(DecodedOp* op) override { fallbackToEmulateSingleOp("rcr"); }
+    void dynamic_rcl8_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl8_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl8cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl8cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl16_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl16_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl16cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl16cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl32_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl32_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl32cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcl32cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr8_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr8_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr8cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr8cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr16_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr16_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr16cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr16cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr32_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr32_mem_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr32cl_reg_op(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_rcr32cl_mem_op(DecodedOp* op) override { emulateSingleOp(); }
     // shl/shr/sar (all widths, imm + cl) — base-class codegen emits
     // native i32.shl/shr_u/shr_s with lazy-flag plumbing. WASM's shifts
     // implicitly mask count to 5 bits (matches x86 b32); b8/b16 forms
@@ -612,21 +596,21 @@ public:
     // its shared CF/OF path uses signed width-sensitive branches that the
     // WASM backend does not sign-extend yet. Route those and PopA through
     // the normal CPU.
-    void dynamic_imulR8(DecodedOp* op) override { fallbackToEmulateSingleOp("imul"); }
-    void dynamic_imulE8(DecodedOp* op) override { fallbackToEmulateSingleOp("imul"); }
-    void dynamic_imulR16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul"); }
-    void dynamic_imulE16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul"); }
+    void dynamic_imulR8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_imulE8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_imulR16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_imulE16(DecodedOp* op) override { emulateSingleOp(); }
     // 32-bit two/three-operand IMUL uses the shared dynamic ops plus the WASM
     // imulRR/imulRRI helpers below; 16-bit forms still fall back until their
     // flag path is fixed.
-    void dynamic_dimulcr16r16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul2/3-16"); }
-    void dynamic_dimulcr16e16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul2/3-16"); }
-    void dynamic_dimulr16r16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul2/3-16"); }
-    void dynamic_dimulr16e16(DecodedOp* op) override { fallbackToEmulateSingleOp("imul2/3-16"); }
-    void dynamic_popA16(DecodedOp* op) override { fallbackToEmulateSingleOp("popa"); }
-    void dynamic_popA32(DecodedOp* op) override { fallbackToEmulateSingleOp("popa"); }
-    void dynamic_pushA16(DecodedOp* op) override { fallbackToEmulateSingleOp("pusha"); }
-    void dynamic_pushA32(DecodedOp* op) override { fallbackToEmulateSingleOp("pusha"); }
+    void dynamic_dimulcr16r16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_dimulcr16e16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_dimulr16r16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_dimulr16e16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_popA16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_popA32(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_pushA16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_pushA32(DecodedOp* op) override { emulateSingleOp(); }
 
     // DIV/IDIV/RCL/RCR: the JIT helpers
     // (`divRegRegWithRemainder`, `rclReg`, `absReg`, ...)
@@ -635,14 +619,14 @@ public:
     // absReg+callback within one op — would dispatch the entire instruction
     // multiple times via runNextSingleOp, corrupting state. Bypass the
     // helper-based codegen by overriding the whole op to emulateSingleOp.
-    void dynamic_divR8(DecodedOp* op) override { fallbackToEmulateSingleOp("div"); }
-    void dynamic_divE8(DecodedOp* op) override { fallbackToEmulateSingleOp("div"); }
-    void dynamic_idivR8(DecodedOp* op) override { fallbackToEmulateSingleOp("idiv"); }
-    void dynamic_idivE8(DecodedOp* op) override { fallbackToEmulateSingleOp("idiv"); }
-    void dynamic_divR16(DecodedOp* op) override { fallbackToEmulateSingleOp("div"); }
-    void dynamic_divE16(DecodedOp* op) override { fallbackToEmulateSingleOp("div"); }
-    void dynamic_idivR16(DecodedOp* op) override { fallbackToEmulateSingleOp("idiv"); }
-    void dynamic_idivE16(DecodedOp* op) override { fallbackToEmulateSingleOp("idiv"); }
+    void dynamic_divR8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_divE8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_idivR8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_idivE8(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_divR16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_divE16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_idivR16(DecodedOp* op) override { emulateSingleOp(); }
+    void dynamic_idivE16(DecodedOp* op) override { emulateSingleOp(); }
     void dynamic_divR32(DecodedOp* op) override;
     void dynamic_divE32(DecodedOp* op) override;
     void dynamic_idivR32(DecodedOp* op) override;
@@ -654,15 +638,15 @@ public:
     // these yet. 32-bit non-lock XADD, register XADD, and register CMPXCHG
     // are handled by WASM-capable dynamic handlers.
     void dynamic_xaddr8r8(DecodedOp* op) override { dynamic_RR_WriteBoth(op, JitWidth::b8, &Jit::xaddReg, FLAGS_ADD8); }
-    void dynamic_xaddr8e8(DecodedOp* op) override { fallbackToEmulateSingleOp("xadd_mem8"); }
+    void dynamic_xaddr8e8(DecodedOp* op) override { emulateSingleOp(); }
     void dynamic_xaddr16r16(DecodedOp* op) override { dynamic_RR_WriteBoth(op, JitWidth::b16, &Jit::xaddReg, FLAGS_ADD16); }
-    void dynamic_xaddr16e16(DecodedOp* op) override { fallbackToEmulateSingleOp("xadd_mem16"); }
+    void dynamic_xaddr16e16(DecodedOp* op) override { emulateSingleOp(); }
     void dynamic_xaddr32r32(DecodedOp* op) override { dynamic_RR_WriteBoth(op, JitWidth::b32, &Jit::xaddReg, FLAGS_ADD32); }
     void dynamic_xaddr32e32(DecodedOp* op) override { dynamic_RM_WriteM(op, JitWidth::b32, &Jit::xaddReg, FLAGS_ADD32); }
     void dynamic_cmpxchgr8r8(DecodedOp* op) override;
-    void dynamic_cmpxchge8r8(DecodedOp* op) override { fallbackToEmulateSingleOp("cmpxchg_mem8"); }
+    void dynamic_cmpxchge8r8(DecodedOp* op) override { emulateSingleOp(); }
     void dynamic_cmpxchgr16r16(DecodedOp* op) override;
-    void dynamic_cmpxchge16r16(DecodedOp* op) override { fallbackToEmulateSingleOp("cmpxchg_mem16"); }
+    void dynamic_cmpxchge16r16(DecodedOp* op) override { emulateSingleOp(); }
     void dynamic_cmpxchgr32r32(DecodedOp* op) override;
     void dynamic_cmpxchge32r32(DecodedOp* op) override;
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -683,7 +667,7 @@ public:
     void dynamic_inc32_mem32_lock(DecodedOp* op) override { lockedIncDec32(op, true); }
     void dynamic_dec32_mem32_lock(DecodedOp* op) override { lockedIncDec32(op, false); }
 #endif
-    void dynamic_cmpxchgg8b(DecodedOp* op) override { fallbackToEmulateSingleOp("cmpxchg8b"); }
+    void dynamic_cmpxchgg8b(DecodedOp* op) override { emulateSingleOp(); }
 
     // String ops (movs/cmps/stos/lods/scas, all widths) now use the
     // base-class native codegen; the rep'd loops route through
@@ -1057,7 +1041,6 @@ protected:
     void accessMemoryCustom(U32 widthBytes, RegPtr addressReg, bool store,
         const std::function<void(MemPtr)>& customOp, const std::function<void()>& failedOp);
     void scalarSseFromMemory(DecodedOp* op, JitWidth width, U8 instruction, bool unary = false);
-    void fallbackToEmulateSingleOp(const char* family);
     void dynamic_div32(DecodedOp* op, RegPtr src);
     void dynamic_idiv32(DecodedOp* op, RegPtr src);
     void dynamic_cmpxchgReg(JitWidth w, U8 dstReg, U8 srcReg);
