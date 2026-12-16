@@ -244,6 +244,7 @@ void testStartupArgsLocalServerOption();
 void testTerminatingThreadDoesNotEnterFutexWait();
 void testSharedFutexUnmappedAddressReturnsEFAULT();
 void testFutexArgumentErrors();
+void testMonotonicClockIgnoresWallTimeChanges();
 void testFutexExpiredTimeoutsUseTheRequestedClock();
 void testFutexTime64TimeoutReadsWholeTimespec();
 void testFutexLongTimeouts();
@@ -270,6 +271,7 @@ void testFutexChainedWakeHandoff();
 void testFutexRequeueMovesWaiters();
 void testFutexWakeOpWakesBothFutexes();
 void testFutexNonPositiveWakeCountsWakeOne();
+void testFutexMonotonicWaitsIgnoreWallTimeChanges();
 void testFutexMonotonicDeadlineWaits();
 #else
 void testFutexWaitInSignalHandler();
@@ -1381,6 +1383,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testCapturedMouseSensitivity, "Test captured mouse sensitivity and recentering"},
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
     {testFutexArgumentErrors, "Test futex argument errors"},
+    {testMonotonicClockIgnoresWallTimeChanges, "Test guest CLOCK_MONOTONIC ignores wall clock changes"},
     {testFutexExpiredTimeoutsUseTheRequestedClock, "Test futex expired timeouts use the requested clock"},
     {testFutexTime64TimeoutReadsWholeTimespec, "Test futex time64 timeout reads the whole timespec"},
     {testFutexLongTimeouts, "Test futex long timeouts stay finite", TEST_ENTRY_SERIAL},
@@ -1408,6 +1411,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexRequeueMovesWaiters, "Test futex requeue moves waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeOpWakesBothFutexes, "Test futex wake-op wakes both futexes", TEST_ENTRY_SERIAL},
     {testFutexNonPositiveWakeCountsWakeOne, "Test futex non-positive wake counts wake one waiter", TEST_ENTRY_SERIAL},
+    {testFutexMonotonicWaitsIgnoreWallTimeChanges, "Test futex monotonic waits ignore wall clock changes", TEST_ENTRY_SERIAL},
     {testFutexMonotonicDeadlineWaits, "Test futex CLOCK_MONOTONIC deadline waits", TEST_ENTRY_SERIAL},
 #else
     {testFutexWaitInSignalHandler, "Test futex waits in nested signal handlers", TEST_ENTRY_SERIAL},

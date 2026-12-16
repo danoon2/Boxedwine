@@ -18,6 +18,7 @@
 #ifndef __PLATFORM_H__
 #define __PLATFORM_H__
 
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -198,6 +199,10 @@ public:
     static void resetTestInstructionCacheClearCount();
     static U32 getTestInstructionCacheClearCount();
 #endif
+#ifdef __TEST
+    // Zero selects the host wall clock. Each test worker can simulate jumps independently.
+    inline static thread_local U64 testWallTimeUs = 0;
+#endif
     static U32 nanoSleep(U64 nano);
     static U32 getPageAllocationGranularity();
     static U32 getPagePermissionGranularity(); // assumed to be smaller or equal to getPageAllocationGranularity and that getPageAllocationGranularity / getPagePermissionGranularity is a whole number
@@ -216,8 +221,16 @@ private:
     friend class KSystem;
 
     static U64 getSystemTimeAsMicroSeconds();
-    static U64 getMicroCounter();
-    static void startMicroCounter();
+    inline static std::chrono::steady_clock::time_point microCounterStart;
+
+    static void startMicroCounter() {
+        microCounterStart = std::chrono::steady_clock::now();
+    }
+
+    static U64 getMicroCounter() {
+        const auto elapsed = std::chrono::steady_clock::now() - microCounterStart;
+        return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    }
 };
 
 #include <string.h>

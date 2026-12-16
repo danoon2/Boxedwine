@@ -28,6 +28,7 @@
 #include <io.h>
 #include <sys/stat.h>
 #include <sys/utime.h>
+#include <chrono>
 
 std::wstring Platform::nativeFilePath(const char* path, bool forceExtendedLength) {
     if (!path || !*path) {
@@ -115,9 +116,6 @@ int Platform::utime(const char* path, Utimbuf* times) {
 char* platform_strcasestr(const char* s1, const char* s2) {
     return StrStrIA(s1, s2);
 }
-
-LONGLONG PCFreq;
-LONGLONG CounterStart;
 
 #define NS100PERSEC (10000000LL)
 
@@ -403,37 +401,12 @@ U32 Platform::getTestInstructionCacheClearCount() {
 }
 #endif
 
-void Platform::startMicroCounter()
-{
-    LARGE_INTEGER li;
-
-    QueryPerformanceFrequency(&li);
-
-    PCFreq = li.QuadPart;
-
-    QueryPerformanceCounter(&li);
-    CounterStart = li.QuadPart;
-}
-
-static constexpr U64 counterMicroseconds(U64 ticks, U64 frequency) {
-    // Keep the common case to one division. At 10 MHz even an unsigned
-    // ticks * 1000000 overflows after about 21 days.
-    if (ticks <= UINT64_MAX / 1000000) {
-        return ticks * 1000000 / frequency;
-    }
-    return ticks / frequency * 1000000 + ticks % frequency * 1000000 / frequency;
-}
-
-static_assert(counterMicroseconds(25ULL * 86400 * 10000000 + 123, 10000000) == 25ULL * 86400 * 1000000 + 12);
-
-ULONGLONG Platform::getMicroCounter()
-{
-    LARGE_INTEGER li;
-    QueryPerformanceCounter(&li);
-    return counterMicroseconds(li.QuadPart - CounterStart, PCFreq);
-}
-
 ULONGLONG Platform::getSystemTimeAsMicroSeconds() {
+#ifdef __TEST
+    if (testWallTimeUs) {
+        return testWallTimeUs;
+    }
+#endif
     FILETIME tm;
     ULONGLONG t;
 
@@ -833,20 +806,12 @@ U32 Platform::updateNativePermission(U64 address, U32 permission, U32 len) {
 }
 
 U32 Platform::nanoSleep(U64 nano) {
-    DWORD millies = (DWORD)(nano / 1000000);
-    LARGE_INTEGER startTime = {};
-
-    if (millies > NUMBER_OF_MILLIES_TO_SPIN_FOR_WAIT || !PCFreq || !QueryPerformanceCounter(&startTime)) {
-        Sleep(millies);
+    const U64 millis = nano / 1000000;
+    if (millis > NUMBER_OF_MILLIES_TO_SPIN_FOR_WAIT) {
+        Sleep((DWORD)millis);
     } else {
-        LONGLONG endTime = startTime.QuadPart + nano * PCFreq / 1000000000;
-        while (true) {
-            LARGE_INTEGER currentTime;
-            if (!QueryPerformanceCounter(&currentTime))
-                break;
-            if (currentTime.QuadPart >= endTime) {
-                break;
-            }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(nano);
+        while (std::chrono::steady_clock::now() < deadline) {
         }
     }
     return 0;

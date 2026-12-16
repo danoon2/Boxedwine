@@ -164,6 +164,38 @@ void testFutexArgumentErrors() {
         -K_EINVAL, "timeout with negative tv_sec");
 }
 
+void testMonotonicClockIgnoresWallTimeChanges() {
+    TestContext& context = testContext();
+    auto readClockUs = [&](U32 id, bool time64) -> U64 {
+        U32 result = time64 ? KSystem::clock_gettime64(context.thread, id, TEST_FUTEX_TIMESPEC)
+                            : KSystem::clock_gettime(context.thread, id, TEST_FUTEX_TIMESPEC);
+        testFutexExpect(result, 0, "read guest clock");
+        U64 seconds = time64 ? context.memory->readq(TEST_FUTEX_TIMESPEC) : context.memory->readd(TEST_FUTEX_TIMESPEC);
+        U32 nanos = context.memory->readd(TEST_FUTEX_TIMESPEC + (time64 ? 8 : 4));
+        return seconds * 1000000 + nanos / 1000;
+    };
+
+    const U64 wallUs = KSystem::getSystemTimeAsMicroSeconds();
+    constexpr U64 hourUs = 3600ULL * 1000000;
+    for (bool time64 : {false, true}) {
+        for (U64 jumpedUs : {wallUs + hourUs, wallUs - hourUs}) {
+            // Bracket the guest read with unmodified samples so no timing tolerance is needed.
+            const U64 before = KSystem::getMicroCounter();
+            Platform::testWallTimeUs = jumpedUs;
+            const U64 realtime = readClockUs(0, time64);
+            const U64 monotonic = readClockUs(1, time64);
+            Platform::testWallTimeUs = 0;
+            const U64 after = KSystem::getMicroCounter();
+            if (realtime != jumpedUs) {
+                testFail("CLOCK_REALTIME did not follow the wall clock change (time64 %d)", time64);
+            }
+            if (monotonic < before || monotonic > after) {
+                testFail("CLOCK_MONOTONIC followed the wall clock change (time64 %d)", time64);
+            }
+        }
+    }
+}
+
 void testFutexExpiredTimeoutsUseTheRequestedClock() {
     TestContext& context = testContext();
     KThread* thread = context.thread;
@@ -707,6 +739,32 @@ void testFutexNonPositiveWakeCountsWakeOne() {
         }
     }
     KThread::setCurrentThread(mainThread);
+}
+
+void testFutexMonotonicWaitsIgnoreWallTimeChanges() {
+    TestContext& context = testContext();
+    context.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+    const U64 jumpedUs = KSystem::getSystemTimeAsMicroSeconds() + 3600ULL * 1000000;
+    for (U32 op : {TEST_FUTEX_WAIT, TEST_FUTEX_WAIT_BITSET}) {
+        U32 seconds = 60;
+        if (op == TEST_FUTEX_WAIT_BITSET) {
+            seconds += (U32)(KSystem::getMicroCounter() / 1000000);
+        }
+        testFutexWriteTimespec(TEST_FUTEX_TIMESPEC, seconds, 0);
+        FutexTestWaiter waiter([=](KThread* thread) {
+            // Advance wall time after the deadline is set but before the first timeout check.
+            thread->testAfterFutexEnqueueHook = [=]() { Platform::testWallTimeUs = jumpedUs; };
+            U32 result = thread->futex(TEST_FUTEX_ADDRESS, op | TEST_FUTEX_PRIVATE_FLAG,
+                TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, false);
+            Platform::testWallTimeUs = 0;
+            return result;
+        });
+        testFutexExpect(context.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+            1, 0, 0, 0, false), 1, "wake after wall clock change");
+        if (!waiter.finished() || waiter.value() != 0) {
+            testFail("futex command %u did not survive a wall clock change", op);
+        }
+    }
 }
 
 void testFutexMonotonicDeadlineWaits() {

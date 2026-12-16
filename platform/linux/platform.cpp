@@ -76,6 +76,11 @@ int Platform::utime(const char* path, Utimbuf* times) {
 }
 
 unsigned long long int Platform::getSystemTimeAsMicroSeconds() {
+#ifdef __TEST
+    if (testWallTimeUs) {
+        return testWallTimeUs;
+    }
+#endif
 	struct timeval  tv;
 	gettimeofday(&tv, NULL);
 	return ((unsigned long long int)tv.tv_sec) * 1000000l + (tv.tv_usec);
@@ -118,31 +123,6 @@ void Platform::writeCodeToMemory(void* address, U32 len, WriteCodeCallback callb
     __builtin___clear_cache((char*)address, (char*)address + len);
 #endif
 }
-
-//#ifdef __EMSCRIPTEN__
-#ifdef __THIS_HANGS__
-// error TypeError: asm.js type error: missing definition of function _testSetjmp
-#include <emscripten.h>
-void Platform::startMicroCounter()
-{    
-}
-
-unsigned long long int Platform::getMicroCounter()
-{
-    return (unsigned long long int)(emscripten_get_now()*1000000.0);
-}
-#else
-long long int CounterStart;
-void Platform::startMicroCounter()
-{
-    CounterStart = getSystemTimeAsMicroSeconds();
-}
-
-unsigned long long int Platform::getMicroCounter()
-{
-    return getSystemTimeAsMicroSeconds()-CounterStart;
-}
-#endif
 
 void Platform::listNodes(BString nativePath, std::vector<ListNodeResult>& results) {
 	DIR *dp = NULL;
