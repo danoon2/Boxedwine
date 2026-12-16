@@ -1229,7 +1229,9 @@ void testFutexProcessSignalRegistration() {
     }
 }
 
-void testFutexFatalProcessSignal() {
+enum class FatalSignalRace { Single, Tgkill, Repeated };
+
+static void checkFutexFatalProcessSignal(FatalSignalRace race) {
     ScopedTestProcess fixture;
     prepareFutexSignalTest(fixture);
     constexpr U32 wait = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
@@ -1237,13 +1239,17 @@ void testFutexFatalProcessSignal() {
     std::atomic<bool> dispatching(false);
     bool bothObserved = false;
     bool peerExited = false;
+    U32 sent = -K_ESRCH;
+    U32 terminationRequests = 0;
 
     // Hold the peer between reading the pending bit and trying to claim it.
     // The other waiter will claim SIGIO and wait for this peer to exit.
     FutexTestWaiter peer([&](KThread* thread) {
         thread->testBeforeProcessSignalClaimHook = [&]() {
             observed = true;
-            waitForFutexWorker(dispatching, 5000);
+            if (waitForFutexWorker(dispatching, 5000) && race == FatalSignalRace::Tgkill) {
+                sent = KSystem::tgkill(fixture.process->id, fixture.thread->id, K_SIGUSR1);
+            }
         };
         return thread->futex(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, 0, 0, false);
     });
@@ -1251,7 +1257,14 @@ void testFutexFatalProcessSignal() {
         fixture.process->signalIO(K_POLL_IN, 0, 7);
         bothObserved = waitForFutexWorker(observed, 2000);
     };
-    KProcess::setTestBeforeThreadTerminationHook([&]() { dispatching = true; });
+    KProcess::setTestBeforeThreadTerminationHook([&]() {
+        // Queue a fresh SIGIO after the first claim so the peer can claim it
+        // while the original dispatcher is still waiting for that peer.
+        if (++terminationRequests == 1 && race == FatalSignalRace::Repeated) {
+            fixture.process->signalIO(K_POLL_IN, 0, 8);
+        }
+        dispatching = true;
+    });
 
     // Model the peer's removal on exit. On a lock cycle, remove it after
     // the timeout to let the dispatcher unwind before reporting the failure.
@@ -1262,16 +1275,43 @@ void testFutexFatalProcessSignal() {
     });
     U32 result = fixture.thread->futex(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, 0, 0, false);
     reaper.join();
+    if (!peerExited && race == FatalSignalRace::Repeated) {
+        // Break a mutual wait for removal so a regression fails without hanging.
+        fixture.process->removeThread(fixture.thread);
+        peer.finished();
+    }
     KProcess::setTestBeforeThreadTerminationHook({});
 
     if (!bothObserved || !dispatching || !peerExited) {
         testFail("fatal SIGIO did not let the competing futex waiter exit");
+        return;
     }
+    testFutexExpect(terminationRequests, 1, "requests to terminate the other waiter");
     testFutexExpect(result, -K_CONTINUE, "fatal signal dispatch");
-    testFutexExpect(peer.value(), -K_EINTR, "terminated competing futex waiter");
+    if (race != FatalSignalRace::Repeated) {
+        testFutexExpect(peer.value(), -K_EINTR, "terminated competing futex waiter");
+    }
+    if (race == FatalSignalRace::Tgkill) {
+        testFutexExpect(sent, 0, "tgkill during fatal signal dispatch");
+        if (!(fixture.thread->pendingSignals & (1ULL << (K_SIGUSR1 - 1)))) {
+            testFail("tgkill did not queue SIGUSR1 on the fatal signal dispatcher");
+        }
+    }
     if (!fixture.thread->terminating || !peer.thread->terminating || fixture.process->pendingSignals) {
         testFail("fatal SIGIO did not terminate both waiters and clear the pending signal");
     }
+}
+
+void testFutexFatalProcessSignal() {
+    checkFutexFatalProcessSignal(FatalSignalRace::Single);
+}
+
+void testFutexFatalProcessSignalTgkill() {
+    checkFutexFatalProcessSignal(FatalSignalRace::Tgkill);
+}
+
+void testFutexRepeatedFatalProcessSignals() {
+    checkFutexFatalProcessSignal(FatalSignalRace::Repeated);
 }
 
 void testFutexConsecutiveProcessSignals() {

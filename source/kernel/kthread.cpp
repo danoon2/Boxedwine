@@ -855,7 +855,12 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
 #endif
         if (thread->pendingSignals || thread->process->pendingSignals) {
             U32 signalDepth = thread->inSignal;
-            if (thread->runSignals()) {
+#ifdef BOXEDWINE_MULTI_THREADED
+            bool dispatched = thread->runSignals(&signalLock);
+#else
+            bool dispatched = thread->runSignals();
+#endif
+            if (dispatched) {
                 if (thread->inSignal == signalDepth && !futexWaitTerminating(thread)) {
                     continue; // ignored signal, retain the original deadline
                 }
@@ -1611,7 +1616,7 @@ void KThread::signalIllegalInstruction(int code) {
     this->runSignal(K_SIGILL, EXCEPTION_UD, 0, true, signalInfo);
 }
 
-bool KThread::runSignals() {
+bool KThread::runSignals(std::unique_lock<std::mutex>* signalLock) {
     U64 mask = this->inSignal ? this->inSigMask : this->sigMask;
     U64 todoProcess = this->process->pendingSignals & ~mask;
     U64 todoThread = this->pendingSignals & ~mask;
@@ -1659,7 +1664,7 @@ bool KThread::runSignals() {
         // Fatal signal dispatch waits for other threads to exit. They may
         // need the pending signal lock to discover we already claimed it.
         if (claimed) {
-            this->runSignal(i + 1, -1, 0);
+            this->runSignal(i + 1, -1, 0, false, nullptr, signalLock);
             return true;
         }
     }
@@ -2078,13 +2083,15 @@ void OPCALL onExitSignal(CPU* cpu, DecodedOp* op) {
 }
 
 // interrupted and condStartWaitTime are pushed because syscall's during the signal will clobber them
-void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U32* signalInfo) {
+void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U32* signalInfo, std::unique_lock<std::mutex>* signalLock) {
     KSigAction* action = &this->process->sigActions[signal];
     if (action->handlerAndSigAction==K_SIG_DFL) {
-        //klog("%x/%x default runSignal %d", this->id, this->process->id, signal);
-        if (signal == K_SIGURG || signal == K_SIGCONT || signal == K_SIGCHLD || signal == K_SIGWINCH) {
-            // ignored by default
-        } else {
+        if (!signalIsIgnoredByDefault(signal)) {
+            // A peer that must exit may be blocked in tgkill on our sigWaitCond.
+            // A fatal signal has been claimed, so we won't register a new wait.
+            if (signalLock) {
+                signalLock->unlock();
+            }
             process->signal(K_SIGKILL);
         }
     } else if (action->handlerAndSigAction != K_SIG_IGN) {

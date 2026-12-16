@@ -3878,7 +3878,9 @@ U32 KProcess::signal(U32 signal) {
     if (signal == K_SIGKILL) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(KSystem::processesCond);
-            if (this->terminated || this->exiting) {
+            // Only the first caller may wait for peers to exit. A second
+            // caller could otherwise wait for the first one in return.
+            if (this->terminated || this->exiting || this->signaled == K_SIGKILL) {
                 return 0;
             }
             this->signaled = K_SIGKILL;

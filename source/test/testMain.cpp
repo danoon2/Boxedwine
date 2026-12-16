@@ -265,6 +265,8 @@ void testFutexTerminationDuringRegistration();
 void testFutexTerminationAtTimeout();
 void testFutexProcessSignalRegistration();
 void testFutexFatalProcessSignal();
+void testFutexFatalProcessSignalTgkill();
+void testFutexRepeatedFatalProcessSignals();
 void testFutexConsecutiveProcessSignals();
 void testFutexProcessSignalTimeout();
 void testFutexProcessSignalWake();
@@ -1408,6 +1410,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexTerminationAtTimeout, "Test terminating futex waiter hands off a wake at timeout across CLONE_VM", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalRegistration, "Test futex process signal during wait registration", TEST_ENTRY_SERIAL},
     {testFutexFatalProcessSignal, "Test fatal process signal with competing futex waiters", TEST_ENTRY_SERIAL},
+    {testFutexFatalProcessSignalTgkill, "Test fatal process signal with concurrent tgkill", TEST_ENTRY_SERIAL},
+    {testFutexRepeatedFatalProcessSignals, "Test repeated fatal process signals in futex waiters", TEST_ENTRY_SERIAL},
     {testFutexConsecutiveProcessSignals, "Test consecutive process signals after a futex wait", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalTimeout, "Test process signal delivery at futex timeout", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalWake, "Test futex wake during process signal frame construction", TEST_ENTRY_SERIAL},
