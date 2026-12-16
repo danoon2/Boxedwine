@@ -821,6 +821,27 @@ U32 Platform::nanoSleep(U64 nano) {
 }
 
 #ifdef BOXEDWINE_MULTI_THREADED
+// std::thread::detach closes the creator's handle. Keep a query handle
+// until the final CPU sample has been included in the process total.
+U64 Platform::openThreadCpuClock() {
+    HANDLE handle = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &handle,
+        THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0);
+    return (U64)handle;
+}
+
+void Platform::readThreadCpuClock(U64 handle, U64& userUs, U64& kernelUs) {
+    FILETIME created, exited, kernel, user;
+    if (GetThreadTimes((HANDLE)handle, &created, &exited, &kernel, &user)) {
+        userUs = (((U64)user.dwHighDateTime << 32) | user.dwLowDateTime) / 10;
+        kernelUs = (((U64)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) / 10;
+    }
+}
+
+void Platform::closeThreadCpuClock(U64 handle) {
+    CloseHandle((HANDLE)handle);
+}
+
 void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
     if (!KSystem::getCpuAffinityCountForApp()) return;
     DWORD_PTR available = 0, systemMask = 0;

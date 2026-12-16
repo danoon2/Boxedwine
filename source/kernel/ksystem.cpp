@@ -257,6 +257,11 @@ U32 KSystem::ugetrlimit(KThread * thread, U32 resource, U32 rlim) {
 #define K_CPUCLOCK_PERTHREAD_MASK 4
 #define K_CPUCLOCK_CLOCK_MASK 3
 
+bool KSystem::isRealtimeClock(U32 clockId) {
+    return clockId == K_CLOCK_REALTIME || clockId == K_CLOCK_REALTIME_COARSE ||
+        clockId == K_CLOCK_REALTIME_ALARM || clockId == K_CLOCK_TAI;
+}
+
 U32 KSystem::getClockMicroseconds(KThread* thread, U32 clockId, U64& microseconds) {
     S32 id = (S32)clockId;
     if (id < 0) {
@@ -267,28 +272,27 @@ U32 KSystem::getClockMicroseconds(KThread* thread, U32 clockId, U64& microsecond
         bool userOnly = kind == K_CPUCLOCK_VIRT;
         U32 pid = (U32)~(id >> 3);
         if (id & K_CPUCLOCK_PERTHREAD_MASK) {
-            KThread* target = pid ? KSystem::getThreadById(pid) : thread;
-            // Linux only lets a thread read the CPU clocks of its own thread group.
-            if (!target || target->process != thread->process) {
+            KCpuTime times;
+            if (!pid || pid == thread->id) {
+                times = thread->getCpuTimes();
+            } else if (!thread->process->getThreadCpuTimes(pid, times)) {
                 return -K_EINVAL;
             }
-            microseconds = target->getThreadUserTime() + (userOnly ? 0 : target->kernelTime);
+            microseconds = times.total(userOnly);
         } else {
             KProcessPtr process = pid ? KSystem::getProcess(pid) : thread->process;
             if (!process) {
                 return -K_EINVAL;
             }
-            microseconds = process->getCpuTime(userOnly);
+            microseconds = process->getCpuTimes().total(userOnly);
         }
         return 0;
     }
-    switch (id) {
-    case K_CLOCK_REALTIME:
-    case K_CLOCK_REALTIME_COARSE:
-    case K_CLOCK_REALTIME_ALARM:
-    case K_CLOCK_TAI: // TAI matches realtime until a TAI offset is set, which Boxedwine never does
+    if (isRealtimeClock(clockId)) {
         microseconds = KSystem::getSystemTimeAsMicroSeconds();
         return 0;
+    }
+    switch (id) {
     case K_CLOCK_MONOTONIC:
     case K_CLOCK_MONOTONIC_RAW:
     case K_CLOCK_MONOTONIC_COARSE:
@@ -297,10 +301,10 @@ U32 KSystem::getClockMicroseconds(KThread* thread, U32 clockId, U64& microsecond
         microseconds = KSystem::getMicroCounter();
         return 0;
     case K_CLOCK_PROCESS_CPUTIME_ID:
-        microseconds = thread->process->getCpuTime(false);
+        microseconds = thread->process->getCpuTimes().total();
         return 0;
     case K_CLOCK_THREAD_CPUTIME_ID:
-        microseconds = thread->getThreadUserTime() + thread->kernelTime;
+        microseconds = thread->getCpuTimes().total();
         return 0;
     default:
         return -K_EINVAL;
@@ -374,7 +378,7 @@ KThread* KSystem::getThreadById(U32 threadId) {
     return result;
 }
 
-U32 KSystem::tgkill(U32 threadGroupId, U32 threadId, U32 signal) {
+U32 KSystem::tgkill(U32 threadGroupId, U32 threadId, U32 signal, U32 eipCount) {
     KThread* result = KSystem::getThreadById(threadId);
 
     if (!result) {
@@ -385,10 +389,10 @@ U32 KSystem::tgkill(U32 threadGroupId, U32 threadId, U32 signal) {
     // starting in Wine 6.23 when closing notepad
     U32 info[K_SIG_INFO_SIZE];
     kSignalInfoFromCaller(info, signal, K_SI_TKILL);
-    return result->signal(signal, signal == 3, info);
+    return result->signal(signal, signal == 3, info, eipCount);
 }
 
-U32 KSystem::sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread) {
+U32 KSystem::sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread, U32 eipCount) {
     if (toThread && (pid <= 0 || tid <= 0)) {
         return -K_EINVAL;
     }
@@ -419,9 +423,9 @@ U32 KSystem::sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 inf
         if (!thread) {
             return -K_ESRCH;
         }
-        return signal ? thread->signal(signal, false, info) : 0;
+        return signal ? thread->signal(signal, false, info, eipCount) : 0;
     }
-    return signal ? process->signal(signal, info) : 0;
+    return signal ? process->signal(signal, info, eipCount) : 0;
 }
 
 /*
@@ -476,7 +480,7 @@ void KSystem::printStacks() {
     }
 }
 
-U32 KSystem::kill(S32 pid, U32 signal) {
+U32 KSystem::kill(S32 pid, U32 signal, U32 eipCount) {
     KProcessPtr process;
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(processesCond);
@@ -493,7 +497,7 @@ U32 KSystem::kill(S32 pid, U32 signal) {
         }
     }
     if (signal!=0) {
-        return process->signal(signal);
+        return process->signal(signal, nullptr, eipCount);
     }
     return 0;
 }
@@ -718,8 +722,9 @@ U32 KSystem::times(KThread* thread, U32 buf) {
     if (buf) {
         KMemory* memory = thread->memory;
 
-        memory->writed(buf, (U32)thread->getThreadUserTime() * 10); // user time
-        memory->writed(buf + 4, (U32)thread->kernelTime * 10); // system time
+        KCpuTime times = thread->getCpuTimes();
+        memory->writed(buf, (U32)times.user * 10); // user time
+        memory->writed(buf + 4, (U32)times.kernel * 10); // system time
         memory->writed(buf + 8, 0); // user time of children
         memory->writed(buf + 12, 0); // system time of children
     }

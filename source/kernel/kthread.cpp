@@ -82,6 +82,11 @@ KThread::~KThread() {
     CPU* cpu = this->cpu;
     this->cpu = nullptr;
     delete cpu;
+#if defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__)
+    if (nativeCpuClock) {
+        Platform::closeThreadCpuClock(nativeCpuClock);
+    }
+#endif
 }
 
 void KThread::cleanup() {
@@ -139,6 +144,7 @@ void KThread::reset() {
     this->inSignal = 0;
     this->inSigMask = 0;
     this->sigsuspendActive = false;
+    clockSleepEipCount = 0;
     this->lastPageFaultAddress = 0;
     memory->threadCleanup(id);
     this->clearFutexes();
@@ -290,7 +296,7 @@ U32 KThread::takePendingSignal(U64 mask, U32* info) {
     return 0;
 }
 
-U32 KThread::signal(U32 signal, bool wait, const U32* info) {
+U32 KThread::signal(U32 signal, bool wait, const U32* info, U32 eipCount) {
     if (signal==0) {
         return 0;
     }
@@ -317,15 +323,23 @@ U32 KThread::signal(U32 signal, bool wait, const U32* info) {
     }
 
     if (signal == K_SIGKILL || signal == K_SIGSTOP || readyForSignal(signal)) {
-        // don't return -K_WAIT, we don't want to re-enter tgkill, instead we will return 0 once the thread wakes up
-
-        // must set CPU state before runSignal since it will be stored
-        if (this==KThread::currentThread()) {
-            this->cpu->reg[0].u32 = 0; 
-            this->cpu->eip.u32+=2;
-        } 
+        // A synchronous self-send saves the completed syscall in the guest
+        // frame. The dispatcher must then leave the handler registers alone.
+        if (this == KThread::currentThread() && eipCount) {
+            if (!signalShouldInterruptWaitingThread(this, signal)) {
+                return 0;
+            }
+            this->cpu->reg[0].u32 = 0;
+            this->cpu->eip.u32 += eipCount;
 #ifdef BOXEDWINE_MULTI_THREADED
-        else {
+            this->runSignal(signal, -1, 0, false, info, &signalLock);
+#else
+            this->runSignal(signal, -1, 0, false, info);
+#endif
+            return -K_CONTINUE;
+        }
+#ifdef BOXEDWINE_MULTI_THREADED
+        if (this != KThread::currentThread()) {
             // :TODO: how to interrupt the thread (the current approache assumes the thread will yield to the signal)
             {
                 bool handled = false;
@@ -336,20 +350,25 @@ U32 KThread::signal(U32 signal, bool wait, const U32* info) {
                     cond = this->waitingCond;
                 }
                 if (cond && signalShouldInterruptWaitingThread(this, signal)) {
-                    BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(cond);
+                    // sigtimedwait uses the mutex already held by signalLock.
+                    std::unique_lock<std::mutex> waitLock;
+                    if (cond != sigWaitCond) {
+                        waitLock = std::unique_lock<std::mutex>(cond->m);
+                    }
                     bool stillWaiting = false;
                     {
                         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->waitingCondSync);
                         stillWaiting = this->waitingCond == cond;
                         if (stillWaiting) {
+                            if (signal != K_SIGQUIT && !queuePendingSignal(signal, info)) {
+                                return -K_EAGAIN;
+                            }
                             this->startSignal = true;
                         }
                     }
                     if (stillWaiting) {
                         if (signal == K_SIGQUIT) {
                             this->runSignal(signal, -1, 0, false, info);
-                        } else {
-                            this->queuePendingSignal(signal, info);
                         }
                         BOXEDWINE_CONDITION_SIGNAL(cond);
                         handled = true;
@@ -365,7 +384,7 @@ U32 KThread::signal(U32 signal, bool wait, const U32* info) {
                     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->waitingCondSync);
                     c = this->waitingCond;
                 }
-                if (c) {
+                if (c && c != sigWaitCond) {
                     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(c);
                     BOXEDWINE_CONDITION_SIGNAL_ALL(c);
                 }
@@ -453,13 +472,21 @@ struct FutexKeyHash {
     }
 };
 
-U64 futexClockUs(KThread* thread, bool realtime) {
+U64 waitClockUs(KThread* thread, bool realtime) {
 #ifdef __TEST
-    if (thread->testFutexClock) {
-        return thread->testFutexClock(realtime);
+    if (thread->testWaitClock) {
+        return thread->testWaitClock(realtime);
     }
 #endif
     return realtime ? KSystem::getSystemTimeAsMicroSeconds() : KSystem::getMicroCounter();
+}
+
+// Relative host waits cannot notice wall-clock jumps. Bound realtime
+// rechecks and keep other waits within the host clock scaling range.
+U32 deadlineWaitMs(U64 remainingUs, bool realtime) {
+    constexpr U64 realtimeRecheckMs = 50;
+    constexpr U64 maxWaitMs = 60 * 60 * 1000;
+    return (U32)std::min((remainingUs - 1) / 1000 + 1, realtime ? realtimeRecheckMs : maxWaitMs);
 }
 
 // One reusable waiter per thread and signal context. It is queued from the moment
@@ -488,16 +515,11 @@ struct FutexWaiter {
     bool inSyscall = false;
 
     U32 nextWaitMs(KThread* thread) const {
-        U64 nowUs = futexClockUs(thread, clockRealtime);
+        U64 nowUs = waitClockUs(thread, clockRealtime);
         if (nowUs >= deadlineUs) {
             return 0;
         }
-        // Relative host waits do not notice wall-clock jumps. Recheck absolute
-        // realtime deadlines frequently, keeping the original deadline on each pass.
-        constexpr U64 realtimeRecheckMs = 50;
-        constexpr U64 maxWaitMs = 60 * 60 * 1000; // Fits host clock scaling (ms * 100).
-        const U64 remainingMs = (deadlineUs - nowUs - 1) / 1000 + 1;
-        return (U32)std::min(remainingMs, clockRealtime ? realtimeRecheckMs : maxWaitMs);
+        return deadlineWaitMs(deadlineUs - nowUs, clockRealtime);
     }
 };
 
@@ -591,7 +613,7 @@ U32 getFutexKey(KMemory* memory, U32 address, bool isPrivate, FutexKey& key) {
 
 // FUTEX_WAIT supplies a duration. FUTEX_WAIT_BITSET supplies an absolute
 // timestamp in the selected clock, which can be beyond the time32 range.
-U32 readFutexTimeout(KMemory* memory, U32 pTime, bool time64, U64& timeoutUs) {
+U32 readGuestTimespecUs(KMemory* memory, U32 pTime, bool time64, U64& timeoutUs) {
     timeoutUs = 0;
     if (!pTime) {
         return 0;
@@ -841,13 +863,13 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             return result;
         }
         U64 timeoutUs;
-        result = readFutexTimeout(memory, pTime, time64, timeoutUs);
+        result = readGuestTimespecUs(memory, pTime, time64, timeoutUs);
         if (result) {
             return result;
         }
         U64 deadlineUs = timeoutUs;
         if (!absolute && timeoutUs) {
-            U64 startUs = futexClockUs(thread, false);
+            U64 startUs = waitClockUs(thread, false);
             deadlineUs = startUs + std::min<U64>(timeoutUs, UINT64_MAX - startUs);
         }
 #ifdef BOXEDWINE_FUTEX_BACKOFF
@@ -2192,7 +2214,7 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
 #ifndef BOXEDWINE_MULTI_THREADED
         bool wasFutex = interruptFutexWait(this, futexResult);
         if (this->waitingCond) {
-            if (!wasFutex && !(action->flags & K_SA_RESTART)) {
+            if (!wasFutex && !clockSleepEipCount && !(action->flags & K_SA_RESTART)) {
                 interrupted = 1;
             }
             this->waitingCond->signalAll();
@@ -2229,6 +2251,11 @@ void KThread::runSignal(U32 signal, U32 trapNo, U32 errorNo, bool fault, const U
                 testBeforeFutexSignalSaveHook();
             }
 #endif
+        }
+        if (clockSleepEipCount) {
+            cpu->reg[0].u32 = interruptClockSleep();
+            cpu->eip.u32 += clockSleepEipCount;
+            clockSleepEipCount = 0;
         }
         if (this->sigsuspendActive) {
             // sigsuspend is never restarted, even for SA_RESTART handlers.
@@ -2464,28 +2491,101 @@ U32 KThread::nanoSleep(U64 nano) {
 
 #define K_TIMER_ABSTIME 1
 
-U32 KThread::clockNanoSleep(U32 clock, U32 flags, U64 nano, U32 addressRemain) {
-    if (flags & ~K_TIMER_ABSTIME) {
-        return -K_EINVAL;
+U32 KThread::interruptClockSleep() {
+    if (clockSleepRemain) {
+        if (!memory->canWrite(clockSleepRemain, clockSleepTime64 ? 16 : 8)) {
+            return -K_EFAULT;
+        }
+        U64 now = KSystem::getMicroCounter();
+        U64 left = now < clockSleepDeadlineUs ? clockSleepDeadlineUs - now : 0;
+        if (clockSleepTime64) {
+            memory->writeq(clockSleepRemain, left / 1000000);
+            memory->writeq(clockSleepRemain + 8, (left % 1000000) * 1000);
+        } else {
+            memory->writed(clockSleepRemain, (U32)(left / 1000000));
+            memory->writed(clockSleepRemain + 4, (U32)(left % 1000000) * 1000);
+        }
     }
-    // Sleeping on a CPU-time clock is not supported (Linux refuses the
-    // calling thread's own clock with EINVAL as well).
-    if ((S32)clock < 0 || clock == 2 || clock == 3) {
-        return -K_EINVAL;
+    return -K_EINTR;
+}
+
+U32 KThread::clockNanoSleep(U32 clock, U32 flags, U32 request, U32 remain, bool time64, U32 eipCount) {
+    if (!clockSleepEipCount) {
+        if ((flags & ~K_TIMER_ABSTIME) || (S32)clock < 0 || clock == 2 || clock == 3) {
+            return -K_EINVAL;
+        }
+        U64 now;
+        U32 error = KSystem::getClockMicroseconds(this, clock, now);
+        if (error) {
+            return error;
+        }
+        if (!request) {
+            return -K_EFAULT;
+        }
+        U64 duration;
+        error = readGuestTimespecUs(memory, request, time64, duration);
+        if (error) {
+            return error;
+        }
+        const bool absolute = flags & K_TIMER_ABSTIME;
+        clockSleepRealtime = absolute && KSystem::isRealtimeClock(clock);
+        clockSleepRemain = absolute ? 0 : remain;
+        clockSleepTime64 = time64;
+        if (!absolute) {
+            now = KSystem::getMicroCounter();
+            duration = now + std::min(duration, UINT64_MAX - now);
+        }
+        clockSleepDeadlineUs = duration;
+        clockSleepEipCount = eipCount;
     }
-    U64 now = 0;
-    U32 result = KSystem::getClockMicroseconds(this, clock, now);
-    if (result) {
-        return result;
-    }
-    if (flags & K_TIMER_ABSTIME) {
-        U64 nowNano = now * 1000;
-        if (nano <= nowNano) {
+
+    for (;;) {
+        // Close the check-to-sleep gap against both tgkill and signalProcess,
+        // just as for a futex wait. Run handlers without holding sleepCond.
+#ifdef BOXEDWINE_MULTI_THREADED
+        std::unique_lock<std::mutex> signalLock(sigWaitCond->m);
+        startSignal = false;
+        if (!clockSleepEipCount) {
+            return -K_CONTINUE; // SIGQUIT already installed its handler
+        }
+#endif
+        if (terminating) {
+            clockSleepEipCount = 0;
+            return -K_EINTR;
+        }
+        if (pendingSignals || process->pendingSignals) {
+#ifdef BOXEDWINE_MULTI_THREADED
+            bool claimed = runSignals(&signalLock);
+#else
+            bool claimed = runSignals();
+#endif
+            if (!clockSleepEipCount || terminating) {
+                clockSleepEipCount = 0;
+                return -K_CONTINUE;
+            }
+            if (claimed) {
+                continue; // ignored signal
+            }
+        }
+        const U64 now = waitClockUs(this, clockSleepRealtime);
+        if (now >= clockSleepDeadlineUs) {
+            clockSleepEipCount = 0;
             return 0;
         }
-        nano -= nowNano;
+        U32 waitMs = deadlineWaitMs(clockSleepDeadlineUs - now, clockSleepRealtime);
+        BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(sleepCond);
+#ifdef BOXEDWINE_MULTI_THREADED
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(waitingCondSync);
+            if (process->pendingSignals & ~(inSignal ? inSigMask : sigMask)) {
+                continue;
+            }
+            waitingCond = sleepCond;
+        }
+        signalLock.unlock();
+#endif
+        BOXEDWINE_CONDITION_WAIT_TIMEOUT(sleepCond, waitMs);
     }
-    return Platform::nanoSleep(nano);
 }
 
 U32 KThread::sleep(U32 ms) {
@@ -2571,109 +2671,69 @@ static void writeSigtimedwaitInfo(KMemory* memory, U32 address, const U32* info)
 
 U32 KThread::sigtimedwait(U32 set, U32 info, U32 timeout, U32 sizeofSet, bool time64) {
     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(sigWaitCond);
-    U64 mask = 0;
-    
-    if (sizeofSet == 8) {
-        mask = memory->readq(set);
-    } else if (sizeofSet == 4) {
-        mask = memory->readd(set);
-    } else {
-        kpanic_fmt("KThread::sigtimedwait unhandled sigSetSize %d", sizeofSet);
+    if (sizeofSet != 8 && sizeofSet != 4) {
+        return -K_EINVAL;
     }
-
-    // SIGKILL and SIGSTOP cannot be waited for.
-    mask &= ~((1ULL << (K_SIGKILL - 1)) | (1ULL << (K_SIGSTOP - 1)));
-    if (info && !memory->canWrite(info, 128)) {
+    if (!memory->canRead(set, sizeofSet) || (info && !memory->canWrite(info, 128))) {
         return -K_EFAULT;
     }
-    // A signal handed over by signal() while this thread waited. In single
-    // threaded builds the wait returns -K_WAIT and the syscall re-enters here.
-    if (this->foundWaitSignal) {
-        U32 signal = (U32)this->foundWaitSignal;
-        this->foundWaitSignal = 0;
-        this->sigWaitMask = 0;
-        if (mask & (1ULL << (signal - 1))) {
-            this->condStartWaitTime = 0;
-            writeSigtimedwaitInfo(memory, info, this->foundWaitSignalInfo);
-            return signal;
-        }
-        // Not wanted by this call: leave it pending instead of losing it.
-        this->queuePendingSignal(signal, this->foundWaitSignalInfo);
+    U64 timeoutUs;
+    U32 error = readGuestTimespecUs(memory, timeout, time64, timeoutUs);
+    if (error) {
+        return error;
     }
-    {
-        U32 signalInfo[K_SIG_INFO_SIZE];
-        U32 signal = this->takePendingSignal(mask, signalInfo);
-        if (signal) {
-            this->condStartWaitTime = 0;
-            writeSigtimedwaitInfo(memory, info, signalInfo);
-            return signal;
-        }
-    }
-    this->sigWaitMask = mask;
-    if (!timeout) {
-        BOXEDWINE_CONDITION_WAIT(sigWaitCond);
-#ifdef BOXEDWINE_MULTI_THREADED
-        if (this->startSignal) {
-            this->startSignal = false;
-            this->sigWaitMask = 0;
-            return -K_CONTINUE;
-        }
-#endif
-    } else {
-        U32 ms = 0;
-        if (time64) {
-            U64 seconds = memory->readq(timeout);
-            U32 nano = memory->readd(timeout + 8);
-            ms = (U32)(seconds * 1000 + nano / 1000000);
-        } else {
-            U32 seconds = memory->readd(timeout);
-            U32 nano = memory->readd(timeout + 4);
-            ms = (U32)(seconds * 1000 + nano / 1000000);
-        }
-        if (ms == 0) {
-            this->sigWaitMask = 0;
-            this->condStartWaitTime = 0;
-            return -K_EAGAIN;
-        }
-        // The timeout runs from the first call. In single threaded builds
-        // the wait returns -K_WAIT and the syscall re-enters here, so wait
-        // only for what is left. A signal handler saves and restores
-        // condStartWaitTime, so a restart after a handler continues too.
-        U32 waitTime = ms;
-        if (!this->condStartWaitTime) {
-            this->condStartWaitTime = KSystem::getMilliesSinceStart();
-        } else {
-            U32 elapsed = KSystem::getMilliesSinceStart() - this->condStartWaitTime;
-            if (elapsed >= ms) {
-                this->sigWaitMask = 0;
-                this->condStartWaitTime = 0;
-                return -K_EAGAIN;
+    U64 mask = sizeofSet == 8 ? memory->readq(set) : memory->readd(set);
+    mask &= ~((1ULL << (K_SIGKILL - 1)) | (1ULL << (K_SIGSTOP - 1)));
+
+    // Publish before the pending check. A process signal queued after that
+    // check will lock sigWaitCond to notify us, even during registration.
+    sigWaitMask = mask;
+    auto finish = [&](U32 result) {
+        sigWaitMask = 0;
+        condStartWaitTime = 0;
+        return result;
+    };
+    for (;;) {
+        if (foundWaitSignal) {
+            U32 signal = (U32)foundWaitSignal;
+            foundWaitSignal = 0;
+            if (mask & (1ULL << (signal - 1))) {
+                writeSigtimedwaitInfo(memory, info, foundWaitSignalInfo);
+                return finish(signal);
             }
-            waitTime = ms - elapsed;
+            queuePendingSignal(signal, foundWaitSignalInfo);
         }
-        BOXEDWINE_CONDITION_WAIT_TIMEOUT(sigWaitCond, waitTime);
+        U32 signalInfo[K_SIG_INFO_SIZE];
+        U32 signal = takePendingSignal(mask, signalInfo);
+        if (signal) {
+            writeSigtimedwaitInfo(memory, info, signalInfo);
+            return finish(signal);
+        }
+        if (terminating) {
+            return finish(-K_EINTR);
+        }
+        if (timeout) {
+            // Single-threaded waits return -K_WAIT and re-enter here.
+            U32 now = KSystem::getMilliesSinceStart();
+            if (!condStartWaitTime) {
+                condStartWaitTime = now;
+            }
+            U64 elapsed = (U64)(now - condStartWaitTime) * 1000;
+            if (elapsed >= timeoutUs) {
+                return finish(-K_EAGAIN);
+            }
+            U32 left = deadlineWaitMs(timeoutUs - elapsed, false);
+            BOXEDWINE_CONDITION_WAIT_TIMEOUT(sigWaitCond, left);
+        } else {
+            BOXEDWINE_CONDITION_WAIT(sigWaitCond);
+        }
 #ifdef BOXEDWINE_MULTI_THREADED
-        if (this->startSignal) {
-            this->startSignal = false;
-            this->sigWaitMask = 0;
-            return -K_CONTINUE;
+        if (startSignal) {
+            startSignal = false;
+            return finish(-K_CONTINUE);
         }
 #endif
-        if (!foundWaitSignal && (KSystem::getMilliesSinceStart() - this->condStartWaitTime) >= ms) {
-            this->sigWaitMask = 0;
-            this->condStartWaitTime = 0;
-            return -K_EAGAIN;
-        }
     }
-    this->sigWaitMask = 0;
-    this->condStartWaitTime = 0;
-    if (foundWaitSignal) {
-        U32 signal = (U32)this->foundWaitSignal;
-        this->foundWaitSignal = 0;
-        writeSigtimedwaitInfo(memory, info, this->foundWaitSignalInfo);
-        return signal;
-    }
-    return -K_EINTR;
 }
 
 U32 KThread::sigsuspend(U32 mask, U32 sigsetSize, U32 eipCount) {
@@ -2749,11 +2809,47 @@ U32 KThread::signalstack(U32 ss, U32 oss) {
     return 0;
 }
 
-U64 KThread::getThreadUserTime() {
 #ifdef BOXEDWINE_MULTI_THREADED
-    return KSystem::getMicroCounter() - threadStartTime - kernelTime;
+#ifdef __EMSCRIPTEN__
+void KThread::beginCpuSlice() {
+    sliceStartUs = KSystem::getMicroCounter();
+}
+
+bool KThread::endCpuSlice() {
+    if (sliceStartUs == UINT64_MAX) {
+        return false;
+    }
+    userTime += KSystem::getMicroCounter() - sliceStartUs;
+    sliceStartUs = UINT64_MAX;
+    return true;
+}
 #else
-    return userTime;
+void KThread::startCpuClock() {
+    // A guest can exist before its host thread starts. Publish only after
+    // taking the baseline, so an unstarted thread contributes zero.
+    U64 handle = Platform::openThreadCpuClock();
+    if (handle) {
+        Platform::readThreadCpuClock(handle, cpuClockBase.user, cpuClockBase.kernel);
+        nativeCpuClock.store(handle, std::memory_order_release);
+    }
+}
+#endif
+#endif
+
+KCpuTime KThread::getCpuTimes() const {
+#ifndef BOXEDWINE_MULTI_THREADED
+    return {userTime, kernelTime};
+#elif defined(__EMSCRIPTEN__)
+    return {userTime.load(), 0};
+#else
+    KCpuTime time;
+    U64 handle = nativeCpuClock.load(std::memory_order_acquire);
+    if (handle) {
+        Platform::readThreadCpuClock(handle, time.user, time.kernel);
+        time.user -= std::min(time.user, cpuClockBase.user);
+        time.kernel -= std::min(time.kernel, cpuClockBase.kernel);
+    }
+    return time;
 #endif
 }
 

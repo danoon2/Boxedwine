@@ -233,29 +233,48 @@ void testSignalsWhileWaiterHoldsOneAreQueued() {
 void testProcessCpuTimeKeepsExitedThreads() {
     TestContext& context = testContext();
     KThread* thread = context.thread;
+    U64 baseline = context.process->getCpuTimes().total();
     KThread* worker = context.process->createThread();
-#ifdef BOXEDWINE_MULTI_THREADED
-    // Multi-threaded user time is wall time since the thread started, less
-    // system time: make the worker 6s old with 1s of system time.
-    worker->threadStartTime -= 6000000;
-    worker->kernelTime = 1000000;
-#else
-    worker->kernelTime = 1000000; // 1s of system time
-    worker->userTime = 5000000;   // 5s of user time
-#endif
     KThread::setCurrentThread(thread);
+    if (worker->getCpuTimes().total() != 0) {
+        testFail("an unstarted thread accrued CPU time");
+    }
+#if defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__)
+    // Bind a new guest to this host thread after the host has already run.
+    worker->startCpuClock();
+    U64 idleStart = worker->getCpuTimes().total();
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    U64 idleEnd = worker->getCpuTimes().total();
+    if (idleEnd - idleStart > 40000) {
+        testFail("a sleeping thread accrued wall time as CPU time");
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (worker->getCpuTimes().total() == idleEnd && std::chrono::steady_clock::now() < deadline) {
+        // Execute until the native clock advances, including on coarse Windows clocks.
+    }
+    if (worker->getCpuTimes().total() <= idleEnd) {
+        testFail("a busy thread accrued no CPU time");
+    }
+#elif defined(BOXEDWINE_MULTI_THREADED)
+    worker->userTime = 6000000;
+#else
+    worker->kernelTime = 1000000;
+    worker->userTime = 5000000;
+#endif
     U64 before = 0;
     expectSignalResult(KSystem::getClockMicroseconds(thread, 2, before), 0, "process CPU time with the worker");
     context.process->deleteThread(worker);
     KThread::setCurrentThread(thread);
     U64 after = 0;
     expectSignalResult(KSystem::getClockMicroseconds(thread, 2, after), 0, "process CPU time after the worker exits");
-    if (after < before) {
-        testFail("process CPU time went backwards when a thread exited: %llu -> %llu", (unsigned long long)before, (unsigned long long)after);
+    if (before <= baseline || after < before) {
+        testFail("process CPU time did not retain work across thread exit");
     }
-    if (after < 6000000) {
-        testFail("process CPU time %llu lost the exited thread's 6s", (unsigned long long)after);
+#if !defined(BOXEDWINE_MULTI_THREADED) || defined(__EMSCRIPTEN__)
+    if (after - baseline != 6000000) {
+        testFail("exited worker should contribute exactly six CPU seconds");
     }
+#endif
 }
 
 void testSigqueueinfo() {
@@ -382,13 +401,297 @@ void testCpuClocks() {
 void testClockNanosleepFlags() {
     TestContext& context = testContext();
     KThread* thread = context.thread;
-    constexpr U32 ABSTIME_FLAG = 1; // TIMER_ABSTIME
-    // An absolute deadline in the past returns at once.
-    expectSignalResult(thread->clockNanoSleep(1, ABSTIME_FLAG, 1000, 0), 0, "TIMER_ABSTIME deadline in the past");
-    expectSignalResult(thread->clockNanoSleep(0, ABSTIME_FLAG, 1000, 0), 0, "TIMER_ABSTIME realtime deadline in the past");
-    expectSignalResult(thread->clockNanoSleep(1, 2, 1000, 0), -K_EINVAL, "unknown clock_nanosleep flag");
-    expectSignalResult(thread->clockNanoSleep(3, 0, 1000, 0), -K_EINVAL, "clock_nanosleep on a CPU clock");
-    expectSignalResult(thread->clockNanoSleep(10, 0, 1000, 0), -K_EINVAL, "clock_nanosleep on an unknown clock");
+    context.memory->writeq(TEST_CLOCK_TIMESPEC, 0);
+    context.memory->writeq(TEST_CLOCK_TIMESPEC + 8, 1000);
+    auto sleep = [&](U32 clock, U32 flags) {
+        return thread->clockNanoSleep(clock, flags, TEST_CLOCK_TIMESPEC, 0, true, 2);
+    };
+    expectSignalResult(sleep(1, 1), 0, "TIMER_ABSTIME deadline in the past");
+    expectSignalResult(sleep(0, 1), 0, "TIMER_ABSTIME realtime deadline in the past");
+    expectSignalResult(sleep(1, 2), -K_EINVAL, "unknown clock_nanosleep flag");
+    expectSignalResult(sleep(3, 0), -K_EINVAL, "clock_nanosleep on a CPU clock");
+    expectSignalResult(sleep(10, 0), -K_EINVAL, "clock_nanosleep on an unknown clock");
+}
+
+namespace {
+
+// Exercise the i386 syscall table and signal frames with an isolated guest.
+struct SignalGuest : ScopedTestProcess {
+    static constexpr U32 handler = TEST_CODE_ADDRESS + 0x100;
+
+    SignalGuest() {
+        for (U32 page : {TEST_STACK_ADDRESS - K_PAGE_SIZE, TEST_HEAP_ADDRESS, TEST_CODE_ADDRESS}) {
+            U32 prot = K_PROT_READ | K_PROT_WRITE;
+            if (page == TEST_CODE_ADDRESS) {
+                prot |= K_PROT_EXEC;
+            }
+            memory->mmap(thread, page, K_PAGE_SIZE, prot, K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+        }
+        memory->writew(TEST_CODE_ADDRESS, 0x80cd);
+        memory->writeb(TEST_CODE_ADDRESS + 2, 0xc3);
+        memory->writeb(handler, 0xc3);
+        thread->cpu->reg[4].u32 = TEST_STACK_ADDRESS;
+        process->sigActions[K_SIGUSR1].handlerAndSigAction = handler;
+        process->sigActions[K_SIGUSR1].flags = K_SA_SIGINFO | K_SA_RESTART;
+    }
+
+    U32 call(U32 number, U32 a, U32 b, U32 c, U32 d) {
+        CPU* cpu = thread->cpu;
+        cpu->eip.u32 = TEST_CODE_ADDRESS;
+        EAX = number;
+        EBX = a;
+        ECX = b;
+        EDX = c;
+        ESI = d;
+        ksyscall(cpu, 2);
+        return EAX;
+    }
+
+    void checkReturn(S32 result) {
+        CPU* cpu = thread->cpu;
+        expectSignalResult(cpu->eip.u32, handler, "handler entry");
+        expectSignalResult(EAX, K_SIGUSR1, "handler signal");
+        if (!thread->inSignal) {
+            testFail("the signal handler was not installed");
+            return;
+        }
+        expectSignalResult(cpu->pop32(), SIG_RETURN_ADDRESS, "signal return address");
+        onExitSignal(cpu, nullptr);
+        cpu->nextOp = nullptr;
+        expectSignalResult(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "resume after int 0x80");
+        expectSignalResult(EAX, result, "result restored after sigreturn");
+    }
+
+    void timespec(U64 us, bool time64) {
+        if (time64) {
+            memory->writeq(TEST_SIG_TIMEOUT, us / 1000000);
+            memory->writeq(TEST_SIG_TIMEOUT + 8, us % 1000000 * 1000);
+        } else {
+            memory->writed(TEST_SIG_TIMEOUT, (U32)(us / 1000000));
+            memory->writed(TEST_SIG_TIMEOUT + 4, (U32)(us % 1000000 * 1000));
+        }
+    }
+};
+
+#ifdef BOXEDWINE_MULTI_THREADED
+bool registeredWait(KThread* thread) {
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < until) {
+        {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
+            if (thread->waitingCond) {
+                return true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+#endif
+
+} // namespace
+
+void testQueuedSelfSignalSyscalls() {
+    for (bool toThread : {false, true}) {
+        for (bool ignored : {false, true}) {
+            SignalGuest guest;
+            guest.memory->writed(TEST_SIG_QUEUED + 8, K_SI_QUEUE);
+            guest.memory->writed(TEST_SIG_QUEUED + 20, 0x321);
+            if (ignored) {
+                guest.process->sigActions[K_SIGUSR1].handlerAndSigAction = K_SIG_IGN;
+            }
+            if (toThread) {
+                guest.call(335, guest.process->id, guest.thread->id, K_SIGUSR1, TEST_SIG_QUEUED);
+            } else {
+                guest.call(178, guest.process->id, K_SIGUSR1, TEST_SIG_QUEUED, 0);
+            }
+            CPU* cpu = guest.thread->cpu;
+            if (ignored) {
+                expectSignalResult(EAX, 0, "ignored self-send result");
+                expectSignalResult(cpu->eip.u32, TEST_CODE_ADDRESS + 2, "ignored self-send resume EIP");
+            } else {
+                if (guest.thread->inSignal) {
+                    expectSignalResult(guest.memory->readd(ECX + 20), 0x321, "self-send siginfo");
+                }
+                guest.checkReturn(0);
+            }
+        }
+    }
+}
+
+#ifdef BOXEDWINE_MULTI_THREADED
+void testFullSignalQueueWhileWaiting() {
+    SignalGuest guest;
+    KThread* target = guest.process->createThread();
+    KThread::setCurrentThread(guest.thread);
+    U32 info[K_SIG_INFO_SIZE] = {};
+    info[2] = K_SI_QUEUE;
+    for (U32 i = 0; i < K_MAX_QUEUED_SIGNALS; ++i) {
+        if (!target->queuePendingSignal(TEST_SIG_RT, info)) {
+            testFail("signal queue filled prematurely");
+            break;
+        }
+    }
+    guest.memory->writed(TEST_SIG_QUEUED + 8, K_SI_QUEUE);
+    target->waitingCond = std::make_shared<BoxedWineCondition>(B("full signal queue"));
+    expectSignalResult(guest.call(335, guest.process->id, target->id, TEST_SIG_RT, TEST_SIG_QUEUED),
+        -K_EAGAIN, "full queue on a waiting thread");
+    expectSignalResult(target->startSignal, 0, "queue overflow must not interrupt a wait");
+    target->waitingCond = nullptr;
+    expectSignalResult(target->takePendingSignal(signalBit(TEST_SIG_RT), info), TEST_SIG_RT, "release one slot");
+    expectSignalResult(guest.call(335, guest.process->id, target->id, TEST_SIG_RT, TEST_SIG_QUEUED),
+        0, "enqueue after freeing a slot");
+    expectSignalResult(target->pendingSignalQueue.count(TEST_SIG_RT), K_MAX_QUEUED_SIGNALS, "queue size");
+    guest.process->deleteThread(target);
+}
+#endif
+
+void testSigtimedwaitSyscalls() {
+    for (bool time64 : {false, true}) {
+        SignalGuest guest;
+        KThread* thread = guest.thread;
+        thread->sigMask = signalBit(K_SIGCHLD);
+        if (time64) {
+            guest.process->sigActions[K_SIGCHLD].handlerAndSigAction = K_SIG_IGN;
+        }
+        guest.memory->writeq(TEST_SIG_SET, thread->sigMask);
+        auto wait = [&]() {
+            return guest.call(time64 ? 421 : 177, TEST_SIG_SET, TEST_SIG_INFO, TEST_SIG_TIMEOUT, 8);
+        };
+        guest.timespec(0, time64);
+        expectSignalResult(wait(), -K_EAGAIN, "empty sigtimedwait through syscall table");
+        guest.timespec(2000000, time64);
+#ifdef BOXEDWINE_MULTI_THREADED
+        std::thread sender([&]() {
+            if (registeredWait(thread)) {
+                guest.process->signalCHLD(K_CLD_EXITED, 123, 4, 7);
+            }
+        });
+        U32 result = wait();
+        sender.join();
+#else
+        wait();
+        if (!thread->waitingCond) {
+            testFail("sigtimedwait did not register a waiter");
+            return;
+        }
+        guest.process->signalCHLD(K_CLD_EXITED, 123, 4, 7);
+        if (thread->waitingCond) {
+            testFail("SIGCHLD left sigtimedwait asleep");
+            return;
+        }
+        U32 result = wait();
+#endif
+        expectSignalResult(result, K_SIGCHLD, "blocked child signal wakes sigtimedwait");
+        expectSignalResult(guest.memory->readd(TEST_SIG_INFO + 12), 123, "waited child pid");
+        expectSignalResult(guest.memory->readd(TEST_SIG_INFO + 20), 7, "waited child status");
+        guest.timespec(0, time64);
+        expectSignalResult(wait(), -K_EAGAIN, "child notification consumed once");
+    }
+}
+
+void testSignalfdSelectsLayoutByCode() {
+    SignalGuest guest;
+    guest.thread->sigMask = signalBit(K_SIGIO) | signalBit(K_SIGCHLD);
+    KSignal fd;
+    fd.mask = guest.thread->sigMask;
+    U32 record[32] = {};
+    for (U32 sig : {K_SIGIO, K_SIGCHLD}) {
+        guest.memory->writed(TEST_SIG_QUEUED + 8, K_SI_QUEUE);
+        guest.memory->writed(TEST_SIG_QUEUED + 12, guest.process->id);
+        guest.memory->writed(TEST_SIG_QUEUED + 16, 34);
+        guest.memory->writed(TEST_SIG_QUEUED + 20, 257);
+        expectSignalResult(guest.call(178, guest.process->id, sig, TEST_SIG_QUEUED, 0), 0, "queue user signal");
+        expectSignalResult(fd.readNative((U8*)record, sizeof(record)), 128, "read queued signal");
+        expectSignalResult(record[3], guest.process->id, "queued ssi_pid");
+        expectSignalResult(record[4], 34, "queued ssi_uid");
+        expectSignalResult(record[11], 257, "queued ssi_int");
+        expectSignalResult(record[12], 257, "queued ssi_ptr");
+        expectSignalResult(record[5] | record[7] | record[10], 0, "no poll or child fields");
+    }
+    guest.process->signalIO(K_POLL_IN, 11, 12);
+    expectSignalResult(fd.readNative((U8*)record, sizeof(record)), 128, "read kernel poll event");
+    expectSignalResult(record[5], 12, "kernel ssi_fd");
+    expectSignalResult(record[7], 11, "kernel ssi_band");
+    guest.process->signalCHLD(K_CLD_EXITED, 123, 4, 7);
+    expectSignalResult(fd.readNative((U8*)record, sizeof(record)), 128, "read kernel child event");
+    expectSignalResult(record[10], 7, "kernel ssi_status");
+}
+
+void testClockSleepSignalFrame() {
+    for (bool time64 : {false, true}) {
+        for (bool absolute : {false, true}) {
+            SignalGuest guest;
+            KThread* thread = guest.thread;
+            U64 start = KSystem::getMicroCounter();
+            guest.timespec((absolute ? start : 0) + 2000000, time64);
+            guest.memory->writeq(TEST_CLOCK_TIMESPEC, 0x12345678);
+            auto interrupt = [&]() {
+                if (time64) {
+                    thread->signal(K_SIGUSR1, false);
+                } else {
+                    guest.process->signalProcess(K_SIGUSR1);
+                }
+            };
+#ifdef BOXEDWINE_MULTI_THREADED
+            std::thread sender([&]() {
+                if (registeredWait(thread)) {
+                    interrupt();
+                }
+            });
+#endif
+            guest.call(time64 ? 407 : 267, 1, absolute ? 1 : 0, TEST_SIG_TIMEOUT, TEST_CLOCK_TIMESPEC);
+#ifdef BOXEDWINE_MULTI_THREADED
+            sender.join();
+#else
+            if (!thread->waitingCond) {
+                testFail("clock_nanosleep did not yield");
+                return;
+            }
+            interrupt();
+#endif
+            guest.checkReturn(-K_EINTR);
+            if (absolute) {
+                expectSignalResult(guest.memory->readd(TEST_CLOCK_TIMESPEC), 0x12345678, "absolute sleep preserves remain");
+            } else {
+                U32 seconds = guest.memory->readd(TEST_CLOCK_TIMESPEC);
+                U32 nanos = guest.memory->readd(TEST_CLOCK_TIMESPEC + (time64 ? 8 : 4));
+                if (seconds >= 2 || nanos >= 1000000000 || (!seconds && !nanos)) {
+                    testFail("invalid relative sleep remainder");
+                }
+            }
+        }
+    }
+}
+
+void testClockSleepRealtimeAdjustment() {
+    SignalGuest guest;
+    guest.timespec(30000000, true);
+    // Move past the absolute deadline during the first relative host wait.
+    U32 reads = 0;
+    guest.thread->testWaitClock = [&](bool realtime) -> U64 {
+        if (!realtime) {
+            testFail("absolute realtime sleep read a monotonic clock");
+        }
+        return reads++ ? 90000000 : 1000000;
+    };
+    auto start = std::chrono::steady_clock::now();
+    U32 result = guest.call(407, 0, 1, TEST_SIG_TIMEOUT, 0);
+#ifndef BOXEDWINE_MULTI_THREADED
+    if (!guest.thread->waitingCond) {
+        testFail("realtime sleep did not yield");
+        return;
+    }
+    if (guest.thread->condTimer.remainingMs(KSystem::getMilliesSinceStart()) > 50) {
+        testFail("realtime sleep failed to bound the next recheck");
+    }
+    guest.thread->waitingCond->signalAll();
+    result = guest.call(407, 0, 1, TEST_SIG_TIMEOUT, 0);
+#endif
+    expectSignalResult(result, 0, "clock jump completed realtime sleep");
+    if (reads < 2 || std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+        testFail("realtime deadline was not rechecked promptly");
+    }
 }
 
 #endif

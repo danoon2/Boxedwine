@@ -132,17 +132,18 @@ static void writeSignal(U8* buffer, const U32* info) {
     b[19] = 0;
     b[20] = 0; // ssi_addr_lsb; /* Least significant bit of address (SIGBUS; since Linux 2.6.37)
 
-    if (signal == K_SIGCHLD) {
+    // The siginfo union is selected by the sender's code. sigqueue may
+    // send SIGCHLD or SIGIO without a child status or a poll event.
+    if (code < 0 && code != K_SI_TKILL) {
+        b[11] = info[5];
+        b[12] = info[5];
+    } else if (code > 0 && code != K_SI_KERNEL && signal == K_SIGCHLD) {
         b[10] = info[5];
-    } else if (signal == K_SIGIO) {
+    } else if (code > 0 && code != K_SI_KERNEL && signal == K_SIGIO) {
         b[3] = 0;
         b[4] = 0;
         b[5] = info[4];
         b[7] = info[3];
-    } else if (code < 0) {
-        // sigqueue() and other user-generated signals carry si_value.
-        b[11] = info[5];
-        b[12] = info[5];
     }
 }
 

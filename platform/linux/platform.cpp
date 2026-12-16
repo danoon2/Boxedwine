@@ -30,6 +30,8 @@
 #include UNISTD
 #include <utime.h>
 #include <thread>
+#include <pthread.h>
+#include <time.h>
 #ifdef __MACH__
 #include <mach/mach.h>
 #include <mach/processor_info.h>
@@ -201,6 +203,49 @@ U32 Platform::getCpuCount() {
     return 1;
 #endif
 }
+
+#if defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__)
+U64 Platform::openThreadCpuClock() {
+#ifdef __MACH__
+    return mach_thread_self();
+#else
+    clockid_t id;
+    return pthread_getcpuclockid(pthread_self(), &id) == 0 ? (U64)id : 0;
+#endif
+}
+
+void Platform::readThreadCpuClock(U64 handle, U64& userUs, U64& kernelUs) {
+#ifdef __MACH__
+    thread_basic_info_data_t info = {};
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info((thread_t)handle, THREAD_BASIC_INFO, (thread_info_t)&info, &count) == KERN_SUCCESS) {
+        userUs = (U64)info.user_time.seconds * 1000000 + info.user_time.microseconds;
+        kernelUs = (U64)info.system_time.seconds * 1000000 + info.system_time.microseconds;
+    }
+#else
+    timespec ts;
+    if (clock_gettime((clockid_t)handle, &ts) == 0) {
+        U64 total = (U64)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+        userUs = total;
+#ifdef __linux__
+        // Change the Linux per-thread clock kind from SCHED to VIRT.
+        if (clock_gettime(((clockid_t)handle & ~3) | 1, &ts) == 0) {
+            userUs = std::min(total, (U64)ts.tv_sec * 1000000 + ts.tv_nsec / 1000);
+            kernelUs = total - userUs;
+        }
+#endif
+    }
+#endif
+}
+
+void Platform::closeThreadCpuClock(U64 handle) {
+#ifdef __MACH__
+    mach_port_deallocate(mach_task_self(), (mach_port_t)handle);
+#else
+    (void)handle;
+#endif
+}
+#endif
 
 U32 Platform::nanoSleep(U64 nano) {
     struct timespec req, rem;

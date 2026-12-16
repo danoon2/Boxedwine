@@ -111,6 +111,7 @@ struct BrowserThreadState {
 static void platformThreadBrowserTick(void* arg) {
     BrowserThreadState* state = static_cast<BrowserThreadState*>(arg);
     CPU* cpu = state->cpu;
+    cpu->thread->beginCpuSlice();
     while (true) {
         try {
             platformThreadRun(cpu);
@@ -125,6 +126,7 @@ static void platformThreadBrowserTick(void* arg) {
             }
         }
     }
+    cpu->thread->endCpuSlice();
 #ifdef __TEST
     if (cpu->nextOp && cpu->nextOp->inst == TestEnd) {
         delete state;
@@ -163,6 +165,9 @@ static void platformThread(CPU* cpu) {
     ensureArmV8HardwareTSOForThread();
 #endif
     KThread::setCurrentThread(cpu->thread);
+#ifndef __EMSCRIPTEN__
+    cpu->thread->startCpuClock();
+#endif
     KProcessPtr process = KSystem::getProcess(cpu->thread->process->id);
 
     cpu->nextOp = cpu->getNextOp();

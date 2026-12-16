@@ -60,6 +60,17 @@ public:
 
 typedef std::shared_ptr<KThreadGlContext> KThreadGlContextPtr;
 
+// Guest CPU usage in microseconds. Read both fields from the same sample.
+struct KCpuTime {
+    U64 user = 0;
+    U64 kernel = 0;
+    U64 total(bool userOnly = false) const { return user + (userOnly ? 0 : kernel); }
+    void add(KCpuTime other) {
+        user += other.user;
+        kernel += other.kernel;
+    }
+};
+
 class KThread {
 public:
     KThread(U32 id, const KProcessPtr& process);
@@ -74,7 +85,7 @@ public:
     struct user_desc* getLDT(U32 index);
     bool isLdtEmpty(struct user_desc* desc);
     // info is the siginfo to deliver; nullptr means SI_USER from the calling thread.
-    U32 signal(U32 signal, bool wait, const U32* info = nullptr);
+    U32 signal(U32 signal, bool wait, const U32* info = nullptr, U32 eipCount = 0);
     // Returns false when a real-time signal could not be queued. A null info
     // means SI_USER from the calling thread.
     bool queuePendingSignal(U32 signal, const U32* info = nullptr);
@@ -121,7 +132,8 @@ public:
     U32 sigtimedwait(U32 set, U32 info, U32 timeout, U32 sizeofSet, bool time64);
     U32 sleep(U32 ms);
     U32 nanoSleep(U64 nano);
-    U32 clockNanoSleep(U32 clock, U32 flags, U64 nano, U32 addressRemain);
+    U32 clockNanoSleep(U32 clock, U32 flags, U32 request, U32 remain, bool time64, U32 eipCount);
+    bool waitingForClockSleep() const { return waitingCond == sleepCond && clockSleepEipCount != 0; }
 
     U32 id = 0;
     U64 sigMask = 0;
@@ -136,9 +148,21 @@ public:
 #ifdef BOXEDWINE_MULTI_THREADED
     bool exited = false;	
     bool startSignal = false;    
-    U64 threadStartTime = 0;
+#ifdef __EMSCRIPTEN__
+    // Browser workers have no native per-thread CPU clock. Count guest
+    // execution between dispatches, excluding waits and browser yields.
+    void beginCpuSlice();
+    bool endCpuSlice();
+    std::atomic<U64> userTime{0};
+    U64 sliceStartUs = UINT64_MAX;
 #else
-    U64 userTime = 0;    
+    void startCpuClock();
+    std::atomic<U64> nativeCpuClock{0};
+    KCpuTime cpuClockBase;
+#endif
+#else
+    U64 userTime = 0;
+    U64 kernelTime = 0;
 #endif
     std::atomic<bool> terminating{false};
     U32 clear_child_tid = 0;
@@ -151,13 +175,11 @@ public:
     U32 ptraceTracerProcessId = 0;
     BOXEDWINE_CONDITION ptraceCond;
 
-    U64 getThreadUserTime();
-
-    U64 kernelTime = 0;
+    KCpuTime getCpuTimes() const;
     U32 inSysCall = 0;
     BOXEDWINE_CONDITION waitingForSignalToEndCond;
     BOXEDWINE_CONDITION sigWaitCond;
-    U64 sigWaitMask = 0;
+    std::atomic<U64> sigWaitMask{0};
     U64 foundWaitSignal = 0;
     U32 foundWaitSignalInfo[K_SIG_INFO_SIZE] = {};
 
@@ -217,7 +239,7 @@ public:
     BOXEDWINE_CONDITION waitingCond = nullptr;    
     BOXEDWINE_CONDITION pollCond;
 #ifdef __TEST
-    std::function<U64(bool realtime)> testFutexClock;
+    std::function<U64(bool realtime)> testWaitClock;
 #endif
 #ifdef BOXEDWINE_MULTI_THREADED
     BOXEDWINE_MUTEX waitingCondSync;
@@ -254,6 +276,14 @@ private:
     U32 futexSignalContext = 0;
     U32 futexReturnEip = 0;
 #endif
+
+    // A caught signal completes clock_nanosleep with EINTR even with SA_RESTART.
+    U32 clockSleepEipCount = 0;
+    U64 clockSleepDeadlineUs = 0;
+    U32 clockSleepRemain = 0;
+    bool clockSleepTime64 = false;
+    bool clockSleepRealtime = false;
+    U32 interruptClockSleep();
 
     U32 robustList = 0;
 

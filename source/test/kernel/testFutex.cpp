@@ -409,7 +409,7 @@ void testFutexConditionCacheOnExec() {
     KThread* thread = fixture.thread;
     KMemory* memory = fixture.memory;
     // Advance 1 ms per clock read so each 2 ms timeout reaches the host wait.
-    thread->testFutexClock = [ms = 0ULL](bool) mutable { return ms++ * 1000; };
+    thread->testWaitClock = [ms = 0ULL](bool) mutable { return ms++ * 1000; };
     for (int cycle = 0; cycle < 2; ++cycle) {
         memory->mmap(thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
             K_MAP_FIXED | K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0);
@@ -809,7 +809,7 @@ static void checkLongFutexTimeout(U32 op, bool time64, U64 durationMs) {
         context.memory->writed(TEST_FUTEX_TIMESPEC + 4, nanos);
     }
     auto wait = [&](KThread* thread) {
-        thread->testFutexClock = clock;
+        thread->testWaitClock = clock;
         return thread->futex(TEST_FUTEX_ADDRESS, op | TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE,
             TEST_FUTEX_TIMESPEC, 0, 0xffffffff, time64);
     };
@@ -869,7 +869,7 @@ void testFutexRealtimeDeadlineFollowsClockChanges() {
         std::atomic<U32> wallSeconds{120};
         std::atomic<bool> sawRollback{false};
         auto wait = [&](KThread* thread) {
-            thread->testFutexClock = [&](bool realtime) -> U64 {
+            thread->testWaitClock = [&](bool realtime) -> U64 {
                 const U32 now = realtime ? wallSeconds.load() : 0;
                 if (now == 60) {
                     sawRollback = true;
@@ -1118,7 +1118,7 @@ void testFutexTerminationAtTimeout() {
             };
 
             U64 nowUs = 0;
-            thread->testFutexClock = [&](bool) { return nowUs; };
+            thread->testWaitClock = [&](bool) { return nowUs; };
             thread->testBeforeFutexWaitRegistrationHook = [&]() {
                 // Queue the parent behind the child, then expire the child's deadline.
                 ChangeThread current(parent.thread);

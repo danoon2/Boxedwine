@@ -249,7 +249,7 @@ public:
     void signalALRM();
     void printStack();
     // info is the siginfo to deliver; nullptr means SI_USER from the calling thread.
-    U32 signal(U32 signal, const U32* info = nullptr);
+    U32 signal(U32 signal, const U32* info = nullptr, U32 eipCount = 0);
     void signalFd(KThread* thread, U32 signal);
     bool isSystemProcess() {return this->systemProcess;}
 
@@ -295,8 +295,8 @@ public:
     U32 getcwd(U32 buffer, U32 size);
     U32 getdents(FD fildes, U32 dirp, U32 count, bool is64);
     U32 getrusuage(KThread* thread, U32 who, U32 usage);
-    // CPU time of the live threads, in microseconds, with or without system time.
-    U64 getCpuTime(bool userOnly);
+    KCpuTime getCpuTimes();
+    bool getThreadCpuTimes(U32 tid, KCpuTime& times);
     U32 ioctl(KThread* thread, FD fildes, U32 request);
     U32 link(BString from, BString to);
     S64 llseek(FD fildes, S64 offset, U32 whence);
@@ -473,10 +473,9 @@ private:
     // CPU time of threads that have left this process, in microseconds;
     // guarded by threadsMutex. Process CPU clocks and getrusage add these
     // so that they do not go backwards when a thread exits.
-    U64 exitedThreadsUserTime = 0;
-    U64 exitedThreadsKernelTime = 0;
+    KCpuTime exitedThreadsTime;
 #ifdef BOXEDWINE_MULTI_THREADED
-    void wakeSigsuspendWaiters();
+    void wakeProcessSignalWaiters(U64 signalBit);
 #endif
 
     BOXEDWINE_MUTEX heapMutex;

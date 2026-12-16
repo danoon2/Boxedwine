@@ -628,7 +628,7 @@ static U32 syscall_sync(CPU* cpu, U32 eipCount) {
 
 static U32 syscall_kill(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SIGNAL|SYSCALL_PROCESS, cpu, "kill: pid=%d signal=%d", ARG1, ARG2);
-    U32 result = KSystem::kill(ARG1, ARG2);
+    U32 result = KSystem::kill(ARG1, ARG2, eipCount);
     SYS_LOG(SYSCALL_SIGNAL|SYSCALL_PROCESS, cpu, " result=%d(0x%X) IGNOREDED\n", result, result);
     return result;
 }
@@ -1220,17 +1220,13 @@ static U32 syscall_sched_get_priority_min(CPU* cpu, U32 eipCount) {
 }
 
 static U32 syscall_clock_nanosleep(CPU* cpu, U32 eipCount) {
-    SYS_LOG1(SYSCALL_THREAD, cpu, "clock_nanosleep: clock=%d flags=%x req=%X(%d.%.09d sec) remaining=%X", ARG1, ARG2, ARG3, cpu->memory->readd(ARG3), cpu->memory->readd(ARG3 + 4), ARG4);
-    U32 result = cpu->thread->clockNanoSleep(ARG1, ARG2, ((U64)cpu->memory->readd(ARG3)) * 1000000000l + cpu->memory->readd(ARG3 + 4), ARG4);
-    SYS_LOG(SYSCALL_THREAD, cpu, " result=%d(0x%X)\n", result, result);
-    return result;
+    SYS_LOG1(SYSCALL_THREAD, cpu, "clock_nanosleep: clock=%d flags=%x req=%X remaining=%X", ARG1, ARG2, ARG3, ARG4);
+    return cpu->thread->clockNanoSleep(ARG1, ARG2, ARG3, ARG4, false, eipCount);
 }
 
 static U32 syscall_clock_nanosleep_time64(CPU* cpu, U32 eipCount) {
-    SYS_LOG1(SYSCALL_THREAD, cpu, "clock_nanosleep_time64: clock=%d flags=%x req=%X(%d.%.09d sec) remaining=%X", ARG1, ARG2, ARG3, cpu->memory->readd(ARG3), cpu->memory->readd(ARG3 + 4), ARG4);
-    U32 result = cpu->thread->clockNanoSleep(ARG1, ARG2, ((U64)cpu->memory->readq(ARG3)) * 1000000000l + cpu->memory->readd(ARG3 + 8), ARG4);
-    SYS_LOG(SYSCALL_THREAD, cpu, " result=%d(0x%X)\n", result, result);
-    return result;
+    SYS_LOG1(SYSCALL_THREAD, cpu, "clock_nanosleep_time64: clock=%d flags=%x req=%X remaining=%X", ARG1, ARG2, ARG3, ARG4);
+    return cpu->thread->clockNanoSleep(ARG1, ARG2, ARG3, ARG4, true, eipCount);
 }
 
 static U32 syscall_nanosleep(CPU* cpu, U32 eipCount) {
@@ -1848,21 +1844,21 @@ static U32 syscall_fstatfs64(CPU* cpu, U32 eipCount) {
 
 static U32 syscall_rt_sigqueueinfo(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SIGNAL, cpu, "rt_sigqueueinfo: pid=%d signal=%d info=%X", ARG1, ARG2, ARG3);
-    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, 0, ARG2, ARG3, false);
+    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, 0, ARG2, ARG3, false, eipCount);
     SYS_LOG(SYSCALL_SIGNAL, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
 
 static U32 syscall_rt_tgsigqueueinfo(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SIGNAL, cpu, "rt_tgsigqueueinfo: tgid=%d tid=%d signal=%d info=%X", ARG1, ARG2, ARG3, ARG4);
-    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, (S32)ARG2, ARG3, ARG4, true);
+    U32 result = KSystem::sigqueueinfo(cpu->thread, (S32)ARG1, (S32)ARG2, ARG3, ARG4, true, eipCount);
     SYS_LOG(SYSCALL_SIGNAL, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
 
 static U32 syscall_tgkill(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SIGNAL, cpu, "tgkill: threadGroupId=%d threadId=%d signal=%d", ARG1, ARG2, ARG3);
-    U32 result = KSystem::tgkill(ARG1, ARG2, ARG3);
+    U32 result = KSystem::tgkill(ARG1, ARG2, ARG3, eipCount);
     SYS_LOG(SYSCALL_SIGNAL, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
@@ -2247,6 +2243,10 @@ U32 syscall_shutdown(CPU* cpu, U32 eipCount) {
     return result;
 }
 
+static U32 syscall_rt_sigtimedwait(CPU* cpu, U32 eipCount) {
+    return cpu->thread->sigtimedwait(ARG1, ARG2, ARG3, ARG4, false);
+}
+
 U32 syscall_sigtimedwait_time64(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SOCKET, cpu, "sigtimedwait set=%x info=%x timeout=%x sizeofSet=%d", ARG1, ARG2, ARG3, ARG4);
     U32 result = cpu->thread->sigtimedwait(ARG1, ARG2, ARG3, ARG4, true);
@@ -2432,7 +2432,7 @@ static const SyscallFunc syscallFunc[] = {
     syscall_rt_sigaction,// 174 __NR_rt_sigaction
     syscall_rt_sigprocmask, // 175 __NR_rt_sigprocmask
     nullptr,                  // 176
-    nullptr,                  // 177
+    syscall_rt_sigtimedwait, // 177 __NR_rt_sigtimedwait
     syscall_rt_sigqueueinfo, // 178 __NR_rt_sigqueueinfo
     syscall_rt_sigsuspend, // 179 __NR_rt_sigsuspend
     syscall_pread64,    // 180 __NR_pread64
@@ -2702,7 +2702,6 @@ extern S32 contextTime; // about the # instruction per 10 ms
 #endif
 void ksyscall(CPU* cpu, U32 eipCount) {
     U32 result = -K_ENOSYS;
-    U64 startTime = KSystem::getMicroCounter();
 #ifdef BOXEDWINE_MULTI_THREADED 
     U32 syscallNo = EAX;
 #endif
@@ -2726,12 +2725,18 @@ void ksyscall(CPU* cpu, U32 eipCount) {
     } else {
 #ifndef BOXEDWINE_MULTI_THREADED
         U64 startTime = KSystem::getMicroCounter();
+#elif defined(__EMSCRIPTEN__)
+        const bool resumeSlice = cpu->thread->endCpuSlice();
 #endif
         result = syscallFunc[EAX](cpu, eipCount);
 #ifndef BOXEDWINE_MULTI_THREADED
         U64 diff = KSystem::getMicroCounter()-startTime;
         sysCallTime+=diff;  
         cpu->blockInstructionCount+=(U32)(contextTime*diff/10000);
+#elif defined(__EMSCRIPTEN__)
+        if (resumeSlice) {
+            cpu->thread->beginCpuSlice();
+        }
 #endif
     }    
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -2750,6 +2755,5 @@ void ksyscall(CPU* cpu, U32 eipCount) {
         EAX = result;
         cpu->eip.u32+=eipCount;
     }
-    cpu->thread->kernelTime += KSystem::getMicroCounter() - startTime;
 }
 

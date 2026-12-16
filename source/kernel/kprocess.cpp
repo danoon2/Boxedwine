@@ -539,8 +539,7 @@ void KProcess::removeThread(KThread* thread) {
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
         if (this->threads[thread->id] == thread) {
-            this->exitedThreadsUserTime += thread->getThreadUserTime();
-            this->exitedThreadsKernelTime += thread->kernelTime;
+            exitedThreadsTime.add(thread->getCpuTimes());
             this->threads.remove(thread->id);
         }
     }
@@ -584,10 +583,7 @@ void KProcess::deleteThread(KThread* thread) {
                 BOXEDWINE_CONDITION_SIGNAL_ALL(this->exitOrExecCond);
             }
             if (parent && parent->getThreadCount()) {
-                if (parent->sigActions[K_SIGCHLD].handlerAndSigAction != K_SIG_DFL &&
-                        parent->sigActions[K_SIGCHLD].handlerAndSigAction != K_SIG_IGN) {
-                    parent->signalCHLD(K_CLD_KILLED, this->id, this->userId, K_SIGKILL);
-                }
+                parent->signalCHLD(K_CLD_KILLED, this->id, this->userId, K_SIGKILL);
             } else {
                 KSystem::eraseProcess(this->id);
             }
@@ -1579,7 +1575,7 @@ void KProcess::setTestBeforeSigsuspendWakeSnapshotHook(const std::function<void(
 #endif
 
 #ifdef BOXEDWINE_MULTI_THREADED
-void KProcess::wakeSigsuspendWaiters() {
+void KProcess::wakeProcessSignalWaiters(U64 signalBit) {
     std::vector<BOXEDWINE_CONDITION> conditions;
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
@@ -1590,6 +1586,9 @@ void KProcess::wakeSigsuspendWaiters() {
             }
 #endif
             conditions.push_back(entry.value->waitingForSignalToEndCond);
+            if (entry.value->sigWaitMask & signalBit) {
+                conditions.push_back(entry.value->sigWaitCond);
+            }
         }
     }
     // The process signal may have been queued just as a thread unmasked it.
@@ -1616,33 +1615,39 @@ void KProcess::signalProcess(U32 signal, const U32* info) {
 #ifdef BOXEDWINE_MULTI_THREADED
     // give each thread a chance to run a signal, some or all of them might have the signal masked off.
     // In that case when the user unmasks the signal with sigprocmask it will be caught then
-    iterateThreads([](KThread* thread) {
-        BOXEDWINE_CONDITION futexCond;
+    iterateThreads([signalMask](KThread* thread) {
+        if (thread->sigWaitMask & signalMask) {
+            return true; // The waiter claims its own queued siginfo after waking.
+        }
+        BOXEDWINE_CONDITION waitCond;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
             if (!thread->waitingCond || thread->waitingCond == thread->waitingForSignalToEndCond) {
                 return true;
             }
-            if (thread->waitingCond == thread->futexCond) {
-                futexCond = thread->waitingCond;
+            if (thread->waitingCond == thread->futexCond || thread->waitingForClockSleep()) {
+                waitCond = thread->waitingCond;
             }
         }
-        if (futexCond) {
-            // Let the waiter build its own signal frame. A concurrent FUTEX_WAKE
-            // can select it during the save, but cannot finish the syscall until
-            // the frame is complete. Drop waitingCondSync before locking the condition.
-            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(futexCond);
-            BOXEDWINE_CONDITION_SIGNAL(futexCond);
+        if (waitCond) {
+            // Let the waiter construct its own signal frame. Drop
+            // waitingCondSync before locking the condition.
+            BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(waitCond);
+            BOXEDWINE_CONDITION_SIGNAL(waitCond);
         } else {
             thread->runSignals();
         }
         return true;
     });
-    wakeSigsuspendWaiters();
+    wakeProcessSignalWaiters(signalMask);
 #else
     for (auto& t : this->threads) {
         KThread* thread = t.value;
-        thread->runSignals();
+        if (thread->sigWaitMask & signalMask) {
+            BOXEDWINE_CONDITION_SIGNAL(thread->sigWaitCond);
+        } else {
+            thread->runSignals();
+        }
     }
 #endif
     {
@@ -1663,6 +1668,22 @@ void KProcess::signalIO(U32 code, S32 band, FD fd) {
 }
 
 void KProcess::signalCHLD(U32 code, U32 childPid, U32 sendingUID, S32 exitCode) {
+    const U32 handler = sigActions[K_SIGCHLD].handlerAndSigAction;
+    if (handler == K_SIG_DFL || handler == K_SIG_IGN) {
+        // A blocked SIGCHLD can still be consumed by sigtimedwait or signalfd.
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+        const U64 bit = 1ULL << (K_SIGCHLD - 1);
+        bool wanted = false;
+        for (auto& t : threads) {
+            if ((t.value->sigWaitMask & bit) || !t.value->readyForSignal(K_SIGCHLD)) {
+                wanted = true;
+                break;
+            }
+        }
+        if (!wanted) {
+            return;
+        }
+    }
     U32 info[K_SIG_INFO_SIZE] = {};
     info[0] = K_SIGCHLD;
     info[2] = code;
@@ -2090,64 +2111,40 @@ U32 KProcess::dup2(FD fildes, FD fildes2) {
     return fildes2;
 }
 
-U64 KProcess::getCpuTime(bool userOnly) {
+KCpuTime KProcess::getCpuTimes() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
-    U64 total = this->exitedThreadsUserTime + (userOnly ? 0 : this->exitedThreadsKernelTime);
-    for (auto& t : this->threads) {
-        KThread* thread = t.value;
-        total += thread->getThreadUserTime();
-        if (!userOnly) {
-            total += thread->kernelTime;
-        }
+    KCpuTime total = exitedThreadsTime;
+    for (auto& t : threads) {
+        total.add(t.value->getCpuTimes());
     }
     return total;
 }
 
-U32 KProcess::getrusuage(KThread* thread, U32 who, U32 usage) {    
-    U32 userSeconds = 0;
-    U32 userMicroSeconds = 0;
-    U32 kernelSeconds = 0;
-    U32 kernelMicroSeconds = 0;
+bool KProcess::getThreadCpuTimes(U32 tid, KCpuTime& times) {
+    // Keep the thread and its host clock alive for the entire sample.
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+    KThread* thread = threads[tid];
+    if (!thread) {
+        return false;
+    }
+    times = thread->getCpuTimes();
+    return true;
+}
 
-    if (who==0) { // RUSAGE_SELF
-        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
-        userSeconds = (U32)(this->exitedThreadsUserTime / 1000000l);
-        userMicroSeconds = (U32)(this->exitedThreadsUserTime % 1000000l);
-        kernelSeconds = (U32)(this->exitedThreadsKernelTime / 1000000l);
-        kernelMicroSeconds = (U32)(this->exitedThreadsKernelTime % 1000000l);
-        for (auto& t : this->threads ) {
-            KThread* otherThread = t.value;
-            U64 userTime = otherThread->getThreadUserTime();
-            userSeconds += (U32)(userTime / 1000000l);
-            userMicroSeconds += (U32)(userTime % 1000000l);
-            kernelSeconds += (U32)(otherThread->kernelTime / 1000000l);
-            kernelMicroSeconds += (U32)(otherThread->kernelTime % 1000000l);
-        }
-        
+U32 KProcess::getrusuage(KThread* thread, U32 who, U32 usage) {
+    KCpuTime time;
+    if (who == 0) { // RUSAGE_SELF
+        time = getCpuTimes();
     } else if ((S32)who < 0) { // RUSAGE_CHILDREN
         klog("getrusuage: RUSAGE_CHILDREN not implemented");
     } else { // RUSAGE_THREAD
-        U64 userTime = thread->getThreadUserTime();
-        userSeconds = (U32)(userTime / 1000000l);
-        userMicroSeconds = (U32)(userTime % 1000000l);
-        kernelSeconds = (U32)(thread->kernelTime / 1000000l);
-        kernelMicroSeconds = (U32)(thread->kernelTime % 1000000l);
+        time = thread->getCpuTimes();
     }
 
-    if (userMicroSeconds >= 1000000) {
-        userSeconds += userMicroSeconds / 1000000;
-        userMicroSeconds = userMicroSeconds % 1000000;
-	}
-    if (kernelMicroSeconds >= 1000000) {
-        kernelSeconds += kernelMicroSeconds / 1000000;
-        kernelMicroSeconds = kernelMicroSeconds % 1000000;
-    }
-    // user time
-    memory->writed(usage, userSeconds);
-    memory->writed(usage + 4, userMicroSeconds);
-    // system time
-    memory->writed(usage + 8, kernelSeconds);
-    memory->writed(usage + 12, kernelMicroSeconds);
+    memory->writed(usage, (U32)(time.user / 1000000));
+    memory->writed(usage + 4, (U32)(time.user % 1000000));
+    memory->writed(usage + 8, (U32)(time.kernel / 1000000));
+    memory->writed(usage + 12, (U32)(time.kernel % 1000000));
     memory->memset(usage+16, 0, 56);
     return 0;
 }
@@ -2693,8 +2690,7 @@ U32 KProcess::exitgroup(KThread* thread, U32 code) {
         this->exitCode = code;
         this->terminated = true;
     }
-    if (parent && parent->sigActions[K_SIGCHLD].handlerAndSigAction != K_SIG_DFL &&
-            parent->sigActions[K_SIGCHLD].handlerAndSigAction != K_SIG_IGN) {
+    if (parent) {
         parent->signalCHLD(K_CLD_EXITED, this->id, this->userId, code);
     }
 
@@ -3903,7 +3899,7 @@ void KProcess::printStack() {
     }
 }
 
-U32 KProcess::signal(U32 signal, const U32* info) {
+U32 KProcess::signal(U32 signal, const U32* info, U32 eipCount) {
     if (signal == K_SIGKILL) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(KSystem::processesCond);
@@ -3956,7 +3952,7 @@ U32 KProcess::signal(U32 signal, const U32* info) {
             }
         }
         if (foundThread) {
-            return foundThread->signal(signal, false, info);
+            return foundThread->signal(signal, false, info, eipCount);
         }
     }
     // didn't find a thread that could handle it
@@ -3968,7 +3964,7 @@ U32 KProcess::signal(U32 signal, const U32* info) {
     }
     this->signalFd(nullptr, signal);
 #ifdef BOXEDWINE_MULTI_THREADED
-    wakeSigsuspendWaiters();
+    wakeProcessSignalWaiters(1ULL << (signal - 1));
 #endif
     return 0;
 }

@@ -302,6 +302,14 @@ void testSignalfdReadsQueuedSiginfo();
 void testClockIds();
 void testCpuClocks();
 void testClockNanosleepFlags();
+void testQueuedSelfSignalSyscalls();
+#ifdef BOXEDWINE_MULTI_THREADED
+void testFullSignalQueueWhileWaiting();
+#endif
+void testSigtimedwaitSyscalls();
+void testSignalfdSelectsLayoutByCode();
+void testClockSleepSignalFrame();
+void testClockSleepRealtimeAdjustment();
 void testUnixSocketPollOutClearsPeerCondition();
 void testUnixSocketAcceptCompletesPendingConnect();
 void testUnixSocketConnectAfterEarlyAccept();
@@ -1430,6 +1438,14 @@ const TestEntry TEST_ENTRIES[] = {
     {testClockIds, "Test clock_gettime and clock_getres clock ids", TEST_ENTRY_SERIAL},
     {testCpuClocks, "Test CPU-time clocks", TEST_ENTRY_SERIAL},
     {testClockNanosleepFlags, "Test clock_nanosleep flags and clocks", TEST_ENTRY_SERIAL},
+    {testQueuedSelfSignalSyscalls, "Test queued self-signals preserve handler and return EIP", TEST_ENTRY_SERIAL},
+#ifdef BOXEDWINE_MULTI_THREADED
+    {testFullSignalQueueWhileWaiting, "Test full signal queue does not interrupt a waiting thread", TEST_ENTRY_SERIAL},
+#endif
+    {testSigtimedwaitSyscalls, "Test sigtimedwait time32 and time64 wake on blocked SIGCHLD", TEST_ENTRY_SERIAL},
+    {testSignalfdSelectsLayoutByCode, "Test signalfd selects queued and kernel siginfo layouts", TEST_ENTRY_SERIAL},
+    {testClockSleepSignalFrame, "Test clock_nanosleep signal frames and remaining time", TEST_ENTRY_SERIAL},
+    {testClockSleepRealtimeAdjustment, "Test clock_nanosleep follows realtime clock adjustments", TEST_ENTRY_SERIAL},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},
     {testFutexWakeReleasesWaiter, "Test futex wake releases a waiter", TEST_ENTRY_SERIAL},

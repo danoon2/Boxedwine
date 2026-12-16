@@ -182,6 +182,7 @@ public:
     static void printStacks();
     static void wakeThreadsWaitingOnProcessStateChanged();    
 
+    static bool isRealtimeClock(U32 clockId);
     // Reads clockId as Linux would, in microseconds. Returns 0 or a negative errno.
     static U32 getClockMicroseconds(KThread* thread, U32 clockId, U64& microseconds);
 
@@ -192,7 +193,7 @@ public:
     static U32 clock_gettime64(KThread* thread, U32 clock_id, U32 tp);
     static U32 getpgid(U32 pid);
     static U32 gettimeofday(KThread* thread, U32 tv, U32 tz);
-    static U32 kill(S32 pid, U32 signal);
+    static U32 kill(S32 pid, U32 signal, U32 eipCount = 0);
     static U32 prlimit64(KThread* thread, U32 pid, U32 resource, U32 newlimit, U32 oldlimit);
     static U32 setpgid(U32 pid, U32 gpid);
     static U32 shmget(KThread* thread, U32 key, U32 size, U32 flags);
@@ -201,9 +202,9 @@ public:
     static U32 shmctl(KThread* thread, U32 shmid, U32 cmd, U32 buf);
     static U32 sysinfo(KThread* thread, U32 address);
     static U32 times(KThread* thread, U32 buf);
-    static U32 tgkill(U32 threadGroupId, U32 threadId, U32 signal);
+    static U32 tgkill(U32 threadGroupId, U32 threadId, U32 signal, U32 eipCount = 0);
     // rt_sigqueueinfo (toThread false, tid unused) and rt_tgsigqueueinfo.
-    static U32 sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread);
+    static U32 sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread, U32 eipCount = 0);
     static U32 ugetrlimit(KThread* thread, U32 resource, U32 rlim);
     static U32 uname(KThread* thread, U32 address);
     static U32 waitpid(KThread* thread, S32 pid, U32 statusAddress, U32 options);

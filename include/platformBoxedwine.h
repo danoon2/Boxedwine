@@ -216,6 +216,11 @@ public:
     static void commitNativeMemoryPage(void* address);
     static int getL1CacheSize();
 #ifdef BOXEDWINE_MULTI_THREADED
+#ifndef __EMSCRIPTEN__
+    static U64 openThreadCpuClock();
+    static void readThreadCpuClock(U64 handle, U64& userUs, U64& kernelUs);
+    static void closeThreadCpuClock(U64 handle);
+#endif
     static void setCpuAffinityForThread(KThread* thread, U32 count);
 #endif
 private:
