@@ -247,6 +247,7 @@ void testFutexArgumentErrors();
 void testMonotonicClockIgnoresWallTimeChanges();
 void testFutexExpiredTimeoutsUseTheRequestedClock();
 void testFutexTime64TimeoutReadsWholeTimespec();
+void testFutexRealtimeDeadlineFollowsClockChanges();
 void testFutexLongTimeouts();
 void testFutexWakeOpUpdatesSecondWord();
 void testFutexCmpRequeueChecksValue();
@@ -1388,6 +1389,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testMonotonicClockIgnoresWallTimeChanges, "Test guest CLOCK_MONOTONIC ignores wall clock changes"},
     {testFutexExpiredTimeoutsUseTheRequestedClock, "Test futex expired timeouts use the requested clock"},
     {testFutexTime64TimeoutReadsWholeTimespec, "Test futex time64 timeout reads the whole timespec"},
+    {testFutexRealtimeDeadlineFollowsClockChanges, "Test realtime futex deadline follows clock changes", TEST_ENTRY_SERIAL},
     {testFutexLongTimeouts, "Test futex long timeouts stay finite", TEST_ENTRY_SERIAL},
     {testFutexWakeOpUpdatesSecondWord, "Test futex wake-op updates the second word"},
     {testFutexCmpRequeueChecksValue, "Test futex cmp-requeue checks the value"},

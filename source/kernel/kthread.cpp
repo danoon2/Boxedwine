@@ -439,11 +439,12 @@ struct FutexWaiter {
         if (nowUs >= deadlineUs) {
             return 0;
         }
-        // Only the condition wait is bounded. Recheck the original deadline
-        // after each interval. An hour also fits the host clock scaling (ms * 100).
-        constexpr U64 maxWaitMs = 60 * 60 * 1000;
-        U64 remainingMs = (deadlineUs - nowUs - 1) / 1000 + 1;
-        return (U32)std::min(remainingMs, maxWaitMs);
+        // Relative host waits do not notice wall-clock jumps. Recheck absolute
+        // realtime deadlines frequently, keeping the original deadline on each pass.
+        constexpr U64 realtimeRecheckMs = 50;
+        constexpr U64 maxWaitMs = 60 * 60 * 1000; // Fits host clock scaling (ms * 100).
+        const U64 remainingMs = (deadlineUs - nowUs - 1) / 1000 + 1;
+        return (U32)std::min(remainingMs, clockRealtime ? realtimeRecheckMs : maxWaitMs);
     }
 };
 

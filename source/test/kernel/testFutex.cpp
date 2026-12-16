@@ -857,6 +857,62 @@ static void checkLongFutexTimeout(U32 op, bool time64, U64 durationMs) {
         1, 0, 0, 0, false), 0, "expired futex waiter left the queue");
 }
 
+void testFutexRealtimeDeadlineFollowsClockChanges() {
+    for (bool time64 : {false, true}) {
+        ScopedTestProcess fixture;
+        fixture.memory->mmap(fixture.thread, TEST_HEAP_ADDRESS, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+            K_MAP_FIXED | K_MAP_PRIVATE, -1, 0);
+        fixture.memory->writed(TEST_FUTEX_ADDRESS, TEST_FUTEX_VALUE);
+        // Both timespec layouts represent an absolute deadline at 150 seconds.
+        fixture.memory->writeq(TEST_FUTEX_TIMESPEC, 150);
+        fixture.memory->writeq(TEST_FUTEX_TIMESPEC + 8, 0);
+        std::atomic<U32> wallSeconds{120};
+        std::atomic<bool> sawRollback{false};
+        auto wait = [&](KThread* thread) {
+            thread->testFutexClock = [&](bool realtime) -> U64 {
+                const U32 now = realtime ? wallSeconds.load() : 0;
+                if (now == 60) {
+                    sawRollback = true;
+                }
+                return (U64)now * 1000000;
+            };
+            return thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAIT_BITSET | TEST_FUTEX_CLOCK_REALTIME |
+                TEST_FUTEX_PRIVATE_FLAG, TEST_FUTEX_VALUE, TEST_FUTEX_TIMESPEC, 0, 0xffffffff, time64);
+        };
+
+#ifdef BOXEDWINE_MULTI_THREADED
+        FutexTestWaiter waiter(wait);
+        // Change only the clock. No host notification should be needed to
+        // detect a jump, and a recheck before the deadline must keep waiting.
+        wallSeconds = 60;
+        if (!waitForFutexWorker(sawRollback, 1000) || waiter.done) {
+            testFail("realtime futex did not recheck and keep waiting after clock rollback");
+        }
+        wallSeconds = 210;
+        if (!waiter.finished(1000)) {
+            testFail("realtime futex stayed blocked after a forward clock jump");
+        } else {
+            testFutexExpect(waiter.value(), -K_ETIMEDOUT, "realtime futex after clock jump");
+        }
+#else
+        KThread* thread = fixture.thread;
+        for (U32 seconds : {60u, 210u}) {
+            testFutexExpect(wait(thread), -K_WAIT, "realtime futex before deadline");
+            if (!thread->condTimer.active || !thread->waitingCond ||
+                    thread->condTimer.remainingMs(KSystem::getMilliesSinceStart()) > 100) {
+                testFail("realtime futex did not schedule a prompt clock recheck");
+                return;
+            }
+            wallSeconds = seconds;
+            thread->condTimer.run();
+        }
+        testFutexExpect(wait(thread), -K_ETIMEDOUT, "realtime futex after clock jump");
+#endif
+        testFutexExpect(fixture.thread->futex(TEST_FUTEX_ADDRESS, TEST_FUTEX_WAKE | TEST_FUTEX_PRIVATE_FLAG,
+            1, 0, 0, 0, false), 0, "wake after realtime clock jump");
+    }
+}
+
 void testFutexLongTimeouts() {
     constexpr U64 dayMs = 86400000;
     for (bool time64 : {false, true}) {
