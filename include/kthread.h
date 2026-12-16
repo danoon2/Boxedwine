@@ -73,8 +73,14 @@ public:
 
     struct user_desc* getLDT(U32 index);
     bool isLdtEmpty(struct user_desc* desc);
-    U32 signal(U32 signal, bool wait);
-    void queuePendingSignal(U32 signal);
+    // info is the siginfo to deliver; nullptr means SI_USER from the calling thread.
+    U32 signal(U32 signal, bool wait, const U32* info = nullptr);
+    // Returns false when a real-time signal could not be queued. A null info
+    // means SI_USER from the calling thread.
+    bool queuePendingSignal(U32 signal, const U32* info = nullptr);
+    // Takes the lowest pending signal in mask, from the thread then the
+    // process, and writes its siginfo. Returns 0 if none is pending.
+    U32 takePendingSignal(U64 mask, U32* info);
     bool readyForSignal(U32 signal);
     void cleanup();
 
@@ -153,11 +159,13 @@ public:
     BOXEDWINE_CONDITION sigWaitCond;
     U64 sigWaitMask = 0;
     U64 foundWaitSignal = 0;
+    U32 foundWaitSignalInfo[K_SIG_INFO_SIZE] = {};
 
     U64 sigsuspendSavedMask = 0;
     U32 sigsuspendReturnEip = 0;
     bool sigsuspendActive = false;
-    U64 pendingSignals = 0;
+    std::atomic<U64> pendingSignals{0};
+    KSignalQueue pendingSignalQueue; // guarded by pendingSignalsMutex
     BOXEDWINE_MUTEX pendingSignalsMutex;
     KThreadGlContextPtr getGlContextById(U32 id);
     void removeGlContextById(U32 id);

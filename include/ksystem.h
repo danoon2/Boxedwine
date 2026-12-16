@@ -182,6 +182,9 @@ public:
     static void printStacks();
     static void wakeThreadsWaitingOnProcessStateChanged();    
 
+    // Reads clockId as Linux would, in microseconds. Returns 0 or a negative errno.
+    static U32 getClockMicroseconds(KThread* thread, U32 clockId, U64& microseconds);
+
     // syscalls
     static U32 clock_getres(KThread* thread, U32 clk_id, U32 timespecAddress);
     static U32 clock_getres64(KThread* thread, U32 clk_id, U32 timespecAddress);
@@ -199,6 +202,8 @@ public:
     static U32 sysinfo(KThread* thread, U32 address);
     static U32 times(KThread* thread, U32 buf);
     static U32 tgkill(U32 threadGroupId, U32 threadId, U32 signal);
+    // rt_sigqueueinfo (toThread false, tid unused) and rt_tgsigqueueinfo.
+    static U32 sigqueueinfo(KThread* caller, S32 pid, S32 tid, U32 signal, U32 infoAddress, bool toThread);
     static U32 ugetrlimit(KThread* thread, U32 resource, U32 rlim);
     static U32 uname(KThread* thread, U32 address);
     static U32 waitpid(KThread* thread, S32 pid, U32 statusAddress, U32 options);

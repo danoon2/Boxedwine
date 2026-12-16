@@ -804,7 +804,9 @@ U32 KUnixSocketObject::writePipeClosed(KThread* thread, bool noSignal) {
     if (noSignal || thread->process->sigActions[K_SIGPIPE].handlerAndSigAction == K_SIG_IGN || !thread->readyForSignal(K_SIGPIPE)) {
         return -K_EPIPE;
     }
-    thread->runSignal(K_SIGPIPE, 0, 0);
+    U32 info[K_SIG_INFO_SIZE];
+    kSignalInfoFromCaller(info, K_SIGPIPE, K_SI_USER);
+    thread->runSignal(K_SIGPIPE, 0, 0, false, info);
     return -K_CONTINUE;
 }
 

@@ -104,13 +104,17 @@ U32 KSignal::writeNative(U8* buffer, U32 len) {
     return 0;
 }
 
-void writeSignal(U8* buffer, U32 signal, U32 signalingPid, U32 signalingUid, KSigAction* action) {
+// Fills a 128-byte struct signalfd_siginfo from a signal's siginfo words.
+static void writeSignal(U8* buffer, const U32* info) {
     U32* b = (U32*)buffer;
+    memset(buffer, 0, 128);
+    U32 signal = info[0];
+    S32 code = (S32)info[2];
     b[0] = signal;
-    b[1] = 0; // ssi_errno;    /* Error number (unused) */
-    b[2] = action?action->sigInfo[2]:0; // ssi_code;     /* Signal code */
-    b[3] = signalingPid;    
-    b[4] = signalingUid;
+    b[1] = info[1]; // ssi_errno;    /* Error number (unused) */
+    b[2] = info[2]; // ssi_code;     /* Signal code */
+    b[3] = info[3]; // ssi_pid
+    b[4] = info[4]; // ssi_uid
     b[5] = 0; // ssi_fd;       /* File descriptor (SIGIO) */
     b[6] = 0; // ssi_tid;      /* Kernel timer ID (POSIX timers)
     b[7] = 0; // ssi_band;     /* Band event (SIGIO) */
@@ -128,12 +132,17 @@ void writeSignal(U8* buffer, U32 signal, U32 signalingPid, U32 signalingUid, KSi
     b[19] = 0;
     b[20] = 0; // ssi_addr_lsb; /* Least significant bit of address (SIGBUS; since Linux 2.6.37)
 
-    if (action && action->sigInfo[0] == K_SIGCHLD) {
-        b[10] = action->sigInfo[5];
-    }
-    if (action && action->sigInfo[0] == K_SIGIO) {
-        b[5] = action->sigInfo[4];
-        b[7] = action->sigInfo[3];
+    if (signal == K_SIGCHLD) {
+        b[10] = info[5];
+    } else if (signal == K_SIGIO) {
+        b[3] = 0;
+        b[4] = 0;
+        b[5] = info[4];
+        b[7] = info[3];
+    } else if (code < 0) {
+        // sigqueue() and other user-generated signals carry si_value.
+        b[11] = info[5];
+        b[12] = info[5];
     }
 }
 
@@ -144,41 +153,16 @@ U32 KSignal::readNative(U8* buffer, U32 len) {
     KThread* thread = KThread::currentThread();
     while (true) {
         U32 result = 0;
-        {
-            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->pendingSignalsMutex);        
-            if (thread->pendingSignals & this->mask) {
-                U64 todo = thread->pendingSignals & this->mask;
-                for (U32 i=0;i<32;i++) {
-                    if ((todo & ((U64)1 << i))!=0) {
-                        thread->pendingSignals &= ~(1 << i);                
-                        writeSignal(buffer, i, this->signalingPid, this->signalingUid, (this->sigAction.sigInfo[0]==i)?&this->sigAction: nullptr);
-                        result+=128;
-                        len-=128;
-                        buffer+=128;
-                        if (len<128) {
-                            return result;
-                        }
-                    }
-                }
+        // One record per pending instance, the thread's signals first.
+        while (len >= 128) {
+            U32 info[K_SIG_INFO_SIZE];
+            if (!thread->takePendingSignal(this->mask, info)) {
+                break;
             }
-        }
-        {
-            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->process->pendingSignalsMutex);        
-            if (thread->process->pendingSignals & this->mask) {
-                U64 todo = thread->process->pendingSignals & this->mask;
-                for (U32 i=0;i<32;i++) {
-                    if ((todo & ((U64)1 << i))!=0) {
-                        thread->process->pendingSignals &= ~(1 << i);                
-                        writeSignal(buffer, i, this->signalingPid, this->signalingUid, (this->sigAction.sigInfo[0]==i)?&this->sigAction: nullptr);
-                        result+=128;
-                        len-=128;
-                        buffer+=128;
-                        if (len<128) {
-                            return result;
-                        }
-                    }
-                }
-            }
+            writeSignal(buffer, info);
+            result += 128;
+            len -= 128;
+            buffer += 128;
         }
         if (result) {
             return result;

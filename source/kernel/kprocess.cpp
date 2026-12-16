@@ -538,7 +538,11 @@ KThread* KProcess::createThread() {
 void KProcess::removeThread(KThread* thread) {
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
-        this->threads.remove(thread->id);
+        if (this->threads[thread->id] == thread) {
+            this->exitedThreadsUserTime += thread->getThreadUserTime();
+            this->exitedThreadsKernelTime += thread->kernelTime;
+            this->threads.remove(thread->id);
+        }
     }
     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(threadRemovedCondition);
     BOXEDWINE_CONDITION_SIGNAL(threadRemovedCondition);    
@@ -1598,11 +1602,15 @@ void KProcess::wakeSigsuspendWaiters() {
 }
 #endif
 
-void KProcess::signalProcess(U32 signal) {
+void KProcess::signalProcess(U32 signal, const U32* info) {
+    U32 kernelInfo[K_SIG_INFO_SIZE] = {signal, 0, K_SI_KERNEL};
+    if (!info) {
+        info = kernelInfo;
+    }
     U64 signalMask = ((U64)1 << (signal-1));
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->pendingSignalsMutex);
-        this->pendingSignals |= signalMask;
+        this->pendingSignalQueue.add(this->pendingSignals, signal, info);
     }
 
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -1646,31 +1654,30 @@ void KProcess::signalProcess(U32 signal) {
 }
 
 void KProcess::signalIO(U32 code, S32 band, FD fd) {
-    memset(this->sigActions[K_SIGIO].sigInfo, 0, sizeof(this->sigActions[K_SIGIO].sigInfo));
-    this->sigActions[K_SIGIO].sigInfo[0] = K_SIGIO;
-    this->sigActions[K_SIGIO].sigInfo[2] = code;
-    this->sigActions[K_SIGIO].sigInfo[3] = band;
-    this->sigActions[K_SIGIO].sigInfo[4] = fd;
-    signalProcess(K_SIGIO);
+    U32 info[K_SIG_INFO_SIZE] = {};
+    info[0] = K_SIGIO;
+    info[2] = code;
+    info[3] = band;
+    info[4] = fd;
+    signalProcess(K_SIGIO, info);
 }
 
 void KProcess::signalCHLD(U32 code, U32 childPid, U32 sendingUID, S32 exitCode) {
-    memset(this->sigActions[K_SIGCHLD].sigInfo, 0, sizeof(this->sigActions[K_SIGCHLD].sigInfo));
-    this->sigActions[K_SIGCHLD].sigInfo[0] = K_SIGCHLD;
-    this->sigActions[K_SIGCHLD].sigInfo[2] = code;
-    this->sigActions[K_SIGCHLD].sigInfo[3] = childPid;
-    this->sigActions[K_SIGCHLD].sigInfo[4] = sendingUID;
-    this->sigActions[K_SIGCHLD].sigInfo[5] = exitCode;
-    signalProcess(K_SIGCHLD);
+    U32 info[K_SIG_INFO_SIZE] = {};
+    info[0] = K_SIGCHLD;
+    info[2] = code;
+    info[3] = childPid;
+    info[4] = sendingUID;
+    info[5] = exitCode;
+    signalProcess(K_SIGCHLD, info);
 }
 
 void KProcess::signalALRM() {
-    memset(this->sigActions[K_SIGALRM].sigInfo, 0, sizeof(this->sigActions[K_SIGALRM].sigInfo));
-    this->sigActions[K_SIGALRM].sigInfo[0] = K_SIGALRM;
-    this->sigActions[K_SIGALRM].sigInfo[2] = K_SI_USER;
-    this->sigActions[K_SIGALRM].sigInfo[3] = this->id;
-    this->sigActions[K_SIGALRM].sigInfo[4] = this->userId;
-    signal(K_SIGALRM);
+    // alarm() and ITIMER_REAL expiry are raised by the kernel.
+    U32 info[K_SIG_INFO_SIZE] = {};
+    info[0] = K_SIGALRM;
+    info[2] = K_SI_KERNEL;
+    signal(K_SIGALRM, info);
 }
 
 U32 KProcess::dup(U32 fildes) {
@@ -2083,6 +2090,19 @@ U32 KProcess::dup2(FD fildes, FD fildes2) {
     return fildes2;
 }
 
+U64 KProcess::getCpuTime(bool userOnly) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+    U64 total = this->exitedThreadsUserTime + (userOnly ? 0 : this->exitedThreadsKernelTime);
+    for (auto& t : this->threads) {
+        KThread* thread = t.value;
+        total += thread->getThreadUserTime();
+        if (!userOnly) {
+            total += thread->kernelTime;
+        }
+    }
+    return total;
+}
+
 U32 KProcess::getrusuage(KThread* thread, U32 who, U32 usage) {    
     U32 userSeconds = 0;
     U32 userMicroSeconds = 0;
@@ -2091,6 +2111,10 @@ U32 KProcess::getrusuage(KThread* thread, U32 who, U32 usage) {
 
     if (who==0) { // RUSAGE_SELF
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(threadsMutex);
+        userSeconds = (U32)(this->exitedThreadsUserTime / 1000000l);
+        userMicroSeconds = (U32)(this->exitedThreadsUserTime % 1000000l);
+        kernelSeconds = (U32)(this->exitedThreadsKernelTime / 1000000l);
+        kernelMicroSeconds = (U32)(this->exitedThreadsKernelTime % 1000000l);
         for (auto& t : this->threads ) {
             KThread* otherThread = t.value;
             U64 userTime = otherThread->getThreadUserTime();
@@ -3879,7 +3903,7 @@ void KProcess::printStack() {
     }
 }
 
-U32 KProcess::signal(U32 signal) {
+U32 KProcess::signal(U32 signal, const U32* info) {
     if (signal == K_SIGKILL) {
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(KSystem::processesCond);
@@ -3900,6 +3924,11 @@ U32 KProcess::signal(U32 signal) {
         }
         return 0;
     }
+    U32 callerInfo[K_SIG_INFO_SIZE];
+    if (!info) {
+        kSignalInfoFromCaller(callerInfo, signal, K_SI_USER);
+        info = callerInfo;
+    }
     {
         KThread* foundThread = nullptr;
         {
@@ -3907,7 +3936,11 @@ U32 KProcess::signal(U32 signal) {
             for (auto& t : this->threads) {
                 KThread* thread = t.value;
                 BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(thread->sigWaitCond);
-                if (thread->sigWaitMask & (1ULL << (signal - 1))) {
+                // Skip a waiter that already holds a signal it has not
+                // consumed; overwriting it would lose that signal.
+                if ((thread->sigWaitMask & (1ULL << (signal - 1))) && !thread->foundWaitSignal) {
+                    memcpy(thread->foundWaitSignalInfo, info, sizeof(thread->foundWaitSignalInfo));
+                    thread->foundWaitSignalInfo[0] = signal;
                     thread->foundWaitSignal = signal;
                     BOXEDWINE_CONDITION_SIGNAL(thread->sigWaitCond);
                     return 0;
@@ -3923,13 +3956,15 @@ U32 KProcess::signal(U32 signal) {
             }
         }
         if (foundThread) {
-            return foundThread->signal(signal, false);
+            return foundThread->signal(signal, false, info);
         }
     }
     // didn't find a thread that could handle it
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->pendingSignalsMutex);
-        this->pendingSignals |= ((U64)1 << (signal-1));
+        if (!this->pendingSignalQueue.add(this->pendingSignals, signal, info)) {
+            return -K_EAGAIN;
+        }
     }
     this->signalFd(nullptr, signal);
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -3956,9 +3991,6 @@ void KProcess::signalFd(KThread* thread, U32 signal) {
             }
             if ((p->mask & (1ULL << (signal - 1))) && (!thread || waitingCond == p->lockCond)) {
                 BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(p->lockCond);
-                p->sigAction = this->sigActions[signal];
-                p->signalingPid = this->id;
-                p->signalingUid = this->userId;
                 BOXEDWINE_CONDITION_SIGNAL(p->lockCond);
             }
         }

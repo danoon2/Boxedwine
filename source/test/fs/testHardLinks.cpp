@@ -7748,9 +7748,14 @@ void testInotifyAsyncSignalsSigioOnDelete() {
     if (!(process->pendingSignals & sigioBit)) {
         testFail("inotify async delete did not signal SIGIO");
     }
-    expectU32("inotify async SIGIO code", process->sigActions[K_SIGIO].sigInfo[2], K_POLL_IN);
-    expectU32("inotify async SIGIO band", process->sigActions[K_SIGIO].sigInfo[3], 0);
-    expectU32("inotify async SIGIO fd", process->sigActions[K_SIGIO].sigInfo[4], fd);
+    U32 sigioInfo[K_SIG_INFO_SIZE] = {};
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->pendingSignalsMutex);
+        process->pendingSignalQueue.take(process->pendingSignals, K_SIGIO, sigioInfo);
+    }
+    expectU32("inotify async SIGIO code", sigioInfo[2], K_POLL_IN);
+    expectU32("inotify async SIGIO band", sigioInfo[3], 0);
+    expectU32("inotify async SIGIO fd", sigioInfo[4], fd);
 
     thread->sigMask = oldSigMask;
     process->close(fd);

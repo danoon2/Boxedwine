@@ -424,6 +424,9 @@
     <ClCompile Include="..\..\..\..\source\test\kernel\testMemory.cpp">
       <Filter>source\test</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\..\source\test\kernel\testSignals.cpp">
+      <Filter>source\test</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\..\..\source\test\kernel\testUnixSocketPoll.cpp">
       <Filter>source\test</Filter>
     </ClCompile>
@@ -1260,6 +1263,9 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\include\ksignal.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\..\include\ksignalqueue.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\include\ksocket.h">
