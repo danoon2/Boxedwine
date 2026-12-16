@@ -152,22 +152,92 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation97.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation97.zip` from `/automation` on that
+The current app archive is `automation102.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation102.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
-The browser manifest pins its size and SHA-256. Both automation paths use
-the filesystem61 candidate pin at `https://boxedwine.org/v2/61/TinyCore15Wine11.0.zip`.
-Revision 61 is prepared locally and has not been uploaded. Publish both candidate
-ZIPs before using the new pins or publishing a catalog that selects revision 61.
-The 26R2 release keeps its separate `/v2/26R2/` downloads and catalog. Artifacts and
-validation are in `tmp/filesystem-v61-release`. The automation97 app archive is
-unchanged. The candidate fixes DirectMusic's DirectSound8 interface handoff;
+The browser manifest pins its size and SHA-256. On master, native and browser
+automation use the checkout's filesystem 66 pin at
+`https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip`. Revision 66 fixes a
+crash when F-22 Raptor changes music after a failed MIDI stream open.
+The standalone automation102 bundle and the 26R2 branch use `/v2/26R2/`.
+Automation102 leaves all recordings and references unchanged. Artifacts and
+validation are in `tmp/filesystem-v66-release`.
+
+Automation101 checks the Pause label in the Steel Soldiers Metal browser
+recording, holds P for two seconds to resume and waits for the gameplay HUD
+before opening the mission menu.
+
+Automation100 pinned filesystem 64 for standalone runs. All native
+MechCommander 2 recordings now use `WHILEWAITING=5,LBUTTON,552,438` while
+waiting for the mission HUD and reset it immediately afterward. The Windows
+ARM64 Adreno recording already did this and is unchanged. Normal and dropped
+Load click tests passed on Windows and Linux. Both scenarios also passed from
+the packaged archive on Linux x64 with filesystem 64, with all eight gameplay
+checks and no Load clicks after the HUD appeared. The Metal recording was
+tested on Linux because the Mac SSH session could not open a native video display.
+
+Automation99 retains automation98's
+System Shock 2 Indeo installation and updates Diablo II's overlapping-dialog
+comparison as described below. The filesystem also retains revision 61's
+DirectMusic DirectSound8 interface fix;
 Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
-are in `tmp/filesystem-v59-release`. LAN `/automation/fs58/` and the published
-website remain on revision 58. The existing local website selects revision 59's web
-variant with the matching engine fix.
+are in `tmp/filesystem-v59-release`. Both local and published build site tools
+select the web ZIP under `/v2/66/` on master.
+Automation98 installs System Shock 2's Indeo codec and checks the dialogs that
+the earlier recording skipped. Its clean Windows Win32 and x64 qualification
+includes successful codec installation and registration, all existing gameplay
+checks through the 3D training scene, and normal shutdown. The installer uses
+Windows 98, then switches to XP for gameplay with the existing audio workarounds.
+The base installer and all four native profiles are updated; gameplay recordings,
+original game files and other apps are unchanged. Browser, Linux x64, macOS and
+Windows ARM64 have not been rerun for this change. Windows evidence is retained in
+`tmp/system-shock-indeo/qualification.json` and the archive's
+`automation/provenance/release98.json`.
+
+The later Linux ARM64 run on `james@192.168.48.193` used hardware Asahi OpenGL
+on an Apple M1, filesystem61 and the unchanged `native-asahi` recordings.
+With the owned-dialog fix, installation passed, but gameplay stopped with
+`InvalidImmediate: ushr v16.4h, v16.4h, 0`. The ARM64 JIT now leaves the destination
+unchanged for zero-count MMX/SSE immediate right shifts. Both new regression
+cases fail before that fix and pass after it; all 916 ARM64 unit tests pass in
+fast mode. A fresh full automation run then passed all three phases with exit
+code 111, installed and registered Indeo, matched all eight gameplay checkpoints,
+and exited normally in 231 seconds without retries. Host sound was disabled.
+Evidence for the initial failure and fixed run is in
+`tmp/system-shock-indeo/arm-results/validation.json` and
+`tmp/system-shock-indeo/arm-fixed-results/validation.json`. This later qualification
+does not change the immutable automation98 archive or its embedded provenance.
+
+Automation99 accepts either order of Diablo II's Video Test and Readme dialogs.
+The old full-dialog comparison could time out when Readme covered Video Test;
+the new `(184,213,427,37)` region checks the same identifying instructions above
+the overlap. Its reference is an exact crop of the original image. The existing
+Run Test click lies below the overlap, so no input, timing, threshold or recovery
+action changes are needed. All eight installer gates remain, including video-test
+success, Readme dismissal and installer exit. The base recording and all four
+native profiles use the same change. Original demo files, gameplay recordings,
+other reference images, other applications and the bundled filesystem pin are
+preserved. `tools/automation/BoxedWineRunner/fix_diablo2_dialog_order.py` rebuilds
+the immutable archive from the pinned automation98 source with Python and Pillow;
+its sidecar records the ZIP CRC and unchanged-member verification. The earlier
+validation is retained under `automation/provenance/automation98-validation.json`.
+New evidence is in `automation/provenance/diablo2-dialog-order.json` and locally
+under `tmp/simtower-owned-fix/diablo-automation-update-v2`.
+
+Linux x86_64/native-intel qualification on `james@192.168.48.93` passed all ten
+fresh installs without retries; the original recording passed seven of ten.
+Separate screenshot preconditions established Readme on top in three passing
+cases and Video Test on top in one passing case. These diagnostic preconditions
+are not part of the packaged recordings. A complete install/play run also
+passed on its first attempt with the frozen CI engine and filesystem61
+(72s install, 83s gameplay). The ten-repeat and order controls used the pending
+Wine unmanaged-stacking fix and engine XQueryTree/ConfigureWindow support.
+Both binary pairs therefore have passing coverage. Runtime qualification was
+limited to Linux x86_64/native-intel; other native profiles and browser scripts
+were checked for the exact transformation, not executed.
+
 Automation97 adds a qualified `webgl-asahi` browser profile for 3DMark03 on
 Linux ARM64. Its Wings and Nature references come from the Asahi renderer;
 the actions, comparison regions, thresholds and other profiles are unchanged.
@@ -1028,7 +1098,16 @@ existing work drain before starting that case and retains the lower limit until
 it finishes. Other workers keep their own capacity. Waiting lanes use Jenkins's
 quiet `waitUntil` step and refill when capacity becomes available; the CPU/RAM
 limit still applies to workers with fewer slots. Movies ST uses this setting
-to limit competing browser work while it loads the studio.
+to limit competing browser work while it loads the studio. F-22 MT reserves
+one worker for itself. In 26R2 build 15 it crashed at the mission briefing
+with other browser cases running and passed on an otherwise idle worker.
+The other three F-22 modes keep the normal slot limit.
+
+For native automation, the Java runner reserves all its slots for F-22 on
+macOS and Force Commander on Windows ARM64 using `-exclusive-tests`. The Mac
+timed out on a black frame after the flight. Force Commander has an intermittent
+movie startup crash under load. These scheduling changes reduce contention.
+They preserve all checks and attempts, and a crash still counts as a failure.
 
 Each worker restores all runtimes and prepares its shared asset cache once,
 before starting its slots. A free slot atomically claims the slowest eligible
@@ -1245,7 +1324,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web v61 candidate targets `https://boxedwine.org/v2/61/TinyCore15Wine11.0-web.zip`, with its exact size and SHA-256 pinned in the release manifest. Upload the candidate before using this pin; it is not published yet.
+   - The web filesystem comes from `https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1453,10 +1532,8 @@ Revision 60 provides the captured-cursor fix at `/v2/60/` for master. Both ZIPs
 match the original revision 60 hashes. The separate 26R2 publication uploaded
 both ZIPs and `filesV2.xml` to `/v2/26R2/` without changing `/v2/latest`.
 The default manifest verifies the exact release hash. Newly generated build
-pages now derive `/v2/61/` from the profiles' `publication_directory` field,
-which is separate from the filesystem revision. Revision 61 is prepared locally
-with the DirectMusic sound initialization fix; it has not been uploaded.
-The 26R2 release keeps its `/v2/26R2/` paths. Older manifests without that
+pages on master derive `/v2/66/` from the profiles' `publication_directory` field,
+which is separate from the filesystem revision. Older manifests without that
 field continue to use their filesystem revision as the publication directory.
 Existing published build pages retain their original filesystem pins.
 MechCommander 2 also requires the engine presentation fix in `39a6f6599` or later;
@@ -1492,13 +1569,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the publication directory and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/60/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/60/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/66/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1564,7 +1641,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/60/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:

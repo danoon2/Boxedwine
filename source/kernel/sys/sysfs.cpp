@@ -37,15 +37,7 @@ static BString sysfsValue(const BString& value) {
 }
 
 static U32 getSysfsCpuCount() {
-    U32 count = Platform::getCpuCount();
-#ifdef BOXEDWINE_MULTI_THREADED
-    if (KSystem::cpuAffinityCountForApp && KSystem::cpuAffinityCountForApp < count) {
-        count = KSystem::cpuAffinityCountForApp;
-    }
-#endif
-    if (!count) {
-        count = 1;
-    }
+    U32 count = KSystem::getCpuCount();
     if (count > 32) {
         count = 32;
     }

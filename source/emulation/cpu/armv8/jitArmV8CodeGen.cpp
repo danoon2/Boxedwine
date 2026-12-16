@@ -6236,11 +6236,16 @@ void JitArmV8CodeGen::psllwMmx(MMXRegPtr dst, U32 imm) {
 }
 
 void JitArmV8CodeGen::psrlwMmx(MMXRegPtr dst, U32 imm) {
-    compiler.ushr(toMmxH4(dst), toMmxH4(dst), imm);
+    // ARM immediate right shifts cannot encode zero; x86 leaves dst unchanged.
+    if (imm) {
+        compiler.ushr(toMmxH4(dst), toMmxH4(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psrawMmx(MMXRegPtr dst, U32 imm) {
-    compiler.sshr(toMmxH4(dst), toMmxH4(dst), imm);
+    if (imm) {
+        compiler.sshr(toMmxH4(dst), toMmxH4(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::pslldMmxMmx(MMXRegPtr dst, MMXRegPtr src) {
@@ -6270,11 +6275,15 @@ void JitArmV8CodeGen::pslldMmx(MMXRegPtr dst, U32 imm) {
 }
 
 void JitArmV8CodeGen::psrldMmx(MMXRegPtr dst, U32 imm) {
-    compiler.ushr(toMmxS2(dst), toMmxS2(dst), imm);
+    if (imm) {
+        compiler.ushr(toMmxS2(dst), toMmxS2(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psradMmx(MMXRegPtr dst, U32 imm) {
-    compiler.sshr(toMmxS2(dst), toMmxS2(dst), imm);
+    if (imm) {
+        compiler.sshr(toMmxS2(dst), toMmxS2(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psllqMmxMmx(MMXRegPtr dst, MMXRegPtr src) {
@@ -6293,7 +6302,9 @@ void JitArmV8CodeGen::psllqMmx(MMXRegPtr dst, U32 imm) {
 }
 
 void JitArmV8CodeGen::psrlqMmx(MMXRegPtr dst, U32 imm) {
-    compiler.ushr(toMmxD1(dst), toMmxD1(dst), imm);
+    if (imm) {
+        compiler.ushr(toMmxD1(dst), toMmxD1(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::paddbMmxMmx(MMXRegPtr dst, MMXRegPtr src) {
@@ -6699,11 +6710,16 @@ void JitArmV8CodeGen::psllwXmm(SSERegPtr dst, U32 imm) {
 }
 
 void JitArmV8CodeGen::psradXmm(SSERegPtr dst, U32 imm) {
-    compiler.sshr(toSseS4(dst), toSseS4(dst), imm);
+    // ARM immediate right shifts cannot encode zero; x86 leaves dst unchanged.
+    if (imm) {
+        compiler.sshr(toSseS4(dst), toSseS4(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psrawXmm(SSERegPtr dst, U32 imm) {
-    compiler.sshr(toSseH8(dst), toSseH8(dst), imm);
+    if (imm) {
+        compiler.sshr(toSseH8(dst), toSseH8(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psrldqXmm(SSERegPtr dst, U32 imm) {
@@ -6717,15 +6733,21 @@ void JitArmV8CodeGen::psrldqXmm(SSERegPtr dst, U32 imm) {
 }
 
 void JitArmV8CodeGen::psrlqXmm(SSERegPtr dst, U32 imm) {
-    compiler.ushr(toSseD2(dst), toSseD2(dst), imm);
+    if (imm) {
+        compiler.ushr(toSseD2(dst), toSseD2(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psrldXmm(SSERegPtr dst, U32 imm) {
-    compiler.ushr(toSseS4(dst), toSseS4(dst), imm);
+    if (imm) {
+        compiler.ushr(toSseS4(dst), toSseS4(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psrlwXmm(SSERegPtr dst, U32 imm) {
-    compiler.ushr(toSseH8(dst), toSseH8(dst), imm);
+    if (imm) {
+        compiler.ushr(toSseH8(dst), toSseH8(dst), imm);
+    }
 }
 
 void JitArmV8CodeGen::psllqXmmXmm(SSERegPtr dst, SSERegPtr src) {

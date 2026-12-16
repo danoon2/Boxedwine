@@ -133,7 +133,7 @@ public:
 #else
     U64 userTime = 0;    
 #endif
-    bool terminating = false;
+    std::atomic<bool> terminating{false};
     U32 clear_child_tid = 0;
     U32 debugRegs[8] = {};
     bool ptraceStopPending = false;

@@ -165,22 +165,22 @@ do not validate the application's preloader-bypass mode.
 The inputs are:
 
 - BoxedWine Wine 11 filesystem:
-  `https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip`
+  `https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip`
 - Wine 11 tests:
   `https://boxedwine.org/v2/1/wine_tests_v4.zip`
 - Prepared local graphics-test bundle:
   `tools/testing/wine/wine_tests_v6.zip`
 
 They are cached in
-`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/wineTests`. The `/latest/` filesystem
-is fetched afresh with HTTP cache revalidation requested on every run. If the
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/wineTests`. The default `/v2/66/`
+download and explicit `/latest/` URLs request cache revalidation on every run. If the
 download fails, the run fails instead of falling back to an older filesystem.
 The downloaded archive is stored by SHA-256 so each run keeps using the same
 revision even if another run fetches a newer release. Its revision and SHA-256
 are printed before tests start.
 
-An explicit versioned `--filesystem-url` uses a separate cache for that URL and
-reuses nonempty cached downloads. The versioned test archive is also reused.
+If you use `--filesystem-url` to select another numbered revision, the runner
+reuses nonempty downloads cached for that URL. It also reuses the test archive.
 Downloads use a `.part` file so an interrupted transfer does not replace a
 cached artifact.
 
@@ -243,7 +243,7 @@ Other useful overrides are:
 
 ```text
 --cache-dir PATH       Download and run cache directory
---filesystem-url URL   BoxedWine Wine 11 filesystem ZIP (default: /v2/latest/)
+--filesystem-url URL   BoxedWine Wine 11 filesystem ZIP (default: /v2/66/)
 --tests-url URL        Wine 11 test ZIP
 --timeout SECONDS      Per-group timeout (default: 180)
 ```

@@ -6813,6 +6813,34 @@ void testJitSignalPendingReset() {
 #endif
 }
 
+void testJitThreadTermination() {
+#if defined(BOXEDWINE_JIT) && defined(BOXEDWINE_MULTI_THREADED)
+    TestContext& context = testContext();
+    testNewInstruction(0);
+    testPushCode8(0x43); // inc ebx
+    testRunCPU();
+
+    CPU* cpu = context.cpu;
+    cpu->eip.u32 = 0;
+    cpu->nextOp = context.memory->getDecodedOp(TEST_CODE_ADDRESS);
+    const U32 before = cpu->reg[3].u32;
+    cpu->jitSignalPending.store(0, std::memory_order_release);
+    std::thread terminator([&]() {
+        context.process->requestThreadTermination(context.thread->id);
+    });
+    terminator.join();
+    if (!cpu->jitSignalPending.load(std::memory_order_acquire)) {
+        testFail("terminating a running thread must interrupt compiled loops");
+    }
+    // A request may arrive just before dispatch, with an entry already cached.
+    cpu->run();
+    context.thread->terminating = false;
+    if (cpu->reg[3].u32 != before) {
+        testFail("a terminating thread reentered guest code after consuming the JIT poll");
+    }
+#endif
+}
+
 void testJitSignalPendingQueuedSignal() {
 #ifdef BOXEDWINE_JIT
     TestContext& context = testContext();

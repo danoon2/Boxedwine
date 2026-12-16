@@ -15,17 +15,59 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 61 is prepared locally in `tmp/filesystem-v61-release`. Master targets
-`/v2/61/` for native catalogs, automation and web downloads; the 26R2 release keeps
-its separate `/v2/26R2/` paths. It makes DirectMusic's automatically created
+Revision 66 backports [Wine's MIDI stream cleanup](https://github.com/wine-mirror/wine/commit/0e7224e8522e8dab5aab43c73b94778891c035c8).
+When the MIDI output cannot open, Wine must remove the stream from its ID
+lookup tree before freeing it. Otherwise F-22 Raptor can crash on a later
+music change. The [failed-open probe](probes/midi-stream-open.c) reproduces
+the crash on the second call in revision 65. Run it in a fresh prefix and
+check for `PASS-64-MIDI-OPENS` in both release variants.
+
+Only `winmm.dll.so`, `version.txt` and `changes.txt` differ from revision 65.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/66/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v66-release`.
+
+Revision 65 fixes a hang when skipping the System Shock 2 intro. Both
+variants rebuild the [DirectShow parser and GStreamer backend](#directshow-movie-shutdown).
+Only `winegstreamer.dll.so`, `winegstreamer.so`, `version.txt` and `changes.txt`
+differ from revision 64. The archives are retained at `/v2/65/`. Build and
+validation records are in `tmp/filesystem-v65-release`.
+
+Revision 64 fixes Diablo II's inactive Readme title bar when Video Test closes.
+The [foreground caption patch](patches/wine11_win32u_foreground_caption.patch)
+updates the caption when a locally active window gains the foreground, without
+repeating keyboard focus or window activation. Only `win32u.so`, `version.txt`
+and `changes.txt` differ from revision 63 in each variant.
+The archives are retained at `/v2/64/`. Build and validation records are in
+`tmp/filesystem-v64-release`.
+
+Revision 63 fixes The Real Deal's hidden installer dialog. Both release
+configurations rebuild `wineserver` and `winex11.so` from the revised
+[stacking patch](patches/wine11_x11_unmanaged_stacking.patch). Only these
+binaries, `version.txt` and `changes.txt` differ from revision 62. The initialized
+prefixes, update markers, Vulkan configuration and WebGL DLLs are preserved.
+The archives are retained at `/v2/63/`. Build and validation
+records are in `tmp/filesystem-v63-release`.
+
+Revision 62 introduced the unmanaged X11 stacking fix for SimTower in both
+filesystem variants. Only `winex11.so`, `version.txt` and `changes.txt` differ
+from revision 61. Its archives remain under `/v2/62/`, with validation records
+in `tmp/filesystem-v62-release`.
+The engine must include the XQueryTree and sibling-relative ConfigureWindow
+support from `17fe782f4` before using this Wine driver.
+Both archives pass SimTower installation/gameplay on Linux x64 and in browser
+ST, MT, JIT and MT-JIT, plus the 131-check native stacking probe. The full archive
+also passes Diablo II and System Shock 2. Smoke, builder, runner, Windows package
+and distribution checks pass; the entire multi-platform app suite was not rerun.
+
+Revision 61 made DirectMusic's automatically created
 sound object support DirectSound8, preventing Ski Resort Extreme from disabling
 all audio after initialization. Music still requires unimplemented DirectMusic
 scripting support. Both variants rebuild `dmime.dll.so`; only that module,
 `version.txt` and `changes.txt` differ from revision 60. Initialized prefixes,
 update markers, ZIP metadata and separate WebGL DLLs are preserved. The native
-catalog and automation pins select the candidate; publish the two ZIPs before
-using the new pins or publishing a catalog that selects revision 61. Nothing
-from revision 61 has been uploaded.
+catalog and automation pins selected that release at `/v2/26R2/`. Its retained
+artifacts and receipts are in `tmp/filesystem-v61-release`.
 
 Both packaged variants pass the 64-check DirectMusic probe on native Windows.
 The web package also passes in ST, MT, ST JIT and MT JIT, with a full-package ST
@@ -36,21 +78,15 @@ Windows UI runtime checks and Java runner regressions pass. The qualification
 record retains corrected test setup failures. Host playback quality, sustained
 play and broad worker automation were not qualified.
 
-Revision 60 is hosted at `/v2/60/`, with separate `/v2/26R2/` copies for the
-unreleased application release. Artifacts and receipts are in
+Revision 60 is retained at `/v2/60/`. Artifacts and receipts are in
 `tmp/filesystem-v60-release`. It corrects
 the existing X11 input-thread patch so capture uses the foreground application's
 cursor and visibility count. Both variants rebuild `winex11.so`; only that
 module, `version.txt` and `changes.txt` differ from revision 59. All other member
 bytes and ZIP metadata, including initialized prefixes and Wine update markers,
-are preserved. The revision 60 full and web packages were qualified with matching
-native catalog, automation and web pins. The hosted `26R2/filesV2.xml` selects
-revision 60 until the candidate is published. Master previously used
-`publication_directory: 60`; its current profiles target revision 61.
-Both hosted revision 60 ZIPs match the validated hashes; the
-filesystem contents and hashes are unchanged from the 26R2 copies. The original
-26R2 publication uploaded only the two ZIPs and catalog and left `/v2/latest`
-on revision 59.
+are preserved. The two numbered ZIPs match the original 26R2 downloads.
+The 26R2 publication updated both ZIPs and the hosted catalog, leaving
+`/v2/latest` on revision 59.
 
 Both packages pass native cursor and input-queue probes, filesystem smoke tests,
 and RollerCoaster Tycoon Demo's menu/Forest Frontiers checks without loose driver
@@ -276,7 +312,8 @@ Build the incremental base with `build_avi_base.py --work-dir <fresh WSL directo
 non-documentation parent member and its permissions. `runtime_documents.py`
 defines the shared packaging exclusions. `*-records.zip` contains excluded
 records; `TinyCore15WineBase-avi-sources.zip` contains the parser source and recipe.
-`probes/avi-playback.c` checks demuxing, duration, a decoded frame and completion.
+`probes/avi-playback.c` checks demuxing, duration, a decoded frame, stopping
+while paused and playing the same graph to completion after restart.
 
 Wine 11 includes
 [`wine11_desktop_close_timer.patch`](patches/wine11_desktop_close_timer.patch)
@@ -1228,6 +1265,69 @@ tmp_oss/        staged OSS header tree
 ```
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
+
+## DirectShow movie shutdown
+
+Skipping the System Shock 2 intro can leave a Wine 11 output thread waiting
+for a buffer while Stop waits for that thread to exit. The
+[GStreamer patch](patches/wine11_gstreamer_stop_streams.patch) disables all
+connected streams before joining any output thread. Disabling a stream wakes
+both readers and writers. A cancelled read during Stop must not send an
+end-of-stream notification. Rebuild both `winegstreamer.dll.so` and
+`winegstreamer.so` for each filesystem.
+
+From a configured 32-bit Wine build directory, set `src` to the absolute Wine
+source path and `probes` to this directory's `probes` folder. Build the
+[blocked reader test](probes/gstreamer-stop.c) using the i386 development files.
+
+```sh
+export PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
+gcc -m32 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -D__WINESRC__ -DWINE_UNIX_LIB -Iinclude -I"$src/include" \
+    -I"$src/dlls/winegstreamer" -Idlls/winegstreamer \
+    "$probes/gstreamer-stop.c" -o gstreamer-stop $(pkg-config --cflags --libs gstreamer-1.0)
+timeout 5s ./gstreamer-stop
+```
+
+Stock Wine 11.0 times out. The patched parser should cancel 1,000 reads.
+Also run the [AVI probe](probes/avi-playback.c) and the unmodified System
+Shock 2 browser recording in single-threaded mode through the exit summary.
+
+## Unmanaged X11 window stacking
+
+Wine 11 uses `wine11_x11_unmanaged_stacking.patch` for both the server's
+owned-window order and its presentation on unmanaged X11 desktops. Rebuild
+and package `wineserver` and `winex11.so` together for the main and web
+filesystems. The engine must support `XQueryTree` and sibling-relative
+stacking. Run the [owned-window stacking regression](probes/x11-owned-stacking.md)
+and the Real Deal, SimTower and Diablo II install and play scripts.
+
+## Foreground activation and dialog captions
+
+In Diablo II, Video Test can open its results window before the installer
+processes a request to activate Readme. Readme then becomes active on its
+own thread while Video Test has the foreground. When Video Test exits, the
+foreground changes but the installer's active window stays the same. Wine
+can leave Readme's caption gray even though the Yes button has keyboard
+focus. Clicking the title bar requests the foreground it already has.
+
+The [Wine 11 foreground patch](patches/wine11_win32u_foreground_caption.patch)
+sends the missing `WM_NCACTIVATE` on that handoff. Rebuild `win32u.so` for
+each filesystem. Keep the active-caption check in the Diablo II recording.
+
+Build the [two-thread probe](probes/foreground-caption.c) from this directory
+and run it on an isolated desktop with a fresh Wine prefix or Boxedwine root.
+
+```sh
+i686-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -fno-stack-protector \
+    -nostdlib -mwindows -Wl,--entry,_entry probes/foreground-caption.c \
+    -o foreground.exe -luser32 -lkernel32
+```
+
+Check `C:\foreground.log` for `checks=6 failures=0`. Both the helper and the
+dialog thread request the foreground. Each handoff should activate the
+caption once, with no second `WM_ACTIVATE`. Stock Wine 11.0 and 12.0-rc2
+under unmanaged X11 and filesystem 63 fail four checks.
 
 ## D3D10 Partial Stream Output
 

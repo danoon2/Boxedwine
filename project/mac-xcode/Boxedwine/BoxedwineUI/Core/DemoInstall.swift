@@ -16,7 +16,8 @@ extension LibraryRepository {
         let package = try validateWine(runtime, control: control)
         if let version = demo.wineVersion, package.info.wineVersion != version { throw DemoError.wineVersion(version) }
         if demo.glide != nil {
-            guard package.info.wineVersion == "11.0", ["11", "12", "13", "14"].contains(package.info.filesystemVersion) else { throw DemoError.glideMissing }
+            // Revision 11 introduced the required wrapper. Check later packages for the DLL too.
+            guard package.info.wineVersion == "11.0", let revision = Int(package.info.filesystemVersion), revision >= 11 else { throw DemoError.glideMissing }
             let path = Self.driveC + "/windows/system32/glide2x.dll"
             let files = try DemoRegistry.read([path], from: runtime, control: control, missing: DemoError.glideMissing)
             guard files[path]?.prefix(2) == Data("MZ".utf8) else { throw DemoError.glideMissing }

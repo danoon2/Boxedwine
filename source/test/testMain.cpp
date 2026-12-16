@@ -91,9 +91,13 @@ void testX11HiddenWindowInvalidation();
 void testX11DialogFocusRevert();
 void testX11DisplayWindowCleanup();
 void testX11WindowAttributes();
+void testX11QueryTree();
+void testX11ConfigureStacking();
 void testX11PointerGrabOwnership();
 void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
+void testX11RelativeMouseCoordinates();
+void testX11RaisedTransientWindow();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
 void testSDLGlConcurrentInitialization();
@@ -113,6 +117,7 @@ void testTerminationPinsThreadDuringLookup();
 void testSigsuspendWakeRetainsConditionsUnderThreadLock();
 void testThreadStartPublishesHandleBeforeEntry();
 void testNativeThreadAffinity();
+void testCpuCountConfiguration();
 void testOpenHandlePublicationLifetime();
 void testResolvedFileOpenAfterUnlink();
 void testCreateFileResolutionAndIdentity();
@@ -852,6 +857,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testArmJitPollExitState, "Test ARM JIT poll exit state", TEST_ENTRY_SERIAL},
 #endif
     {testJitSignalPendingReset, "Test JIT signal pending reset", TEST_ENTRY_SERIAL},
+    {testJitThreadTermination, "Test JIT thread termination", TEST_ENTRY_SERIAL},
     {testJitSignalPendingQueuedSignal, "Test JIT signal pending queued signal", TEST_ENTRY_SERIAL},
     {testJitSignalPendingDispatch, "Test JIT signal pending dispatch", TEST_ENTRY_SERIAL},
     {testHardwareBreakpointRaisesTrap, "Test hardware breakpoint raises trap", TEST_ENTRY_SERIAL},
@@ -1186,6 +1192,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11DialogFocusRevert, "Test X11 focus returns to a closing dialog's owner"},
     {testX11DisplayWindowCleanup, "Test X11 display close and process exit destroy owned windows"},
     {testX11WindowAttributes, "Test X11 window attributes across clients and remapping"},
+    {testX11QueryTree, "Test X11 query tree across clients and reparenting"},
+    {testX11ConfigureStacking, "Test X11 sibling and conditional stacking"},
     {testX11PointerGrabOwnership, "Test X11 pointer grab ownership across clients"},
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
@@ -1207,6 +1215,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testTerminationPinsThreadDuringLookup, "Test termination pins thread during lookup", TEST_ENTRY_SERIAL},
     {testSigsuspendWakeRetainsConditionsUnderThreadLock, "Test sigsuspend wake retains conditions under thread lock", TEST_ENTRY_SERIAL},
     {testNativeThreadAffinity, "Test native thread CPU affinity", TEST_ENTRY_SERIAL},
+    {testCpuCountConfiguration, "Test CPU count cache across affinity changes", TEST_ENTRY_SERIAL},
     {testThreadStartPublishesHandleBeforeEntry, "Test thread start publishes handle before entry", TEST_ENTRY_SERIAL},
     {testOpenHandlePublicationLifetime, "Test open handle publication and destruction lifetime", TEST_ENTRY_SERIAL},
     {testResolvedFileOpenAfterUnlink, "Test resolved file open after unlink rejects replacement", TEST_ENTRY_SERIAL},
@@ -1344,6 +1353,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testStartupArgsLocalServerOption, "Test startup args local server option", TEST_ENTRY_SERIAL},
 #endif
     {testCapturedMouseSensitivity, "Test captured mouse sensitivity and recentering"},
+    {testX11RelativeMouseCoordinates, "Test relative mouse coordinates across clicks and warps"},
+    {testX11RaisedTransientWindow, "Test raised transient window stacking"},
     {testSharedFutexUnmappedAddressReturnsEFAULT, "Test unmapped shared futex returns EFAULT"},
 #ifdef BOXEDWINE_MULTI_THREADED
     {testTerminatingThreadDoesNotEnterFutexWait, "Test terminating thread does not enter futex wait"},

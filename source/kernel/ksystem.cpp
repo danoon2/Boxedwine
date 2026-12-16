@@ -51,6 +51,7 @@ U32 KSystem::startTimeTicks;
 U64 KSystem::startTimeMicroCounter;
 U64 KSystem::startTimeSystemTime;
 BString KSystem::title;
+U32 KSystem::cpuCount = 1;
 #ifdef BOXEDWINE_MULTI_THREADED
 U32 KSystem::cpuAffinityCountForApp = 0;
 #endif
@@ -79,7 +80,18 @@ bool KSystem::useF64 = true;
 
 BOXEDWINE_CONDITION KSystem::processesCond(std::make_shared<BoxedWineCondition>(B("KSystem::processesCond")));
 
+#ifdef BOXEDWINE_MULTI_THREADED
+void KSystem::setCpuAffinityCountForApp(U32 count) {
+    cpuAffinityCountForApp = count;
+    U32 hostCount = Platform::getCpuCount();
+    cpuCount = count && count < hostCount ? count : hostCount;
+}
+#endif
+
 void KSystem::init(bool disableLinearMemory) {
+#ifdef BOXEDWINE_MULTI_THREADED
+    setCpuAffinityCountForApp(cpuAffinityCountForApp);
+#endif
     KSystem::adjustClock = false;
     KSystem::nextThreadId=10;
     KSystem::processes.clear();
@@ -173,7 +185,7 @@ U32 KSystem::uname(KThread* thread, U32 address) {
     memory->strcpy(address + 65, name); // nodename
     memory->strcpy(address + 130, "5.15.10-20-generic"); // release
 #ifdef BOXEDWINE_MULTI_THREADED
-    if (Platform::getCpuCount() > 1 && KSystem::cpuAffinityCountForApp != 1) {
+    if (getCpuCount() > 1) {
         memory->strcpy(address + 105, "SMP Boxedwine"); // version
     } else {
         memory->strcpy(address + 105, "Boxedwine"); // version

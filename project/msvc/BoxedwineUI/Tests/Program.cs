@@ -71,6 +71,8 @@ sealed partial class TestSuite
         work = Path.Combine(Path.GetFullPath(args.FirstOrDefault(a => !a.StartsWith('-')) ?? "../../../../../../tmp/native-ui-tests"), Guid.NewGuid().ToString("N")); Directory.CreateDirectory(work);
         Console.WriteLine("Test workspace: " + work);
         fixture = WineFixture("wine.zip"); wine = await Packages.ValidateWine(fixture, default);
+        await InstallerWindowsVersionTests(args);
+        if (args.Contains("--installer-version-check")) { Console.WriteLine($"{passes} passed, {Failures} failed."); return; }
         if (args.Contains("--runtime-only"))
         {
             await RuntimeShutdownTests();
@@ -211,7 +213,7 @@ sealed partial class TestSuite
             await Throws(() => { using var second = new LibraryRepository(repository.DirectoryPath); return Task.CompletedTask; }, "concurrent writer");
             var app = repository.AddBuiltIn("notepad", wine); repository.Remove(app.Id); Check(repository.Load().Apps.Count == 0); Check(Directory.Exists(repository.Root(app)));
             repository.Restore(app.Id); Check(repository.Load().Apps.Single().Id == app.Id); repository.Delete(app.Id); Check(!Directory.Exists(repository.AppDirectory(app))); Check(repository.Load().RemovedApps.Count == 0);
-            await Throws(() => { repository.Save(new LibraryDocument { Version = 14 }); return Task.CompletedTask; }, "newer format");
+            await Throws(() => { repository.Save(new LibraryDocument { Version = 15 }); return Task.CompletedTask; }, "newer format");
         });
         await Test("Portable import, companion files and cancellation rollback", async () =>
         {

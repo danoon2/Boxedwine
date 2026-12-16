@@ -462,6 +462,7 @@ void KNativeInputSDL::setMouseCaptureReleased(bool released) {
         if (ownsRelativeMouseMode) {
             SDL_SetRelativeMouseMode(SDL_FALSE);
             ownsRelativeMouseMode = false;
+            if (XServer* server = XServer::getServer(true)) server->setRelativeMouseMode(false);
         }
         SDL_SetCursor(SDL_GetDefaultCursor());
         SDL_ShowCursor(SDL_ENABLE);
@@ -751,6 +752,9 @@ void KNativeInputSDL::setMousePos(int x, int y) {
         }
         const CapturedMouse::HostPosition host = {x, y};
         if (XServer* server = XServer::getServer(true)) server->warpCapturedMouse(guestX, guestY, &host);
+        // Relative input has a guest cursor independent of SDL's absolute
+        // position. A guest recenter must not move the physical host pointer.
+        if (ownsRelativeMouseMode) return;
         KNativeSystem::warpMouse(x, y);
     });
 }
@@ -903,10 +907,19 @@ void KNativeInputSDL::updateRelativeMouseMode() {
     if (Player::instance) wanted = false;
 #endif
     if (wanted && !ownsRelativeMouseMode) {
-        if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0) ownsRelativeMouseMode = true;
+        int x, y;
+        getMousePos(&x, &y, false);
+        if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0) {
+            server->setRelativeMouseMode(true, x, y);
+            ownsRelativeMouseMode = true;
+        }
     } else if (!wanted && ownsRelativeMouseMode) {
+        int x = 0, y = 0;
+        bool restorePosition = server && server->getRelativeMousePosition(x, y);
         SDL_SetRelativeMouseMode(SDL_FALSE);
         ownsRelativeMouseMode = false;
+        if (server) server->setRelativeMouseMode(false);
+        if (restorePosition && sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) setMousePos(x, y);
     }
     // SDL relative mode and hidden-cursor mouse look both require a host grab,
     // even when the guest did not specify an X11 confinement window.

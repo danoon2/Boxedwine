@@ -111,6 +111,12 @@ struct XWindowChanges {
 #define CWSibling		(1<<5)
 #define CWStackMode		(1<<6)
 
+#define Above 0
+#define Below 1
+#define TopIf 2
+#define BottomIf 3
+#define Opposite 4
+
 typedef struct {
 	U32 flags;	/* marks which fields in this structure are defined */
 	S32 x, y;		/* obsolete for new window mgrs, but clients */
@@ -163,8 +169,8 @@ public:
 	void writeAttributes(KThread* thread, const DisplayDataPtr& data, U32 address);
 	int clearArea(KThread* thread, S32 x, S32 y, U32 width, U32 height, Bool exposures);
 	void setTransient(U32 w);
-	void iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients = false);
-	void iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback, bool includeTransients = false);
+	void iterateMappedChildrenFrontToBack(std::function<bool(const XWindowPtr& child)> callback);
+	void iterateMappedChildrenBackToFront(std::function<bool(const XWindowPtr& child)> callback);
 	void iterateAllMappedDescendants(std::function<void(const XWindowPtr& child)> callback);
 	VisualPtr getVisual() {return visual;}
 
@@ -195,6 +201,7 @@ public:
 	void input2Notify(const DisplayDataPtr& data, S32 x, S32 y, U32 type);
 
 	XWindowPtr getParent() {return parent;}
+	std::vector<U32> getChildrenBottomToTop();
 	bool mapped() {return this->isMapped;}
 	bool isThisAndAncestorsMapped();
 	XWindowPtr getTopMappedChild();

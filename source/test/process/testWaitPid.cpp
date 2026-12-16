@@ -825,14 +825,53 @@ void testWaitPidPublicationLockOrder() {
 #endif
 }
 
+void testCpuCountConfiguration() {
+    // Host discovery can happen before application arguments are applied.
+    // Reconfiguring an application must refresh the guest view, not the host cache.
+    U32 hostCount = Platform::getCpuCount();
+#ifdef BOXEDWINE_MULTI_THREADED
+    U32 previousCount = KSystem::getCpuAffinityCountForApp();
+    TestContext& context = testContext();
+    U32 maskBytes = ((hostCount + 31) / 32) * sizeof(U32);
+    bool passed = hostCount != 0;
+    for (U32 requested : {0u, 1u, 2u, 0xffffffffu, 1u, 0u}) {
+        KSystem::setCpuAffinityCountForApp(requested);
+        U32 expected = requested && requested < hostCount ? requested : hostCount;
+        passed &= Platform::getCpuCount() == hostCount;
+        passed &= KSystem::getCpuCount() == expected;
+
+        context.memory->memset(STATUS_ADDRESS, 0xff, maskBytes);
+        context.cpu->reg[0].u32 = 242; // sched_getaffinity
+        context.cpu->reg[3].u32 = 0; // current thread
+        context.cpu->reg[1].u32 = maskBytes;
+        context.cpu->reg[2].u32 = STATUS_ADDRESS;
+        context.cpu->eip.u32 = 0;
+        ksyscall(context.cpu, 2);
+        passed &= context.cpu->reg[0].u32 == ((expected + 31) / 32) * sizeof(U32);
+        for (U32 bit = 0; bit < maskBytes * 8; ++bit) {
+            bool set = (context.memory->readb(STATUS_ADDRESS + bit / 8) & (1u << (bit % 8))) != 0;
+            passed &= set == (bit < expected);
+        }
+    }
+    KSystem::setCpuAffinityCountForApp(previousCount);
+    if (!passed) {
+        testFail("CPU count cache or guest affinity mask was stale after reconfiguration");
+    }
+#else
+    if (hostCount != 1 || KSystem::getCpuCount() != 1) {
+        testFail("single-threaded builds must report one CPU");
+    }
+#endif
+}
+
 void testNativeThreadAffinity() {
 #if defined(BOXEDWINE_MULTI_THREADED) && defined(__linux__) && !defined(__EMSCRIPTEN__)
     cpu_set_t available;
     if (sched_getaffinity(getpid(), sizeof(available), &available)) {
         testFail("could not read the test process CPU mask");
     }
-    U32 previousCount = KSystem::cpuAffinityCountForApp;
-    KSystem::cpuAffinityCountForApp = 1;
+    U32 previousCount = KSystem::getCpuAffinityCountForApp();
+    KSystem::setCpuAffinityCountForApp(1);
     KProcessPtr process = KProcess::create();
     process->memory = KMemory::create(process.get());
     KThread* child = process->createThread();
@@ -874,7 +913,7 @@ void testNativeThreadAffinity() {
         platformJoinThread(child);
     }
     threadStartTestEntry = {};
-    KSystem::cpuAffinityCountForApp = previousCount;
+    KSystem::setCpuAffinityCountForApp(previousCount);
     process->deleteThread(child);
     KSystem::eraseProcess(process->id);
     if (!passed) {
@@ -904,8 +943,8 @@ void testNativeThreadAffinity() {
         GROUP_AFFINITY actual = {};
         return GetThreadGroupAffinity(handle, &actual) && actual.Mask == expectedMask(count);
     };
-    U32 previousCount = KSystem::cpuAffinityCountForApp;
-    KSystem::cpuAffinityCountForApp = 1;
+    U32 previousCount = KSystem::getCpuAffinityCountForApp();
+    KSystem::setCpuAffinityCountForApp(1);
     KProcessPtr process = KProcess::create();
     process->memory = KMemory::create(process.get());
     KThread* child = process->createThread();
@@ -947,7 +986,7 @@ void testNativeThreadAffinity() {
         passed &= selfPassed;
     }
     threadStartTestEntry = {};
-    KSystem::cpuAffinityCountForApp = previousCount;
+    KSystem::setCpuAffinityCountForApp(previousCount);
     process->deleteThread(child);
     KSystem::eraseProcess(process->id);
     if (!passed) testFail("Windows thread affinity did not match the requested allowed CPUs");

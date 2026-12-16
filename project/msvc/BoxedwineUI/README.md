@@ -4,7 +4,8 @@ A WPF desktop frontend for Boxedwine, using the same workflows and saved-app
 format as the native Mac frontend. It uses Windows controls, native window chrome,
 file/folder pickers, keyboard navigation, drag and drop, and .NET's Fluent theme.
 Settings supports the Windows appearance setting, Light, and Dark, with live
-changes across open windows. System high-contrast colors are respected.
+changes across open windows. When Windows has no saved app color preference,
+the UI defaults to Light. System high-contrast colors are respected.
 
 App Settings → General includes an ordered CD-ROM image list. Add one or several
 ISO/CUE images, drag rows to reorder them (or use Alt+Up/Down or the row's context
@@ -79,17 +80,16 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins the locally prepared Wine 11.0 V61
-candidate at `/v2/61/`. The 26R2 release keeps its separate `/v2/26R2/` downloads.
-Upload the two candidate ZIPs before using the new pins or publishing a catalog
-that selects revision 61; it has not been published. Archives and validation records are in
-`tmp/filesystem-v61-release`. Revision 61 fixes Ski Resort Extreme disabling all
-audio when it queries DirectSound8; music still requires DirectMusic scripting
-support. It preserves revision 60's captured-cursor fix, the installer-dialog
-and flood-fill fixes, initialized prefixes and separate WebGL DLLs. The package
-requires the accompanying
-Boxedwine `Background=None` mapping fix as well as the X11 pointer-grab ownership
-fix in `51672e67e` or later. With a single catalog
+The shared native UI catalog on master pins Wine 11.0 filesystem 66 at
+`/v2/66/`. The release branch keeps its own downloads. Archives and validation
+records are in `tmp/filesystem-v66-release`. Revision 66 fixes a MIDI crash
+in F-22 Raptor and retains the System Shock 2 intro fix and the Diablo II,
+The Real Deal and SimTower window fixes.
+It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
+from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
+The package preserves the DirectSound8, captured-cursor, installer-dialog and
+flood-fill fixes, initialized prefixes, Vulkan configuration and separate WebGL
+DLLs. With a single catalog
 entry, Add App shows the package as text, built-in apps select it automatically,
 and version selection, ZIP import and trial-copy controls and guidance are hidden.
 Settings still offers setup of the supported package when needed. Existing apps
@@ -287,6 +287,7 @@ for copy, refresh and backup behavior. Rebuild the native engine as well as the 
 
 Focused checks:
 
+    dotnet run --project Tests/UI/Boxedwine.UIChecks.csproj -c Release -- C:\Boxedwine2\tmp\theme-checks --themes
     dotnet run --project Tests/Boxedwine.Tests.csproj -c Release -- C:\Boxedwine2\tmp\shared-files-tests --shared-files-only
     dotnet run --project Tests/UI/Boxedwine.UIChecks.csproj -c Release -- C:\Boxedwine2\tmp\shared-files-ui-checks --shared-files
 

@@ -23,25 +23,19 @@ builds need a separate filesystem supplied as described below.
 
 ### Filesystem downloads
 
-- [Latest complete Wine 11 filesystem](https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip)
+- [Complete Wine 11 filesystem, revision 66](https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip)
   for desktop or browser use.
-- [Latest compact Wine 11 web filesystem](https://boxedwine.org/v2/latest/TinyCore15Wine11.0-web.zip)
-  for browser use. The smaller package may omit components needed by some apps;
-  try the complete filesystem if an app needs additional Wine files.
-- [Current 26R2 base filesystem](https://boxedwine.org/v2/26R2/TinyCore15WineBase.zip)
-  for building a Wine filesystem. It does not include Wine or a Wine prefix and
-  cannot be used by itself to run Windows apps. Its current contents match the
-  [v37 base](https://boxedwine.org/v2/37/TinyCore15WineBase.zip) pinned by the
-  Wine build.
+- [Compact Wine 11 web filesystem, revision 66](https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip)
+  for browser use. Try the complete filesystem if an app needs additional Wine files.
+- [Base filesystem, revision 37](https://boxedwine.org/v2/37/TinyCore15WineBase.zip)
+  for building Wine. This is the base pinned in
+  [wine_builds.json](../tools/buildWine/wine_builds.json). It contains neither
+  Wine nor a Wine prefix and cannot run Windows apps by itself.
 
-The `latest` links move when a filesystem is published. For a reproducible
-build, use a numbered URL, such as
-[`/v2/60/TinyCore15Wine11.0.zip`](https://boxedwine.org/v2/60/TinyCore15Wine11.0.zip),
-and keep the engine and filesystem revisions compatible. The current release's
-[legacy catalog](https://boxedwine.org/v2/26R2/filesV2.xml) lists the filesystem
-URL and version used by the legacy launcher; native launchers have their own
-catalog pins, which may differ from `latest`. The base used by the Wine build
-is pinned by version in [wine_builds.json](../tools/buildWine/wine_builds.json).
+Master uses numbered downloads so builds keep the same filesystem when
+`latest` changes. The [revision 66 catalog](https://boxedwine.org/v2/66/filesV2.xml)
+lists the full Wine 11 download. The legacy launcher looks up its catalog by
+application release, independently of the bundled native launcher catalog.
 
 ## Windows
 
@@ -185,7 +179,7 @@ filesystem version dependencies. For example, from `project/emscripten` after
 `make jit`:
 
 ```bash
-curl -fL https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
+curl -fL https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
 node server.mjs --root Build/Jit --port 8000
 ```
 

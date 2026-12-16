@@ -185,6 +185,7 @@ public:
     static U32 getCpuFreqMHz();
     static U32 getCpuCurScalingFreqMHz(U32 cpuIndex);
     static U32 getCpuMaxScalingFreqMHz(U32 cpuIndex);
+    // Cached host CPU count; application affinity is reflected by KSystem::getCpuCount().
     static U32 getCpuCount();
     static void openFileLocation(BString location);
     static bool supportsOpenFileLocation() {return true;}

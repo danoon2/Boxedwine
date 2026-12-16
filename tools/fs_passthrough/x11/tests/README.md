@@ -1,5 +1,28 @@
 # X11 protocol probes
 
+## Transient stacking and focus
+
+`transient-stacking.c` checks mapped and unmapped `ConfigureWindow(Above)`
+requests, independent input focus, rejection of stale focus timestamps, and
+hit testing over the owner and popup. Run against an X server without a window manager:
+
+```sh
+gcc -m32 -O2 -Wall -Wextra -Werror transient-stacking.c -lX11 -o transient-stacking
+xvfb-run -a -s '-screen 0 320x240x24' ./transient-stacking
+```
+
+Run the same binary inside Boxedwine with a disposable root, its directory
+mounted at `/mnt/probes`, and `-bpp 32 -novideo`. Expect
+`TRANSIENT_STACKING checks=18 failures=0` in both cases. The owner stays below
+the unrelated window when its transient is raised. A rejected focus request
+does not undo that raise. These are core X11 semantics; a separate window
+manager can impose policy using the `WM_TRANSIENT_FOR` hint.
+
+See the [X11 protocol's ConfigureWindow and SetInputFocus requests](https://www.x.org/releases/X11R7.7/doc/xproto/x11protocol.html)
+and [ICCCM's WM_TRANSIENT_FOR convention](https://www.x.org/releases/X11R7.7/doc/xorg-docs/icccm/icccm.html).
+The command-line engine can return 1 after normal shutdown without playback;
+use the probe's `TRANSIENT_STACKING` summary to determine its result.
+
 ## Window attributes and capture remapping
 
 `window-attributes.c` checks `XGetWindowAttributes` across two display
@@ -379,6 +402,29 @@ probe and run on Xvfb and Boxedwine at 8 and 32 bits. The expected result is
 `RESULT checks=69312 failures=0`; all three runs passed on October 25, 2026.
 Native tests also check rejection of empty/zero-length patterns without changing
 the GC. This covers the next panic in Wine's debugger after polygon fills.
+
+## Query tree and sibling stacking
+
+`query-tree-stacking.c` compares actual parent/child order with a real X server.
+It includes unmapped and InputOnly children, reparenting, transient hints,
+empty trees, all five stack modes, explicit siblings, border overlap and moves
+in the same request. The 250 deterministic operations must produce identical
+`TREE` lines on Xvfb without a window manager and Boxedwine. Both runs must end
+with `RESULT failures=0`.
+
+```sh
+gcc -m32 -O2 -Wall -Wextra -Werror query-tree-stacking.c -lX11 -o query-tree-stacking
+DISPLAY=:198 ./query-tree-stacking > reference.log
+boxedwine -root /tmp/query-tree-root -zip /path/to/Wine.zip \
+  -mount "$PWD" /mnt/probes -bpp 32 -nosound -novideo \
+  /mnt/probes/query-tree-stacking > boxedwine.log
+diff <(rg '^(TREE|RESULT)' reference.log) <(rg '^(TREE|RESULT)' boxedwine.log)
+```
+
+On December 13, 2026, all 257 output markers matched. The existing
+`transient-stacking.c` probe also passed all 18 checks, including the rule that
+raising a transient does not raise its owner. These are core X11 semantics;
+Windows owned-window policy belongs in Wine's driver.
 
 ## Keyboard delivery
 

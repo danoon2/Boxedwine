@@ -33,7 +33,7 @@ public static class Demos
     internal static List<DemoRecipe> Parse(XDocument xml, string directory, bool allowExternal = false)
     {
         var root = xml.Root ?? throw new InvalidDataException("The demo catalog is empty.");
-        if (root.Name != "XML" || !int.TryParse((string?)root.Attribute("schemaVersion"), out int schema) || schema is < 1 or > 10 || string.IsNullOrEmpty((string?)root.Attribute("release"))) throw new InvalidDataException("Unsupported demo catalog version.");
+        if (root.Name != "XML" || !int.TryParse((string?)root.Attribute("schemaVersion"), out int schema) || schema is < 1 or > 11 || string.IsNullOrEmpty((string?)root.Attribute("release"))) throw new InvalidDataException("Unsupported demo catalog version.");
         string release = (string)root.Attribute("release")!;
         var recipes = new List<DemoRecipe>(); var ids = new HashSet<string>();
         foreach (var item in root.Elements())
@@ -55,6 +55,7 @@ public static class Demos
                 throw new InvalidDataException("Invalid Wine version in demo " + name);
             string? dllOverrides = Optional("WineDllOverrides");
             if (item.Element("AppArguments") != null && schema < 9) throw new InvalidDataException("AppArguments requires schema 9.");
+            if (item.Element("InstallWindowsVersion") != null && (schema < 11 || Field("InstallType") == "Zip")) throw new InvalidDataException("InstallWindowsVersion requires schema 11 and an installer.");
             // Arguments are literal: preserve whitespace and do not apply Help's escape expansion.
             var appArguments = CollectionSnapshot.ParseAppArguments((string?)item.Element("AppArguments"));
             bool disc = Field("InstallType") == "Disc";
@@ -69,10 +70,10 @@ public static class Demos
                 if (schema < 8 || dllOverrides.Length is 0 or > 1024 || dllOverrides.Any(char.IsControl)) throw new InvalidDataException("WineDllOverrides requires schema 8 and a nonempty single-line value of at most 1024 characters.");
                 LaunchArguments.ValidateOverrides(["-env", "WINEDLLOVERRIDES=" + dllOverrides]);
             }
-            var settings = new DemoSettings { WindowsVersion = Optional("WindowsVersion"), Gdi = Boolean("GDIRenderer"), Resolution = Optional("Resolution"), InstallResolution = Optional("InstallResolution"), BitsPerPixel = Number("BitsPerPixel"), CpuCount = Number("CPUCount"), NativeOpenGL = Boolean("NativeOpenGL"), UseEGL = Boolean("UseEGL"), CncDDraw = Boolean("CNCDDraw"), DisableHideCursor = Boolean("DisableHideCursor"), ForceRelativeMouse = Boolean("ForceRelativeMouse") };
+            var settings = new DemoSettings { WindowsVersion = Optional("WindowsVersion"), InstallWindowsVersion = Optional("InstallWindowsVersion"), Gdi = Boolean("GDIRenderer"), Resolution = Optional("Resolution"), InstallResolution = Optional("InstallResolution"), BitsPerPixel = Number("BitsPerPixel"), CpuCount = Number("CPUCount"), NativeOpenGL = Boolean("NativeOpenGL"), UseEGL = Boolean("UseEGL"), CncDDraw = Boolean("CNCDDraw"), DisableHideCursor = Boolean("DisableHideCursor"), ForceRelativeMouse = Boolean("ForceRelativeMouse") };
             if (settings.Resolution != null) LaunchArguments.ValidateResolution(settings.Resolution);
             if (settings.InstallResolution != null) LaunchArguments.ValidateResolution(settings.InstallResolution);
-            if (settings.WindowsVersion is not (null or "win98" or "winxp") || settings.NativeOpenGL == false || settings.BitsPerPixel is int b && b is not (8 or 16 or 32) || settings.CpuCount is int c && c is < 1 or > 64) throw new InvalidDataException("Unsupported demo display, Windows, or CPU setting.");
+            if (settings.WindowsVersion is not (null or "win98" or "winxp") || settings.InstallWindowsVersion is not (null or "win98" or "winxp") || settings.NativeOpenGL == false || settings.BitsPerPixel is int b && b is not (8 or 16 or 32) || settings.CpuCount is int c && c is < 1 or > 64) throw new InvalidDataException("Unsupported demo display, Windows, or CPU setting.");
             if (Field("InstallType") == "Zip" && !address.LocalPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A portable demo requires a ZIP package.");
             if (Field("InstallType") == "Installer" && address.LocalPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) _ = SafeFiles.Beneath(directory, Field("InstallExe"));
             if (Optional("Glide") is string glide && glide != "psVoodoo") throw new InvalidDataException("Unsupported Glide provider.");

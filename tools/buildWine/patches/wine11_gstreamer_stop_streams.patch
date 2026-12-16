@@ -1,0 +1,60 @@
+diff --git a/dlls/winegstreamer/quartz_parser.c b/dlls/winegstreamer/quartz_parser.c
+--- a/dlls/winegstreamer/quartz_parser.c
++++ b/dlls/winegstreamer/quartz_parser.c
+@@ -1480,9 +1480,16 @@
+         }
+         else
+         {
+-            TRACE("Got EOS.\n");
+-            IPin_EndOfStream(pin->pin.pin.peer);
+-            pin->eos = true;
++            /* A cancelled buffer wait during Stop is not end-of-stream. */
++            EnterCriticalSection(&filter->streaming_cs);
++            pin->eos = filter->streaming;
++            LeaveCriticalSection(&filter->streaming_cs);
++
++            if (pin->eos)
++            {
++                TRACE("Got EOS.\n");
++                IPin_EndOfStream(pin->pin.pin.peer);
++            }
+         }
+
+         LeaveCriticalSection(&pin->flushing_cs);
+@@ -1675,8 +1682,23 @@
+         if (!pin->pin.pin.peer)
+             continue;
+
++        /* A demuxer may be blocked on a different pin whose thread has
++         * already exited. Cancel all buffer waits before joining any pin. */
++        wg_parser_stream_disable(pin->wg_stream);
+         IMemAllocator_Decommit(pin->pin.pAllocator);
+-
++    }
++
++    for (i = 0; i < filter->source_count; ++i)
++    {
++        struct parser_source *pin = filter->sources[i];
++
++        if (!pin->pin.pin.peer)
++            continue;
++
++        /* Serialize with the EOS check so Stop cannot miss a new waiter. */
++        EnterCriticalSection(&pin->flushing_cs);
++        pin->eos = false;
++        LeaveCriticalSection(&pin->flushing_cs);
+         WakeConditionVariable(&pin->eos_cv);
+         WaitForSingleObject(pin->thread, INFINITE);
+         CloseHandle(pin->thread);
+diff --git a/dlls/winegstreamer/wg_parser.c b/dlls/winegstreamer/wg_parser.c
+--- a/dlls/winegstreamer/wg_parser.c
++++ b/dlls/winegstreamer/wg_parser.c
+@@ -292,6 +292,8 @@
+         stream->desired_caps = NULL;
+     }
+     pthread_mutex_unlock(&parser->mutex);
++    /* Disabling the stream also cancels wait_parser_stream_buffer(). */
++    pthread_cond_signal(&stream->event_cond);
+     pthread_cond_signal(&stream->event_empty_cond);
+     return S_OK;
+ }

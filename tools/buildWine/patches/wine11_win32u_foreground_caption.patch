@@ -1,0 +1,121 @@
+win32u: Activate the caption when a locally active window gains foreground.
+
+A window can become active on its own input queue while another queue
+owns the foreground. In that case set_active_window() correctly sends
+WM_NCACTIVATE(FALSE). When the foreground later moves to this queue,
+the active HWND can stay the same. The early exit then leaves the caption
+inactive even though the window has keyboard focus. Clicking the caption
+again simply requests the existing foreground window.
+
+This happens when Diablo II's installer processes an activation request
+after Video Test has already opened another window. The independent
+foreground-caption probe also reproduces it on Wine 11.0 and 12.0-rc2.
+
+Distinguish foreground handoffs from ordinary SetActiveWindow and SetFocus
+calls. For both local and queued handoffs, send the missing WM_NCACTIVATE
+only if the same window is still foreground and its caption is inactive.
+Leave WM_ACTIVATE, focus changes and window order alone.
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -1988,15 +1988,15 @@
+ /*******************************************************************
+  *		set_active_window
+  */
+-BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new_active_thread_id )
++BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, enum activation_type type, DWORD new_active_thread_id )
+ {
+     HWND previous = get_active_window();
+     BOOL ret;
+     DWORD old_thread, new_thread;
+     CBTACTIVATESTRUCT cbt;
+
+-    TRACE( "hwnd %p, previous %p, mouse %u, focus %u, new_active_thread_id %04x\n",
+-           hwnd, previous, mouse, focus, new_active_thread_id );
++    TRACE( "hwnd %p, previous %p, mouse %u, type %u, new_active_thread_id %04x\n",
++           hwnd, previous, mouse, type, new_active_thread_id );
+
+     if (previous == hwnd)
+     {
+@@ -2079,7 +2079,7 @@
+     }
+
+     /* now change focus if necessary */
+-    if (focus)
++    if (type != ACTIVATE_NO_FOCUS)
+     {
+         GUITHREADINFO info;
+
+@@ -2096,6 +2096,12 @@
+ done:
+     if (hwnd)
+     {
++        /* The window may already be active on a background input queue.
++         * When that queue becomes foreground only the caption needs activating. */
++        if (type == ACTIVATE_FOREGROUND && previous == hwnd && hwnd == NtUserGetForegroundWindow() &&
++            !(win_get_flags( hwnd ) & WIN_NCACTIVATED))
++            send_message( hwnd, WM_NCACTIVATE, TRUE, 0 );
++
+         if (hwnd == NtUserGetForegroundWindow()) user_driver->pActivateWindow( hwnd, previous );
+         clip_fullscreen_window( hwnd, FALSE );
+     }
+@@ -2127,7 +2133,7 @@
+             return get_active_window();  /* Windows doesn't seem to return an error here */
+     }
+
+-    if (!set_active_window( hwnd, &prev, FALSE, TRUE, 0 )) return 0;
++    if (!set_active_window( hwnd, &prev, FALSE, ACTIVATE_FOCUS, 0 )) return 0;
+     return prev;
+ }
+
+@@ -2174,7 +2180,7 @@
+         if (!(active = get_active_window()) && !set_foreground_window( hwndTop, FALSE, FALSE )) return 0;
+         if (hwndTop != active)
+         {
+-            if (!set_active_window( hwndTop, NULL, FALSE, FALSE, 0 )) return 0;
++            if (!set_active_window( hwndTop, NULL, FALSE, ACTIVATE_NO_FOCUS, 0 )) return 0;
+             if (!is_window( hwnd )) return 0;  /* Abort if window destroyed */
+
+             /* Do not change focus if the window is no longer active */
+@@ -2232,13 +2238,13 @@
+             NtUserMessageCall( previous, WM_WINE_SETACTIVEWINDOW, 0, new_thread_id,
+                                0, NtUserSendNotifyMessage, FALSE );
+         else if (send_msg_new)  /* old window belongs to us but new one to other thread */
+-            ret = set_active_window( 0, NULL, mouse, TRUE, new_thread_id );
++            ret = set_active_window( 0, NULL, mouse, ACTIVATE_FOREGROUND, new_thread_id );
+
+         if (send_msg_new)  /* new window belongs to other thread */
+             NtUserMessageCall( hwnd, WM_WINE_SETACTIVEWINDOW, (WPARAM)hwnd, 0,
+                                0, NtUserSendNotifyMessage, FALSE );
+         else  /* new window belongs to us */
+-            ret = set_active_window( hwnd, NULL, mouse, TRUE, 0 );
++            ret = set_active_window( hwnd, NULL, mouse, ACTIVATE_FOREGROUND, 0 );
+     }
+     return ret;
+ }
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2198,7 +2198,7 @@
+         HWND prev;
+
+         if (!wparam && NtUserGetForegroundWindow() == hwnd) return 0;
+-        if (!set_active_window( (HWND)wparam, &prev, FALSE, TRUE, lparam )) return 0;
++        if (!set_active_window( (HWND)wparam, &prev, FALSE, ACTIVATE_FOREGROUND, lparam )) return 0;
+         return (LRESULT)prev;
+     }
+     case WM_WINE_KEYBOARD_LL_HOOK:
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -97,7 +97,8 @@
+ extern BOOL get_async_keyboard_state( BYTE state[256] );
+ extern BOOL set_capture_window( HWND hwnd, UINT gui_flags, HWND *prev_ret );
+ extern BOOL set_foreground_window( HWND hwnd, BOOL mouse, BOOL force );
+-extern BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, BOOL focus, DWORD new_active_thread_id );
++enum activation_type { ACTIVATE_NO_FOCUS, ACTIVATE_FOCUS, ACTIVATE_FOREGROUND };
++extern BOOL set_active_window( HWND hwnd, HWND *prev, BOOL mouse, enum activation_type type, DWORD new_active_thread_id );
+ extern BOOL set_ime_composition_rect( HWND hwnd, RECT rect );
+ extern void toggle_caret( HWND hwnd );
+ extern void update_mouse_tracking_info( HWND hwnd );

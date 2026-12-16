@@ -1,5 +1,5 @@
 /* Generate an uncompressed AVI and verify DirectShow demuxing, a decoded frame,
- * duration and completion. No proprietary codecs or game data are required.
+ * duration, stop/restart and completion. No proprietary codecs or game data are required.
  * i686-w64-mingw32-gcc -O2 avi-playback.c -o avi-playback.exe -lavifil32 -lole32 -lstrmiids -luuid
  */
 #define COBJMACROS
@@ -99,6 +99,13 @@ done_avi:
         printf("Decoded frame=%ldx%ld bpp=%u red=%d\n", width, height, header->biBitCount, red);
         if (!red) goto done;
     }
+    /* Stop while paused, then reuse the same graph. The parser must release
+     * its blocked readers and enable its output pins again on restart. */
+    hr = IMediaControl_Stop(control);
+    if (FAILED(hr)) goto done;
+    hr = IMediaControl_GetState(control, 10000, &state);
+    if (hr != S_OK || state != State_Stopped) goto done;
+    printf("Stopped before completion, restarting graph\n");
     hr = IMediaControl_Run(control);
     if (FAILED(hr)) goto done;
     hr = IMediaEvent_WaitForCompletion(events, 15000, &event);

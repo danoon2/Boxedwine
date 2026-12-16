@@ -13,7 +13,7 @@ internal sealed class AppIconEditor : DockPanel
     private readonly LibraryApp app;
     private readonly Func<LibraryApp, ImageSource?> resolveIcon;
     private readonly Image preview = new() { Stretch = Stretch.Uniform };
-    private readonly TextBlock fallback = new() { Text = "\uE8A5", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 24,
+    private readonly TextBlock fallback = new() { Text = "\uE8A5", FontSize = 24,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock status = new() { FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button automatic = new() { Content = "Use automatic", Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(8, 0, 0, 0) };
@@ -21,6 +21,7 @@ internal sealed class AppIconEditor : DockPanel
     public AppIconEditor(Window owner, LibraryApp app, Func<LibraryApp, ImageSource?> resolveIcon)
     {
         this.app = app; this.resolveIcon = resolveIcon;
+        fallback.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
         var icon = new Grid { Width = 40, Height = 40, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         var background = new Border { CornerRadius = new CornerRadius(4), Child = fallback };
         background.SetResourceReference(Border.BackgroundProperty, "PanelBrush");

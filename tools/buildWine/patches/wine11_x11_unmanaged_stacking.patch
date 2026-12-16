@@ -1,0 +1,195 @@
+wineserver, winex11: Keep owned popups above their owners on show.
+
+Without a window manager, focusing an owner unconditionally raises its X
+window over owned popups. Position updates also ignore non-topmost sibling
+placements. Expose events can then overwrite the server z-order with the
+obsolete physical order. SimTower's tutorial disappears behind its main
+window on stock Wine 11.0 and Wine 12.0-rc2 with Managed=N.
+
+Showing a hidden popup with SWP_NOZORDER can preserve an obsolete position
+below a newly assigned owner. Repair the inverted pair in the server before
+computing visibility, leaving windows above the owner in place.
+
+A mouse move can be queued for the owner just before the popup is mapped.
+In The Real Deal, processing that stale event raises the owner in the
+server between SWP_SHOWWINDOW and the X11 restack. Only reconcile mouse
+and Expose events when a window manager or embedder controls the order.
+
+Apply win32u's order to unmanaged X windows using the preceding visible
+Win32 window as an anchor. Resolve a managed anchor to its root-level frame
+and preserve stacking when setting focus.
+
+Boxedwine requires XQueryTree and sibling XConfigureWindow support.
+
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -1954,7 +1954,25 @@
+     win->window_rect  = *window_rect;
+     win->visible_rect = *visible_rect;
+     win->surface_rect = *surface_rect;
+     win->client_rect  = *client_rect;
+     if (!(swp_flags & SWP_NOZORDER) && win->parent) zorder_changed |= link_window( win, previous );
+-    if (swp_flags & SWP_SHOWWINDOW) win->style |= WS_VISIBLE;
++    if (swp_flags & SWP_SHOWWINDOW)
++    {
++        /* The owner may have moved above a hidden popup since win32u chose
++         * its position. Repair only that inversion, even with SWP_NOZORDER. */
++        if (win->owner && win->parent && win->is_linked)
++        {
++            struct window *owner;
++
++            for (owner = get_prev_window( win ); owner; owner = get_prev_window( owner ))
++                if (owner->handle == win->owner) break;
++            if (owner)
++            {
++                previous = get_prev_window( owner );
++                if (!previous) previous = (owner->ex_style & WS_EX_TOPMOST) ? WINPTR_TOPMOST : WINPTR_TOP;
++                zorder_changed |= link_window( win, previous );
++            }
++        }
++        win->style |= WS_VISIBLE;
++    }
+     else if (swp_flags & SWP_HIDEWINDOW) win->style &= ~WS_VISIBLE;
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -2117,6 +2117,48 @@
+ }
+ 
+ 
++/* Unmanaged windows have no window manager to translate the Win32 z-order.
++ * Anchor each window below its preceding visible sibling, including owned
++ * windows and topmost windows already ordered by win32u. */
++static void sync_window_zorder( struct x11drv_win_data *data )
++{
++    XWindowChanges changes;
++    Window window, parent, root, *children;
++    unsigned int count;
++    HWND prev;
++
++    if (!data->whole_window || data->whole_window == root_window || data->managed || data->embedded) return;
++
++    changes.sibling = None;
++    X11DRV_expect_error( data->display, host_window_error, NULL );
++    for (prev = NtUserGetWindowRelative( data->hwnd, GW_HWNDPREV ); prev;
++         prev = NtUserGetWindowRelative( prev, GW_HWNDPREV ))
++    {
++        if (!(NtUserGetWindowLongW( prev, GWL_STYLE ) & WS_VISIBLE)) continue;
++        /* Use the property instead of get_win_data: the caller holds win_data_mutex. */
++        window = (Window)NtUserGetProp( prev, whole_window_prop );
++        while (window && window != root_window)
++        {
++            if (!XQueryTree( data->display, window, &root, &parent, &children, &count )) break;
++            XFree( children );
++            if (parent == root_window)
++            {
++                changes.sibling = window;
++                break;
++            }
++            window = parent;
++        }
++        if (changes.sibling) break;
++    }
++    X11DRV_check_error();
++
++    changes.stack_mode = changes.sibling ? Below : Above;
++    TRACE( "window %p/%lx, sibling %lx stack mode %d\n", data->hwnd, data->whole_window,
++           changes.sibling, changes.stack_mode );
++    XConfigureWindow( data->display, data->whole_window,
++                      CWStackMode | (changes.sibling ? CWSibling : 0), &changes );
++}
++
+ /***********************************************************************
+  *		sync_window_position
+  *
+@@ -2131,7 +2173,8 @@
+ 
+     if (data->managed && ((style & WS_MINIMIZE) || data->desired_state.wm_state == IconicState)) return;
+ 
+-    if (!(swp_flags & SWP_NOZORDER) || (swp_flags & SWP_SHOWWINDOW))
++    if ((data->managed || data->embedded) &&
++        (!(swp_flags & SWP_NOZORDER) || (swp_flags & SWP_SHOWWINDOW)))
+     {
+         /* find window that this one must be after */
+         HWND prev = NtUserGetWindowRelative( data->hwnd, GW_HWNDPREV );
+@@ -2154,6 +2197,7 @@
+                                         window_rect.top - old_rects->window.top );
+ 
+     window_set_config( data, new_rect, above );
++    if (!(swp_flags & SWP_NOZORDER) || (swp_flags & SWP_SHOWWINDOW)) sync_window_zorder( data );
+ }
+ 
+ 
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -618,12 +618,13 @@
+     else
+         timestamp = CurrentTime;
+ 
+-    /* Set X focus and install colormap */
+-    changes.stack_mode = Above;
+-    XConfigureWindow( data->display, data->whole_window, CWStackMode, &changes );
+-
++    /* Focusing an unmanaged window must preserve the Win32 z-order. */
+     if (data->embedder)
++    {
++        changes.stack_mode = Above;
++        XConfigureWindow( data->display, data->whole_window, CWStackMode, &changes );
+         xembed_request_focus( data->display, data->embedder, timestamp );
++    }
+     else
+         XSetInputFocus( data->display, data->whole_window, RevertToParent, timestamp );
+ 
+@@ -986,13 +987,18 @@
+         abs_rect = rect;
+         OffsetRect( &abs_rect, data->rects.client.left, data->rects.client.top );
+ 
+-        SERVER_START_REQ( update_window_zorder )
+-        {
+-            req->window      = wine_server_user_handle( hwnd );
+-            req->rect        = wine_server_rectangle( abs_rect );
+-            wine_server_call( req );
+-        }
+-        SERVER_END_REQ;
++        /* A window manager or embedder can change the order independently of win32u.
++         * Unmanaged Expose events may describe an earlier stacking order. */
++        if (data->managed || data->embedded)
++        {
++            SERVER_START_REQ( update_window_zorder )
++            {
++                req->window      = wine_server_user_handle( hwnd );
++                req->rect        = wine_server_rectangle( abs_rect );
++                wine_server_call( req );
++            }
++            SERVER_END_REQ;
++        }
+     }
+     else flags &= ~RDW_ALLCHILDREN;
+ 
+
+diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -535,3 +535,4 @@
+ static void send_mouse_input( HWND hwnd, Window window, unsigned int state, INPUT *input )
+ {
++    BOOL update_zorder;
+     struct x11drv_win_data *data;
+@@ -549,9 +550,10 @@
+     if (!(data = get_win_data( hwnd ))) return;
++    update_zorder = data->managed || data->embedded;
+     release_win_data( data );
+-
+-    /* update the wine server Z-order */
+-
+-    if (hwnd != x11drv_thread_data()->grab_hwnd &&
++
++    /* A queued mouse event can predate the mapping of an unmanaged popup.
++     * Do not use its target to undo the server's newer stacking order. */
++    if (update_zorder && hwnd != x11drv_thread_data()->grab_hwnd &&
+         /* ignore event if a button is pressed, since the mouse is then grabbed too */
+         !(state & (Button1Mask|Button2Mask|Button3Mask|Button4Mask|Button5Mask|Button6Mask|Button7Mask)))
+     {
