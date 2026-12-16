@@ -28,6 +28,14 @@ case timeouts, three-attempt limit, JUnit/archive handling, and retry reporting
 are used on Unix and Windows. Native NVIDIA/Intel recording settings are separate
 from browser profiles; the manifest already selects Windows browser recordings.
 
+Workers that acquire an executor after their eligible cases have been claimed
+skip setup. Before downloading assets, Jenkins compares free space with the
+estimated cache growth in the worker's archived `resources.json`. This includes
+missing or differently sized downloads and, for an unprepared cache, one
+additional asset archive's worth of space for app overlays. If space is short,
+other eligible workers can claim those cases. Preparation errors and any cases
+left unclaimed still fail the build.
+
 Windows capacity uses `GlobalMemoryStatusEx` and the existing CPU/RAM formula:
 minimum of half the logical CPUs plus one and one slot per 4 GiB, at least one.
 This PC's 28 logical CPUs and approximately 96 GiB compute 15 slots. A node can

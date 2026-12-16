@@ -69,12 +69,15 @@ def first = scheduler.claimCase(state, 'arm')
 assert first.task.id == 'st/slow'
 def second = scheduler.claimCase(state, 'arm')
 assert second.task.id == 'st/medium'
+assert scheduler.hasPendingCase(state, 'arm')
+assert !scheduler.hasPendingCase(state, 'other')
 try { scheduler.claimCase(state, 'arm'); assert false } catch (Exception expected) { assert expected.class == Exception }
 def third = scheduler.claimCase(state, 'mac')
 assert third.task.id == 'st/heavy'
 scheduler.finishCase(state, 'arm', second.task.id)
 def refill = scheduler.claimCase(state, 'arm')
 assert refill.task.id == 'st/fast' && state.running.containsKey(first.task.id)
+assert !scheduler.hasPendingCase(state, 'mac')
 assert [first.task.id, second.task.id, third.task.id, refill.task.id].toSet().size() == 4
 // A checkpoint preserves outstanding ownership, with no duplicate claims.
 def bytes = new ByteArrayOutputStream()
@@ -96,6 +99,7 @@ def interruptedLease = scheduler.claimCase(cancelled, 'arm')
 def pendingBeforeStop = cancelled.pending.collect { it.id }
 assert pendingBeforeStop.size() == 3
 scheduler.cancelQueue(cancelled)
+assert !scheduler.hasPendingCase(cancelled, 'mac')
 bytes = new ByteArrayOutputStream()
 new ObjectOutputStream(bytes).withCloseable { it.writeObject(cancelled) }
 cancelled = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
@@ -172,7 +176,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
                        'invalid string targets': 'st']
 (['success', 'app failure', 'restore failure', 'prepare failure', 'user abort', 'abort with report failure',
   'shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit', 'selective targets',
-  'no eligible worker', 'unavailable required workers'] + invalidSettings.keySet()).each { scenario ->
+  'no eligible worker', 'unavailable required workers', 'low disk', 'required workers low disk'] + invalidSettings.keySet()).each { scenario ->
     def selectedScenario = System.getProperty('boxedwine.test.pipelineScenario')
     if (selectedScenario && selectedScenario != scenario) return
     def config = new JsonSlurper().parseText(JsonOutput.toJson(baseManifest))
@@ -186,9 +190,9 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
     def environment = [WORKSPACE: '/workspace with spaces', BUILD_NUMBER: '42']
     def stashes = [:], runs = [], archives = [], reports = [], cleared = [], caseWorkers = [:], allocations = []
     def stageName = '', directory = ''
-    int nodeDepth = 0, compileCount = 0, failures = 0, preparations = 0, helperLoads = 0
+    int nodeDepth = 0, compileCount = 0, failures = 0, helperLoads = 0
     boolean dispatched = false, prepared = false
-    def restoredStashes = []
+    def restoredStashes = [], workspaces = [], preparedWorkers = []
     def binding = new Binding([
         env: environment, scm: [:],
         node: { label, body ->
@@ -223,7 +227,11 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             assert name == 'tools/jenkins/emscripten_automation_scheduler.groovy'
             scheduler
         },
-        ws: { path, body -> assert path.endsWith('@EmscriptenAppBuild') || path.endsWith('@EmscriptenApps'); body() },
+        ws: { path, body ->
+            assert path.endsWith('@EmscriptenAppBuild') || path.endsWith('@EmscriptenApps')
+            if (dispatched) workspaces << environment.NODE_NAME
+            body()
+        },
         stage: { name, body -> def before = stageName; stageName = name.toString(); try { body() } finally { stageName = before } },
         checkout: { ignored -> [GIT_COMMIT: 'tested-commit'] },
         retry: { count, body -> body() },
@@ -260,11 +268,14 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             assert nodeDepth == 1 && options.quiet && options.initialRecurrencePeriod == 1000
             assert body() // Serial integration has no outstanding peer leases.
         },
-        echo: { message -> assert message.startsWith('Running ') },
+        echo: { message -> assert message.startsWith('Running ') || message.startsWith('Insufficient disk space on ') },
         mockCommand: { argument ->
             if (argument instanceof Map && argument.returnStdout) {
                 assert argument.returnStdout && argument.script.contains('emscripten_worker_resources.py')
+                boolean lowDisk = (scenario == 'low disk' && environment.NODE_NAME == 'Mac M4') ||
+                    (scenario == 'required workers low disk' && environment.NODE_NAME != unrestrictedWorker)
                 return JsonOutput.toJson([slots: capacities[environment.NODE_NAME], cpu_limit: 15, ram_limit: 15,
+                                          disk_free_bytes: lowDisk ? 4000000000L : 9000000000L, cache_growth_bytes: 9000000000L,
                                           case_seconds: ['st/abiword': 10, 'st/3dmark2001': 5000]])
             }
             def command = argument instanceof Map ? argument.script.toString() : argument.toString()
@@ -272,7 +283,7 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
             assert nodeDepth == 1
             if (command.contains('--prepare-only')) {
                 assert !prepared && command.contains('--reuse-prepared') && restoredStashes.size() == 5
-                preparations++
+                preparedWorkers << environment.NODE_NAME
                 if ((scenario == 'prepare failure' && environment.NODE_NAME == 'Mac M4') ||
                     (scenario == 'unavailable required workers' && environment.NODE_NAME != unrestrictedWorker)) throw new IOException('Fixture failed preparation')
                 prepared = true
@@ -341,10 +352,10 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         aborted = true
     }
     catch (Exception error) {
-        if (!(invalid || scenario in ['no eligible worker', 'unavailable required workers', 'shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit'])) throw error
+        if (!(invalid || scenario in ['no eligible worker', 'unavailable required workers', 'required workers low disk', 'shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit'])) throw error
         if (invalid) assert error.message.contains('abiword: targets must be a nonempty list of unique')
         if (scenario == 'no eligible worker') assert error.message.contains('no online worker')
-        if (scenario == 'unavailable required workers') assert error.message.startsWith('Browser cases were not completed:')
+        if (scenario in ['unavailable required workers', 'required workers low disk']) assert error.message.startsWith('Browser cases were not completed:')
         if (scenario in ['shell SIGINT', 'shell SIGTERM', 'Windows CTRL_C exit']) assert error.message.startsWith('Browser automation was interrupted;')
         rejected = true
     }
@@ -366,12 +377,19 @@ def invalidSettings = ['invalid empty targets': [], 'invalid duplicate targets':
         assert allocations.toSet() == workers as Set
         assert stashes.size() == 5 && stashes['emscripten-app-harness'].contains('emscripten_worker_resources.py')
         assert stashes.values().every { !it.contains('automation-assets') && !it.contains('filesystem.zip') }
-        assert preparations == (scenario == 'restore failure' ? 2 : 3)
-        def expectedRuns = scenario == 'unavailable required workers' ? expected.findAll { !config.agent_labels.containsKey(it.split('/')[1]) } as Set : expected
+        // Serial workers drain all their eligible cases. Late arrivals must not
+        // even restore the harness once nothing remains for them to run.
+        if (scenario == 'success') assert workspaces == (windowsMode ? [unrestrictedWorker, 'Mac M4'] : ['Mac M4'])
+        if (scenario == 'required workers low disk') assert preparedWorkers == [unrestrictedWorker]
+        else if (scenario in ['restore failure', 'low disk']) assert preparedWorkers == workspaces - ['Mac M4']
+        else assert preparedWorkers == workspaces
+        def incomplete = scenario in ['unavailable required workers', 'required workers low disk']
+        assert rejected == incomplete
+        def expectedRuns = incomplete ? expected.findAll { !config.agent_labels.containsKey(it.split('/')[1]) } as Set : expected
         assert runs.size() == expectedRuns.size() && runs.toSet() == expectedRuns
         assert cleared.toSet().size() == expectedRuns.size() && reports.size() == expectedRuns.size()
         assert archives.findAll { it.endsWith('/**/*') }.size() == expectedRuns.size()
-        assert failures == (scenario in ['success', 'selective targets'] ? 0 : scenario == 'unavailable required workers' ? 2 : 1)
+        assert failures == (scenario in ['success', 'selective targets', 'low disk', 'required workers low disk'] ? 0 : scenario == 'unavailable required workers' ? 2 : 1)
         caseWorkers.each { key, worker -> if (config.agent_labels.containsKey(key.split('/')[1])) assert worker != unrestrictedWorker }
     }
     println "PASS: ${windowsMode ? 'Windows pool' : 'Unix pool'} / ${scenario}"

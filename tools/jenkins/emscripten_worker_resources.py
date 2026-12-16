@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -27,6 +28,19 @@ def capacity(cpus, memory_bytes, max_slots=None):
         result['slot_cap'] = max_slots
         result['slots'] = min(result['slots'], max_slots)
     return result
+
+
+def cache_space(cache, manifest):
+    """Budget for missing downloads and one archive's worth of new app overlays."""
+    free = shutil.disk_usage(cache if cache.is_dir() else cache.parent).free
+    growth = 0 if (cache / 'prepared.json').is_file() else manifest['assets']['size']
+    for name, pin in [('automation-assets.zip', manifest['assets']), ('filesystem.zip', manifest['filesystem'])]:
+        path = cache / name
+        # A replacement is written in full before the old file is removed.
+        # Size is only an estimate here. Preparation still verifies hashes.
+        if not path.is_file() or path.stat().st_size != pin['size']:
+            growth += pin['size']
+    return dict(disk_free_bytes=free, cache_growth_bytes=growth)
 
 
 def physical_memory():
@@ -92,12 +106,16 @@ def recent_durations(root, current_build):
 
 
 def main():
+    from run_emscripten_automation import load_manifest
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--results', type=Path, required=True)
     parser.add_argument('--build', type=int, required=True)
     parser.add_argument('--max-slots', type=int, default=os.environ.get('BOXEDWINE_EMSCRIPTEN_MAX_SLOTS') or None)
     args = parser.parse_args()
     result = capacity(os.cpu_count() or 1, physical_memory(), args.max_slots)
+    manifest = load_manifest(Path(__file__).with_name('emscripten-automation.json'))
+    result.update(cache_space(args.results.parent / 'automation-assets', manifest))
     result['case_seconds'], result['history_builds'] = recent_durations(args.results, args.build)
     print(json.dumps(result, sort_keys=True))
 

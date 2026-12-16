@@ -9,6 +9,24 @@ from emscripten_worker_resources import GIB, capacity, recent_durations
 
 
 class WorkerResourcesTest(unittest.TestCase):
+    def test_space_for_cold_cache_and_cached_downloads(self):
+        manifest = dict(assets=dict(size=4 * GIB), filesystem=dict(size=GIB // 4))
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / 'automation-assets'
+            with patch.object(resources.shutil, 'disk_usage', return_value=Mock(free=3 * GIB)):
+                space = resources.cache_space(cache, manifest)
+            self.assertEqual(space['disk_free_bytes'], 3 * GIB)
+            self.assertEqual(space['cache_growth_bytes'], 8 * GIB + GIB // 4)
+            self.assertFalse(cache.exists())
+            cache.mkdir()
+            manifest = dict(assets=dict(size=10), filesystem=dict(size=4))
+            (cache / 'automation-assets.zip').write_bytes(b'a' * 10)
+            (cache / 'filesystem.zip').write_bytes(b'short')
+            self.assertEqual(resources.cache_space(cache, manifest)['cache_growth_bytes'], 14)
+            (cache / 'filesystem.zip').write_bytes(b'root')
+            (cache / 'prepared.json').write_text('{}')
+            self.assertEqual(resources.cache_space(cache, manifest)['cache_growth_bytes'], 0)
+
     def test_node_cap_can_reduce_but_not_exceed_capacity(self):
         self.assertEqual(capacity(28, 96 * GIB, 8)['slots'], 8)
         self.assertEqual(capacity(28, 96 * GIB, 8)['slot_cap'], 8)

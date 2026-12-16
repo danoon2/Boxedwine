@@ -374,8 +374,11 @@ void runDistributedEmscriptenAutomation() {
             // and other Jenkins tasks still require its single executor.
             catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
                 node(worker) {
+                    // Other workers can drain the queue while this executor is busy.
+                    if (!scheduler.hasPendingCase(queue, worker)) return
                     ws("${env.WORKSPACE}@EmscriptenApps") {
                         def resources
+                        def enoughSpace
                         stage("Prepare browser worker ${worker}") {
                             unstash 'emscripten-app-harness'
                             targets.each { target, buildDir -> unstash "emscripten-app-${target}" }
@@ -383,11 +386,17 @@ void runDistributedEmscriptenAutomation() {
                             def resourceFile = "project/emscripten/automation-results/${env.BUILD_NUMBER}/workers/${workerIndex}/resources.json"
                             writeJSON file: resourceFile, json: [node: worker, resources: resources], pretty: 2
                             archiveArtifacts artifacts: resourceFile
+                            enoughSpace = resources.disk_free_bytes >= resources.cache_growth_bytes
+                            if (!enoughSpace) {
+                                echo "Insufficient disk space on ${worker}: ${resources.disk_free_bytes} bytes free, estimated cache growth ${resources.cache_growth_bytes} bytes. Leaving cases queued for other workers."
+                                return
+                            }
                             // Complete shared cache writes before any slot starts.
                             runEmscriptenWorker('prepare')
                             scheduler.registerWorker(queue, worker, resources)
                             echo "Running ${resources.slots} browser slots on ${worker} (CPU limit ${resources.cpu_limit}, RAM limit ${resources.ram_limit})"
                         }
+                        if (!enoughSpace) return
                         def slots = [:]
                         for (int slot = 0; slot < (resources.slots as int); ++slot) {
                             def slotIndex = slot

@@ -40,6 +40,11 @@ Map createQueue(Map manifest, Map eligibleNodes) {
 }
 
 @NonCPS
+boolean hasPendingCase(Map state, String worker) {
+    return !state.cancelled && state.pending.any { it.nodes.contains(worker) }
+}
+
+@NonCPS
 void registerWorker(Map state, String worker, Map resources) {
     int slots = resources.slots as int
     if (slots < 1) throw new Exception('Worker requires at least one slot')
