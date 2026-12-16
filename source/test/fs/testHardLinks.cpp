@@ -40,6 +40,15 @@
 #include <thread>
 #include <unordered_set>
 
+#ifdef BOXEDWINE_MSVC
+#undef BOOL
+#include <windows.h>
+#include <winioctl.h>
+#define BOOL unsigned int
+#undef min
+#undef max
+#endif
+
 #ifdef BOXEDWINE_ZLIB
 #include "../../io/fszip.h"
 #include "../../io/fszipnode.h"
@@ -6029,6 +6038,25 @@ void testCachedPositionedReadUsesCheckedOffsetAndSeek() {
     }
 }
 
+#ifdef BOXEDWINE_MSVC
+// Windows otherwise reserves the entire 4 GiB extent when we extend the file.
+static bool markTruncateFixtureSparse(const BString& path) {
+    HANDLE file = CreateFileW(Platform::nativeFilePath(path.c_str()).c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        testFail("could not open truncate fixture to mark it sparse (Windows error %lu)", GetLastError());
+        return false;
+    }
+    DWORD returned = 0;
+    bool sparse = DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr) != 0;
+    if (!sparse) {
+        testFail("could not mark truncate fixture sparse (Windows error %lu)", GetLastError());
+    }
+    CloseHandle(file);
+    return sparse;
+}
+#endif
+
 void testFtruncateBackendLengthBoundaries() {
 #ifdef __EMSCRIPTEN__
     // MEMFS materializes file contents and cannot represent a sparse file
@@ -6050,6 +6078,10 @@ void testFtruncateBackendLengthBoundaries() {
     FsOpenNode* regularOpen = regularNode ? regularNode->open(K_O_CREAT | K_O_RDWR) : nullptr;
     if (!regularOpen) {
         testFail("ftruncate boundary regular backend open failed");
+#ifdef BOXEDWINE_MSVC
+    } else if (!markTruncateFixtureSparse(regularNode->getNativePathForData())) {
+        FsOpenNode::destroy(regularOpen);
+#endif
     } else {
         constexpr S64 PRESERVED_OFFSET = 0x321;
         if (regularOpen->seek(PRESERVED_OFFSET) != PRESERVED_OFFSET) {
