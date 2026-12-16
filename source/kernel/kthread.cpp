@@ -797,7 +797,24 @@ U32 futexWait(KThread* thread, U32 addr, U32 value, U32 pTime, bool time64, bool
             U64 startUs = futexClockUs(thread, false);
             deadlineUs = startUs + std::min<U64>(timeoutUs, UINT64_MAX - startUs);
         }
+#ifdef BOXEDWINE_FUTEX_BACKOFF
+        // Under Wine lock contention a burst of timed private waits can
+        // leave a wake behind a long line of waits on the table mutex.
+        // Allow only one contended wait to block there, and let wakes
+        // bypass the wait mutex. Compare and enqueue under the table lock.
+        std::unique_lock<std::mutex> lock(futexTableMutex, std::defer_lock);
+        if (isPrivate && !absolute && timeoutUs) {
+            if (!lock.try_lock()) {
+                static std::mutex waitMutex;
+                std::lock_guard<std::mutex> waitLock(waitMutex);
+                lock.lock();
+            }
+        } else {
+            lock.lock();
+        }
+#else
         FutexTableLock lock;
+#endif
         U8* ram = memory->getRamPtr(addr, 4, false);
         if (!ram) {
             return -K_EFAULT;
