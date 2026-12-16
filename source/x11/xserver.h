@@ -42,6 +42,8 @@ public:
 	void clampPointerToGrab(S32& x, S32& y);
     void mapCapturedMouse(S32& x, S32& y, const CapturedMouse::HostPosition* host = nullptr);
     void warpCapturedMouse(S32 x, S32 y, const CapturedMouse::HostPosition* host = nullptr);
+    void setRelativeMouseMode(bool enabled, S32 x = 0, S32 y = 0);
+    bool getRelativeMousePosition(S32& x, S32& y);
     void resetCapturedMouse();
     void setMouseCursorVisible(bool visible);
     void setMouseFocused(bool focused);
@@ -185,6 +187,8 @@ private:
 	U32 grabbedMask;
 	U32 grabbedTime;
     CapturedMouse capturedMouse;
+    bool relativeMouseMode = false;
+    S32 relativeMouseX = 0, relativeMouseY = 0;
     WarpMouseCapture warpMouseCapture;
     std::weak_ptr<XWindow> warpMouseOwner;
     std::atomic<U32> mouseFocusGeneration{0}; // Updated without taking grabbedMutex under inputFocusMutex.

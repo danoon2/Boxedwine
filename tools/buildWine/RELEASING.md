@@ -206,7 +206,7 @@ do not rewrite old validation reports as though they tested the new ZIP.
 | [`../jenkins/emscripten-automation.json`](../jenkins/emscripten-automation.json), browser filesystem | `filesystem_properties` references the native runner's **full ZIP** pin, so native/browser app automation advances together. The browser cache's downloaded name is `filesystem.zip`. Gecko and file associations are needed to preserve recorded installer flows. |
 | Browser app overlays | The runner derives overlays from the pinned native automation bundle, copying app binaries, recordings, and screenshot references byte-for-byte. Recording fixes and reference images belong in a new shared asset bundle; neither runner applies recording patches or crops. Requalify all apps in all four browser modes with the new filesystem, even when the asset bundle stays byte-identical. |
 | [`../automation/BoxedWineRunner/filesystem.properties`](../automation/BoxedWineRunner/filesystem.properties) | Update `url`, `sha256`, and `size` together to the final **full ZIP**. Jenkins distributes this pin with the runner to Linux x64/ARM64, Mac ARM, and Windows x64/ARM64. Each worker downloads/verifies the filesystem separately. |
-| Native/browser automation assets | The current `automation38.zip` contains no filesystem. Keep the asset bundle unchanged for filesystem-only Jenkins releases; update the checkout's pin instead. When publishing a successor bundle, use [`package_assets.py`](../automation/BoxedWineRunner/package_assets.py) to preserve apps, scripts, captures, and performance scripts, refresh the bundled runner/launchers/pin, and verify retained content. Update every native download/extract filename in `Jenkinsfile` and the browser asset URL/size/SHA-256 in [`../jenkins/emscripten-automation.json`](../jenkins/emscripten-automation.json) together. |
+| Native/browser automation assets | The shared automation ZIP contains a filesystem pin for standalone runs. Jenkins uses the checkout's pin, so filesystem-only releases can reuse the asset bundle. When publishing a successor bundle, use [`package_assets.py`](../automation/BoxedWineRunner/package_assets.py) to preserve apps, scripts, captures, and performance scripts, refresh the bundled runner/launchers/pin, and verify retained content. Update every native download/extract filename in `Jenkinsfile` and the browser asset URL/size/SHA-256 in [`../jenkins/emscripten-automation.json`](../jenkins/emscripten-automation.json) together. |
 
 **Preserve the native automation presets.** The runner's `PrepareFilesystem`
 reads `home/username/.wine/user.reg` from the pinned full ZIP and stages a separate
@@ -259,13 +259,11 @@ generate new `graphics-builds.json` identities for newly generated builds.
 ## 7. Review separately pinned test suites
 
 - [ ] [`../testing/wine/runWineTests.py`](../testing/wine/runWineTests.py) has its own
-  native test entry point. After verifying the versioned archives, atomically
-  update the `/v2/latest` directory symlink to the new revision (for example,
-  `latest -> 42`). Do not upload separate copies under `/v2/latest`.
-  The runner downloads `https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip`
-  and refreshes this alias on every invocation; verify that the
-  printed revision and `inputs.json` match the new release. Use an explicit
-  versioned `--filesystem-url` only when reproducing an older result.
+  native test entry point. On master, advance its default URL and corresponding
+  test to the same numbered full ZIP used by automation. On `release/26R2`,
+  keep the release directory. The runner refreshes its default URL on every
+  invocation. Verify that the printed revision and `inputs.json` match the
+  new release. Use `--filesystem-url` to reproduce an older result.
 - [ ] Graphics qualification uses explicit filesystem, runtime, test-executable,
   divergence-manifest, and baseline identities. Use the
   [graphics test guide](../testing/wine/GRAPHICS_README.md) and
@@ -287,9 +285,9 @@ generate new `graphics-builds.json` identities for newly generated builds.
   them**. Publishing a build site is a separate step from uploading a filesystem.
 - [ ] Download each newly hosted artifact into a fresh location and verify its
   exact byte count and SHA-256 against the staged artifact. Revalidate the roots.
-- [ ] Switch the `/v2/latest` symlink to the verified revision directory and
-  verify both ZIPs through their `/v2/latest/` URLs. Retain the previous symlink
-  target for rollback; update hosted catalogs after the versioned ZIPs are verified.
+- [ ] On `release/26R2`, keep `/v2/latest` unchanged. Back up the previous
+  `/v2/26R2/` files and verify both ZIPs in the numbered and `26R2` directories.
+  Then publish and verify each catalog with its own directory's Wine 11 URL.
 - [ ] Activate the reviewed repository/UI/Jenkins pins and any separately hosted
   catalog or worker configuration. Rebuild the UI packages that embed new pins.
 - [ ] Test a clean UI download and browser load, plus the supported existing-app

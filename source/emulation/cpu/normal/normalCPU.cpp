@@ -538,6 +538,11 @@ void NormalCPU::run() {
     // in that case; a signal published after the load stays latched.
     if (this->jitSignalPending.load(std::memory_order_acquire)) {
         this->jitSignalPending.exchange(0, std::memory_order_acq_rel);
+        // Termination can race dispatch with an already cached nextOp.
+        // Do not consume its poll request and enter another compiled loop.
+        if (thread->terminating) {
+            return;
+        }
     }
 #endif
     if (thread->pendingSignals && thread->runSignals()) {

@@ -223,13 +223,22 @@ public sealed class WineConfiguration(string emulator, OpenGLRuntime? openGL = n
         }
         finally { SafeFiles.DeleteTree(directory, jobs); }
     }
-    public async Task<LibraryApp> Apply(LibraryRepository repository, LibraryApp app, string wine, CancellationToken cancellation, IProgress<OperationProgress>? progress)
+    public async Task<LibraryApp> Apply(LibraryRepository repository, LibraryApp app, string wine, CancellationToken cancellation, IProgress<OperationProgress>? progress, bool installing = false)
     {
-        if (!app.HasPendingSettings) return app;
-        string jobs = SafeFiles.Beneath(repository.DirectoryPath, "ConfigurationJobs"), root = repository.Root(app), log = SafeFiles.Beneath(repository.AppDirectory(app), "Logs/latest.log");
-        if (app.WindowsVersionPending == true)
+        if (!app.NeedsWineConfiguration(installing)) return app;
+        bool configureVersion = app.NeedsWindowsConfiguration(installing);
+        string requestedVersion = app.LaunchWindowsVersion(installing);
+        if (configureVersion && app.DemoSettings?.InstallWindowsVersion != null)
         {
-            string expected = app.PreferredWindows;
+            // A failed/cancelled switch may already have changed Wine. Invalidate the
+            // last verified version before running it so either launch must retry.
+            app = DataFormat.Clone(app); app.ConfiguredWindowsVersion = null;
+            repository.Update(app);
+        }
+        string jobs = SafeFiles.Beneath(repository.DirectoryPath, "ConfigurationJobs"), root = repository.Root(app), log = SafeFiles.Beneath(repository.AppDirectory(app), "Logs/latest.log");
+        if (configureVersion)
+        {
+            string expected = requestedVersion;
             if (expected == "wineDefault")
             {
                 string scratch = SafeFiles.Beneath(jobs, "default-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(scratch);
@@ -246,6 +255,7 @@ public sealed class WineConfiguration(string emulator, OpenGLRuntime? openGL = n
         }
         cancellation.ThrowIfCancellationRequested();
         var ready = DataFormat.Clone(app); ready.WindowsVersionPending = null; ready.OpenGLBackendPending = null; ready.WineRendererPending = null;
+        if (configureVersion && app.DemoSettings?.InstallWindowsVersion != null) ready.ConfiguredWindowsVersion = requestedVersion;
         repository.Update(ready); return ready;
     }
 }

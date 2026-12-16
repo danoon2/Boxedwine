@@ -84,7 +84,7 @@ public sealed class CollectionSnapshot
     public List<DemoRecipe> Recipes()
     {
         if (SchemaVersion != 1 || Apps.Count is < 1 or > 256) throw new InvalidDataException("A version 1 collection needs 1–256 apps.");
-        string[] allowed = ("ID Name Summary Help Icon FileURL FileSizeBytes FileSHA256 InstallType InstallExe ShortcutExe WineVersion WindowsVersion GDIRenderer Resolution InstallResolution BitsPerPixel CPUCount NativeOpenGL UseEGL CNCDDraw DisableHideCursor ForceRelativeMouse Glide CNCDDrawRenderer CNCDDrawUncapped CNCDDrawFakeMode WineDllOverrides AppArguments CDROMImages").Split(' ');
+        string[] allowed = ("ID Name Summary Help Icon FileURL FileSizeBytes FileSHA256 InstallType InstallExe ShortcutExe WineVersion WindowsVersion InstallWindowsVersion GDIRenderer Resolution InstallResolution BitsPerPixel CPUCount NativeOpenGL UseEGL CNCDDraw DisableHideCursor ForceRelativeMouse Glide CNCDDrawRenderer CNCDDrawUncapped CNCDDrawFakeMode WineDllOverrides AppArguments CDROMImages").Split(' ');
         if (Apps.Any(a => a == null || !a.TryGetValue("ID", out string? id) || !Regex.IsMatch(id, "^[a-z0-9][a-z0-9-]{0,63}$") || a.Any(p => !allowed.Contains(p.Key) || p.Value == null))) throw new InvalidDataException("Unsupported collection app fields.");
         foreach (var app in Apps)
         {
@@ -98,7 +98,7 @@ public sealed class CollectionSnapshot
                 needsSetup && !new[] { ".exe", ".msi" }.Contains(Path.GetExtension(installer).ToLowerInvariant()) || !needsSetup && installer.Length > 0)
                 throw new InvalidDataException("Invalid collection Wine version, icon, or installation recipe.");
         }
-        var root = new XElement("XML", new XAttribute("schemaVersion", "8"), new XAttribute("release", "custom-collection"),
+        var root = new XElement("XML", new XAttribute("schemaVersion", "11"), new XAttribute("release", "custom-collection"),
             Apps.Select(app => new XElement("Demo", app.Where(p => p.Key != "AppArguments").Select(p => new XElement(p.Key, p.Value)))));
         return Demos.Parse(new XDocument(root), Path.GetTempPath(), true)
             .Select((recipe, index) => recipe with { AppArguments = ParseAppArguments(Apps[index].GetValueOrDefault("AppArguments")) }).ToList();

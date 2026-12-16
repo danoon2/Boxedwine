@@ -8,7 +8,7 @@ URL. An unchanged pin makes no network request when its verified ZIP is cached.
 
 The package contains `catalog.xml` and its referenced PNGs in one flat directory.
 The XML's `release` matches the lock's `version`; `schemaVersion` describes the
-recipe format separately. The current pin, `26R2-catalog-45`, contains 56 recipes and icons,
+recipe format separately. The current pin, `26R2-catalog-46`, contains 56 recipes and icons,
 including 3DMark2001 SE, 3DMark03 (2003), 3DMark05 (2004),
 3DMark06 (2006), 3DMark Vantage (2008), SimTower Demo (1994), Max Payne Demo (2001),
 SimCity 3000 Demo (1999), System Shock 2 Demo (1999), Pharaoh Demo (1999),
@@ -378,6 +378,15 @@ These defaults seed editable app settings on first installation and are passed
 after the Windows executable, never to its installer or the emulator. Older
 schemas remain supported, but `AppArguments` requires schema 9.
 
+Schema 11 adds optional `InstallWindowsVersion` (`win98` or `winxp`) for
+installer and disc recipes. `WindowsVersion` remains the normal app default;
+the installer override is used only for an installer launch. Each native UI
+applies and reads back the required version before launching, including when
+running setup again. The last verified version is saved to avoid reconfiguring
+repeated launches of the same phase, and invalidated before a switch so failure
+or cancellation requires verification on the next launch. Libraries containing
+this setting use format 14 to keep older launchers from ignoring it.
+
 ```xml
 <AppArguments>+nomovie</AppArguments>
 ```
@@ -621,3 +630,24 @@ The browser uses a separate installed overlay described in the
 [Jenkins notes](../tools/jenkins/instructions.md#galactic-battlegrounds-trial).
 The installer, icon, immutable catalogue ZIP and legacy catalogue were published
 and verified by SHA-256; their public HTTPS URLs were checked as well.
+
+Catalog 46 is published and verified against the staged pin. It changes System
+Shock 2 to Windows XP for gameplay and Windows 98 for installation, and supplies
+the game's audio workarounds as four literal arguments:
+`+sfx_no_asynch`, `+sfx_no_asynch_all`, `+sfx_mixer_timeout`, `-1`.
+Installer launches do not receive these game arguments. The original installer
+payload, desktop resolutions, all 55 other recipes and all icons are unchanged.
+
+A clean XP installation test with Wine 11 filesystem 61 hit the installer's
+“Windows NT Install detected” error before installing any game files. Windows 98
+setup had completed with the X11 owned-dialog stacking fix, and XP gameplay had
+reached the training area. The version split therefore preserves both original
+programs without patching them. The audio options match the qualified automation
+recipe; they disable the game's asynchronous mixer worker, not sound output.
+
+The published ZIP is 141,672 bytes, SHA-256
+`ad1ff62fce784da2b3a12550054530439fa1396d2ec7bfbfc0ece7a44faf0e98`.
+A fresh HTTPS download into an empty cache matched the staged pin and the
+uploaded ZIP exactly. The catalog audit verified schema 11, all 56 recipes and
+all 56 icons. Publication receipts are in `tmp/system-shock-recipe/` as
+`catalog46-upload-receipt.json` and `catalog46-public-verification.json`.

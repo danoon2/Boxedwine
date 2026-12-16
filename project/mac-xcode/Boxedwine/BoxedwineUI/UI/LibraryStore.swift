@@ -362,6 +362,10 @@ final class LibraryStore: ObservableObject {
     }
 
     var hasWineChoices: Bool { wineVersions.count > 1 }
+    var hasWineUpdate: Bool {
+        guard runtimeAvailable, let package = runtimeSupport?.package else { return false }
+        return wineVersions.contains { $0.isNewerRevision(than: package) }
+    }
     var defaultCatalogWine: CatalogWine? {
         if let package = runtimeSupport?.package, let wine = wineVersions.first(where: { $0.matches(package) }) { return wine }
         return wineVersions.first
@@ -634,6 +638,10 @@ final class LibraryStore: ObservableObject {
         let alert = NSAlert()
         alert.messageText = hasWineChoices ? "Choose the library’s Wine version" : "Set up Windows support"
         alert.informativeText = hasWineChoices ? "Apps pinned to a Wine package keep it. Older apps that use the library default will use this version." : "Boxedwine prepares \(wineVersions[0].name) for your apps. The package is downloaded and verified if needed."
+        if !hasWineChoices && hasWineUpdate {
+            alert.messageText = "Update Windows support"
+            alert.informativeText = "Boxedwine will update the library default to \(wineVersions[0].name), filesystem \(wineVersions[0].filesystemVersion). Apps pinned to a Wine package keep it. The package is downloaded and verified if needed."
+        }
         alert.addButton(withTitle: hasWineChoices ? "Use Wine Version" : "Continue")
         alert.addButton(withTitle: "Cancel")
         let chooser = WineRuntimeChooser(store: self, button: alert.buttons[0])
@@ -1615,7 +1623,7 @@ final class LibraryStore: ObservableObject {
 
     private func launchSession(_ app: LibraryApp, zip: URL, installing: Bool, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
         guard canLaunch(app), apps.contains(app), let repository else { return }
-        if app.hasPendingWineSettings {
+        if app.needsWineConfiguration(installing: installing) {
             guard !importing else { return }
             let control = beginImport(name: app.name, runtime: true, transfer: .configuring)
             Task {
@@ -1626,11 +1634,12 @@ final class LibraryStore: ObservableObject {
                         configuration = WineConfiguration(executable: try RuntimeSession.executable())
                         wineConfiguration = configuration
                     }
-                    let ready = try await Task.detached { try repository.applyPendingWineSettings(app, runtime: zip, configuration: configuration, control: control) }.value
+                    let ready = try await Task.detached { try repository.applyPendingWineSettings(app, runtime: zip, configuration: configuration, control: control, installing: installing) }.value
                     apps = apps.map { $0.id == app.id ? ready : $0 }
                     finishImport()
                     if canEdit { launchSession(ready, zip: zip, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
                 } catch {
+                    if let refreshed = try? repository.load() { apps = refreshed }
                     finishImport()
                     if !(error is CancellationError) { reportLaunchFailure(app, error: error) }
                 }

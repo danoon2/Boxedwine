@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-FILESYSTEM_URL = "https://boxedwine.org/v2/latest/TinyCore15Wine11.0.zip"
+FILESYSTEM_URL = "https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip"
 TESTS_URL = "https://boxedwine.org/v2/1/wine_tests_v4.zip"
 TESTS_CACHE_NAME = "wine_tests_v4.zip"
 TEST_EXECUTABLES = {
@@ -654,18 +654,18 @@ def download_if_missing(
 def prepare_filesystem(
     url: str, cache_dir: Path, *, opener: Callable[..., BinaryIO] = urlopen
 ) -> tuple[Path, dict]:
-    """Refresh latest aliases and retain the exact archive selected for this run."""
+    """Refresh the default and latest URLs and retain the exact archive selected for this run."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    latest = "latest" in urlsplit(url).path.split("/")
+    refresh = url == FILESYSTEM_URL or "latest" in urlsplit(url).path.split("/")
     # Overrides must never reuse a download from a different URL.
     url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
     filesystem = cache_dir / f"filesystem-url-{url_hash}.zip"
     with tempfile.TemporaryDirectory(prefix="wine-filesystem-", dir=cache_dir) as temporary:
-        if latest:
-            print(f"Refreshing latest Wine filesystem: {url}", flush=True)
+        if refresh:
+            print(f"Refreshing Wine filesystem: {url}", flush=True)
             filesystem = Path(temporary) / "filesystem.zip"
-        download_if_missing(url, filesystem, opener=opener, refresh=latest)
+        download_if_missing(url, filesystem, opener=opener, refresh=refresh)
         if not zipfile.is_zipfile(filesystem):
             raise RunnerError(f"not a ZIP archive: {filesystem}")
         with zipfile.ZipFile(filesystem) as archive:
@@ -678,7 +678,7 @@ def prepare_filesystem(
                 "wine_version": version("wineVersion.txt"),
                 "sha256": _sha256(filesystem),
             }
-        if latest:
+        if refresh:
             # A later invocation may fetch a newer release while this suite runs.
             # Content-addressed paths keep all groups on the same archive.
             destination = cache_dir / f"filesystem-{identity['sha256']}.zip"
@@ -1775,7 +1775,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--filesystem-url",
         default=FILESYSTEM_URL,
-        help="Wine 11 filesystem ZIP URL (default: /v2/latest/, refreshed each run)",
+        help="Wine 11 filesystem ZIP URL (default: %(default)s, refreshed each run)",
     )
     parser.add_argument(
         "--tests-url",

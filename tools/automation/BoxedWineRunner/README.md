@@ -25,10 +25,12 @@ Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
 native runner for that app's complete install/play sequence and any retries.
 Other apps retain their usual concurrency. The option accepts comma-separated
 app directory names and rejects missing, duplicate or unknown names. It applies
-within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64, where
-running that app alongside four other native tests exhausted memory in build49.
+within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64,
+F-22 on macOS and Force Commander on Windows ARM64. Each runs the complete
+install and play sequence before the other cases resume. The same attempt
+limit and diagnostics apply.
 
-The current bundle is `automation97.zip`: 57 native app recordings plus the
+The current bundle, `automation102.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -54,11 +56,80 @@ checks for Bang! Bang! All original demo files are retained. Automation97 adds
 the qualified 3DMark03 `webgl-asahi` browser profile for Linux ARM64, with exact
 Wings and Nature renderer references. Its ST and JIT recordings pass; a separate
 intermittent ST startup stall remains unresolved.
-The bundle retains automation96's runner and filesystem pin at revision 58.
-Jenkins downloads Wine filesystem revision 59 from boxedwine.org independently
-of this asset bundle.
+Automation97 through automation99 retained automation96's runner and filesystem pin at revision 58.
+Automation98 changes System Shock 2's installer recording to install Indeo
+instead of skipping it. It checks the codec welcome, license, component and
+browser-plugin dialogs, the successful installation message, and the final
+installer page. Setup exits normally; the old cancel/resume sequence is removed.
+The base recording and all four native profiles use this flow. Clean Windows
+Win32 and x64 runs passed with the owned-dialog stacking fix, including all eight
+unchanged gameplay checkpoints through the 3D training scene. Both roots contained
+the installed and registered `ir50_32.dll`. Linux ARM64/Asahi also passed a clean
+run after fixing zero-count MMX/SSE immediate right shifts in the ARM64 JIT;
+the original engine passed installation but failed at gameplay startup.
+The recordings are unchanged. Other platforms have not been rerun for this
+change. Windows 98 installation, XP gameplay and the audio arguments are retained.
+Windows qualification is recorded in `automation/provenance/release98.json`;
+the later ARM64 evidence is in `tmp/system-shock-indeo/arm-fixed-results/validation.json`.
+Jenkins uses the checkout's Wine filesystem pin independently of this asset bundle.
+
+Automation99 accepts either stacking order of Diablo II's Video Test and Readme
+dialogs. The video-test comparison uses its identifying instructions, which
+remain visible above the Readme prompt. The existing Run Test button click is
+also unobstructed in either order. All eight installer screenshot gates, input
+actions, timing and thresholds are retained, including successful video-test
+completion and Readme dismissal. Only this comparison rectangle and its exact
+reference crop change in the base recording and all four native profiles.
+Game files, gameplay recordings and other applications remain unchanged.
+Linux x86_64/native-intel qualification passed ten fresh installs without retries,
+three explicit Readme-front cases and one Video-Test-front case. A complete
+install/play run also passed with the existing CI engine and filesystem61.
+Other platforms and browser targets were not executed for this recording change.
+Rebuild automation99 from the pinned automation98 ZIP with Python and Pillow:
+
+```text
+python tools/automation/BoxedWineRunner/fix_diablo2_dialog_order.py automation98.zip automation99.zip --qualification qualification.json
+```
+
+The archive preserves the previous validation record under `automation/provenance/`
+and records the new qualification in `automation/provenance/diablo2-dialog-order.json`.
 Both runners use the packaged scripts and images; original demo files are
 unchanged. See the [qualification notes](../../jenkins/instructions.md).
+
+Automation100 extends MechCommander 2's Adreno Load recovery to the base,
+Asahi, Intel, Metal and NVIDIA recordings. After the original click and wait,
+the runner retries Load every five seconds only until the mission HUD matches.
+It stops retrying before unit selection. All comparison images and game files
+are unchanged. The refreshed runner and launchers use the bundled filesystem
+64 pin at `/v2/26R2/` for standalone runs.
+
+To rebuild, supply the pinned automation99 ZIP, the built runner JAR and the
+qualification results as JSON. The packager checks the source digest and
+verifies the preserved files against the original archive.
+
+```text
+python tools/automation/BoxedWineRunner/fix_mc2_load.py automation99.zip automation100.zip --runner BoxedWineRunner.jar --qualification qualification.json
+```
+
+Automation101 pins filesystem 65 at `/v2/26R2/` for standalone runs. It
+changes the Steel Soldiers `webgl-metal` play recording
+and adds its Pause reference. The base can be visible while the game is
+paused. Wait for the Pause label, hold P for two seconds to resume, restore
+the 500 ms press duration and require the gameplay HUD before Escape.
+Rebuild from automation100 with the Mac run results as JSON.
+
+```text
+python tools/automation/BoxedWineRunner/fix_steel_soldiers.py automation100.zip automation101.zip --runner BoxedWineRunner.jar --qualification steel-results.json
+```
+
+The published standalone automation102 archive uses filesystem 66 at `/v2/26R2/`
+for Wine's MIDI stream fix. Jenkins on master uses the checkout's direct
+`/v2/66/` pin. All recordings, references and the Java runner are unchanged.
+Reuse the runner from automation101 when repackaging.
+
+```text
+python tools/automation/BoxedWineRunner/package_assets.py automation101.zip automation102.zip --runner BoxedWineRunner.jar
+```
 
 ## Native graphics recordings
 

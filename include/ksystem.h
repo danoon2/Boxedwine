@@ -143,8 +143,11 @@ public:
     static BString title;
     static U32 wineMajorVersion;
 #ifdef BOXEDWINE_MULTI_THREADED
-    static U32 cpuAffinityCountForApp;
+    static U32 getCpuAffinityCountForApp() { return cpuAffinityCountForApp; }
+    // Configure before starting guest threads; also refreshes the cached guest CPU count.
+    static void setCpuAffinityCountForApp(U32 count);
 #endif
+    static U32 getCpuCount() { return cpuCount; }
     static U32 pollRate;
     static U32 skipFrameFPS;
     static BWriteFile logFile;
@@ -240,6 +243,10 @@ private:
     static KThread* findSelectedPtraceStop(KThread* waiter, S32 pid, U32 parentGroupId, bool* hasPtraceTracee);
     static KProcessPtr findSelectedPtraceTermination(KThread* waiter, S32 pid, U32 parentGroupId, bool* hasPtraceTracee);
 
+    static U32 cpuCount;
+#ifdef BOXEDWINE_MULTI_THREADED
+    static U32 cpuAffinityCountForApp;
+#endif
     static U32 nextThreadId;
     static bool adjustClock;
     static U32 adjustClockFactor; // 100 is normal

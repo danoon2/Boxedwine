@@ -20,7 +20,7 @@ from .packages import NoRedirect
 
 MAX_DOWNLOAD = MAX_APP_PACKAGE_BYTES
 FIELDS = set(('ID Name Summary Help Icon FileURL FileSizeBytes FileSHA256 InstallType InstallExe ShortcutExe WineVersion '
-              'WindowsVersion GDIRenderer Resolution InstallResolution BitsPerPixel CPUCount NativeOpenGL UseEGL CNCDDraw '
+              'WindowsVersion InstallWindowsVersion GDIRenderer Resolution InstallResolution BitsPerPixel CPUCount NativeOpenGL UseEGL CNCDDraw '
               'DisableHideCursor ForceRelativeMouse Glide CNCDDrawRenderer CNCDDrawUncapped CNCDDrawFakeMode WineDllOverrides AppArguments CDROMImages').split())
 
 
@@ -212,7 +212,7 @@ def load_collection(document):
         raise ValueError('Use a Boxedwine collection with schemaVersion 1, folder, and 1–256 apps.')
     result = copy.deepcopy(document)
     result['folder'] = folder_name(result['folder'])
-    root = ET.Element('XML', schemaVersion='8', release='custom-collection')
+    root = ET.Element('XML', schemaVersion='11', release='custom-collection')
     for entry in result['apps']:
         if not isinstance(entry, dict) or not set(entry) <= FIELDS or any(not isinstance(v, str) for v in entry.values()):
             raise ValueError('Collection app fields must be supported demo fields with string values.')
@@ -342,7 +342,7 @@ class CollectionStore:
         result = {r['origin']['id']: r for r in defaults} if name == 'Demos' else {}
         folder = next((f for f in (document if document is not None else self.load())['folders'] if f['name'].lower() == name.lower()), None)
         if folder:
-            root = ET.Element('XML', schemaVersion='8', release='custom-collection')
+            root = ET.Element('XML', schemaVersion='11', release='custom-collection')
             for entry in folder['apps']:
                 node = ET.SubElement(root, 'Demo')
                 for key, value in entry.items():

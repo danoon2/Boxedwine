@@ -582,7 +582,7 @@ void XServer::draw(bool drawNow) {
 		root->iterateMappedChildrenBackToFront([](const XWindowPtr& child) {
 			if (child->c_class == InputOutput) child->draw();
 			return true;
-		}, true);
+		});
 		screen->present();
 	});	
 }
@@ -1303,14 +1303,39 @@ void XServer::configureCapturedMouse() {
 
 void XServer::mapCapturedMouse(S32& x, S32& y, const CapturedMouse::HostPosition* host) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(grabbedMutex);
+    if (getRelativeMousePosition(x, y)) return;
     configureCapturedMouse();
     capturedMouse.map(x, y, host);
 }
 
 void XServer::warpCapturedMouse(S32 x, S32 y, const CapturedMouse::HostPosition* host) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(grabbedMutex);
+    if (relativeMouseMode) {
+        relativeMouseX = x;
+        relativeMouseY = y;
+        return;
+    }
     configureCapturedMouse();
     capturedMouse.warp(x, y, host);
+}
+
+void XServer::setRelativeMouseMode(bool enabled, S32 x, S32 y) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(grabbedMutex);
+    relativeMouseMode = enabled;
+    relativeMouseX = x;
+    relativeMouseY = y;
+    capturedMouse.reset();
+}
+
+bool XServer::getRelativeMousePosition(S32& x, S32& y) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(grabbedMutex);
+    if (!relativeMouseMode) return false;
+    // Resizing the confinement rectangle also moves the virtual pointer.
+    // Retain that position so reversing direction leaves the edge immediately.
+    clampPointerToGrab(relativeMouseX, relativeMouseY);
+    x = relativeMouseX;
+    y = relativeMouseY;
+    return true;
 }
 
 void XServer::resetCapturedMouse() {
@@ -1349,6 +1374,14 @@ bool XServer::sendRelativeMouseMotion(S32 x, S32 y) {
 	XWindowPtr grabbed = getWindow(grabbedId);
 	DisplayDataPtr display = getDisplayDataById(grabbedDisplayId);
 	if (!grabbed || !display || !(display->getInput2Mask(root->id) & XI_RawMotionMask)) return false;
+	if (relativeMouseMode) {
+		// SDL's bounded absolute cursor does not follow guest warps in raw mode.
+		// Keep one guest cursor for queries and buttons; raw deltas still pass
+		// through unchanged, including movement beyond a confinement edge.
+		relativeMouseX = (S32)std::clamp<S64>((S64)relativeMouseX + x, 0, (S64)root->width() - 1);
+		relativeMouseY = (S32)std::clamp<S64>((S64)relativeMouseY + y, 0, (S64)root->height() - 1);
+		clampPointerToGrab(relativeMouseX, relativeMouseY);
+	}
 	if (x || y) grabbed->input2Notify(display, x, y, XI_RawMotion);
 	return true;
 }

@@ -1738,15 +1738,7 @@ static U32 syscall_sched_getaffinity(CPU* cpu, U32 eipCount) {
         return -K_ESRCH;
     }
 
-    U32 cpuCount = Platform::getCpuCount();
-#ifdef BOXEDWINE_MULTI_THREADED
-    if (KSystem::cpuAffinityCountForApp && KSystem::cpuAffinityCountForApp < cpuCount) {
-        cpuCount = KSystem::cpuAffinityCountForApp;
-    }
-#endif
-    if (!cpuCount) {
-        cpuCount = 1;
-    }
+    U32 cpuCount = KSystem::getCpuCount();
 
     U32 maskBytes = ((cpuCount + 31) / 32) * sizeof(U32);
     if (ARG2 < maskBytes) {

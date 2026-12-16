@@ -16,7 +16,7 @@ def load_catalog(data, allow_external=False):
     if len(data) > 1024**2 or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
         raise ValueError('Invalid demo catalog XML.')
     root = ET.fromstring(data)
-    if root.tag != 'XML' or not 1 <= int(root.get('schemaVersion', '0')) <= 10 or not root.get('release'):
+    if root.tag != 'XML' or not 1 <= int(root.get('schemaVersion', '0')) <= 11 or not root.get('release'):
         raise ValueError('Unsupported demo catalog.')
     recipes, ids = [], set()
     for element in root:
@@ -51,6 +51,8 @@ def load_catalog(data, allow_external=False):
         dll_overrides = values.get('WineDllOverrides')
         if 'AppArguments' in values and int(root.get('schemaVersion')) < 9:
             raise ValueError('AppArguments requires schema 9.')
+        if 'InstallWindowsVersion' in values and (int(root.get('schemaVersion')) < 11 or field('InstallType') == 'Zip'):
+            raise ValueError('InstallWindowsVersion requires schema 11 and an installer.')
         # Arguments are literal: preserve whitespace and do not apply Help's escape expansion.
         arguments = app_arguments(element.findtext('AppArguments'))
         disc = field('InstallType') == 'Disc'
@@ -68,6 +70,10 @@ def load_catalog(data, allow_external=False):
             from .runtime import validate_overrides
             validate_overrides(['-env', 'WINEDLLOVERRIDES=' + dll_overrides])
         settings = {}
+        if 'InstallWindowsVersion' in values:
+            if values['InstallWindowsVersion'] not in ('win98', 'winxp'):
+                raise ValueError('Unsupported installer Windows version.')
+            settings['installWindowsVersion'] = values['InstallWindowsVersion']
         for source, key in [('WindowsVersion', 'windowsVersion'), ('Resolution', 'resolution'), ('InstallResolution', 'installResolution')]:
             if source in values:
                 settings[key] = values[source]

@@ -44,7 +44,7 @@ public sealed class LibraryRepository : IDisposable
     public void Save(LibraryDocument document)
     {
         Validate(document);
-        document.Version = 13;
+        document.Version = document.Apps.Concat(document.RemovedApps.Select(a => a.App)).Any(a => a.DemoSettings?.InstallWindowsVersion != null) ? 14 : 13;
         string path = Path.Combine(DirectoryPath, "library.json");
         if (File.Exists(path))
         {
@@ -65,7 +65,7 @@ public sealed class LibraryRepository : IDisposable
     }
     public void Validate(LibraryDocument document)
     {
-        if (document.Version is < 1 or > 13) throw new InvalidDataException($"Unsupported library format {document.Version}. Your library has not been changed.");
+        if (document.Version is < 1 or > 14) throw new InvalidDataException($"Unsupported library format {document.Version}. Your library has not been changed.");
         if (document.Apps == null || document.RemovedApps == null) throw new InvalidDataException("The library is incomplete.");
         var all = document.Apps.Concat(document.RemovedApps.Select(x => x.App)).ToList();
         if (all.Select(a => a.Id).Distinct().Count() != all.Count) throw new InvalidDataException("Duplicate app identities in the library.");
@@ -92,12 +92,14 @@ public sealed class LibraryRepository : IDisposable
         if (app.WinePackage is { } wine) { ValidateReference(wine); if (wine.WineVersion != app.SavedWineVersion) throw new InvalidDataException("The saved Wine version does not match its package."); }
         if (!LaunchArguments.WindowsVersions.ContainsKey(app.PreferredWindows) || !new[] { "wineDefault", "glx", "egl" }.Contains(app.PreferredBackend) || !new[] { "wineDefault", "openGL", "gdi" }.Contains(app.PreferredRenderer)) throw new InvalidDataException("Unknown Wine configuration setting.");
         if (app.WindowsVersionPending == true && app.WindowsVersion == null || app.OpenGLBackendPending == true && app.OpenGLBackend == null || app.WineRendererPending == true && app.WineRenderer == null) throw new InvalidDataException("A pending Wine setting has no requested value.");
+        if (app.ConfiguredWindowsVersion != null && !LaunchArguments.WindowsVersions.ContainsKey(app.ConfiguredWindowsVersion)) throw new InvalidDataException("Unknown configured Windows version.");
         if (app.BuiltIn is not (null or "notepad" or "minesweeper")) throw new InvalidDataException("Unknown built-in program.");
         if (app.CustomIconPNG is { } png && (png.Length > 4 * 1024 * 1024 || png.Length < 8 || !png.AsSpan(0, 8).SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}))) throw new InvalidDataException("The app icon must be a PNG of at most 4 MB.");
         if (app.DemoSettings is { } demo)
         {
             if (demo.Resolution != null) LaunchArguments.ValidateResolution(demo.Resolution);
             if (demo.InstallResolution != null) LaunchArguments.ValidateResolution(demo.InstallResolution);
+            if (demo.InstallWindowsVersion is not (null or "win98" or "winxp")) throw new InvalidDataException("Unknown installer Windows version.");
             if (demo.BitsPerPixel is int b && b is not (8 or 16 or 32) || demo.CpuCount is int c && c is < 1 or > 64) throw new InvalidDataException("Invalid demo display or CPU setting.");
         }
     }

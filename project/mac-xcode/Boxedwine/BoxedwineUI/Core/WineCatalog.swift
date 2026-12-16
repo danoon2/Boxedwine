@@ -55,6 +55,11 @@ struct CatalogWine: Identifiable, Equatable, Sendable {
     func matches(_ package: RuntimePackage) -> Bool {
         package.info.wineVersion == wineVersion && package.info.filesystemVersion == filesystemVersion && package.stamp.size == UInt64(bytes)
     }
+    func isNewerRevision(than package: RuntimePackage) -> Bool {
+        guard package.info.wineVersion == wineVersion,
+              let installed = Int(package.info.filesystemVersion), let offered = Int(filesystemVersion) else { return false }
+        return offered > installed
+    }
 }
 
 struct WineCatalog: Sendable {

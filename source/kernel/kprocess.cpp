@@ -1495,8 +1495,8 @@ U32 KProcess::execve(KThread* thread, BString path, std::vector<BString>& args, 
         return -K_ENOEXEC;
     }
 #ifdef BOXEDWINE_MULTI_THREADED
-    if (KSystem::cpuAffinityCountForApp) {
-        Platform::setCpuAffinityForThread(thread, this->isSystemProcess()?0:KSystem::cpuAffinityCountForApp);
+    if (KSystem::getCpuAffinityCountForApp()) {
+        Platform::setCpuAffinityForThread(thread, this->isSystemProcess()?0:KSystem::getCpuAffinityCountForApp());
     }
 #endif    
     if (interpreter.length()) {
@@ -2618,6 +2618,11 @@ void KProcess::requestThreadTermination(U32 threadId) {
 #endif
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(thread->waitingCondSync);
             thread->terminating = true;
+#ifdef BOXEDWINE_JIT
+            // A running thread can loop entirely in translated code. Ask its
+            // next backedge to return to the dispatcher so it can exit.
+            thread->cpu->jitSignalPending.store(1, std::memory_order_release);
+#endif
             cond = thread->waitingCond;
         }
     }

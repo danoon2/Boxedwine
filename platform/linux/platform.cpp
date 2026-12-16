@@ -185,18 +185,18 @@ U32 Platform::getCpuMaxScalingFreqMHz(U32 cpuIndex) {
 
 U32 Platform::getCpuCount() {
 #ifdef BOXEDWINE_MULTI_THREADED
+    static const U32 count = []() -> U32 {
 #ifdef __EMSCRIPTEN__
-    int count = emscripten_num_logical_cores();
-    if (count < 2 && emscripten_has_threading_support()) {
-        count = 2;
-    }
-    if (count < 1) {
-        count = 1;
-    }
-    return (U32)count;
+        int count = emscripten_num_logical_cores();
+        if (count < 2 && emscripten_has_threading_support()) {
+            count = 2;
+        }
 #else
-    return (U32)SDL_GetCPUCount();
+        int count = SDL_GetCPUCount();
 #endif
+        return count > 0 ? (U32)count : 1;
+    }();
+    return count;
 #else
     return 1;
 #endif
@@ -391,7 +391,7 @@ void Platform::clearInstructionCache(void* address, U32 len) {
 #include <mach/mach.h>
 
 void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
-    if (KSystem::cpuAffinityCountForApp) {
+    if (KSystem::getCpuAffinityCountForApp()) {
         U32 cores = Platform::getCpuCount();
         if (cores <= 1) {
             return;
@@ -410,7 +410,7 @@ void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
 }
 #elif !defined (__EMSCRIPTEN__)
 void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
-    if (!KSystem::cpuAffinityCountForApp) {
+    if (!KSystem::getCpuAffinityCountForApp()) {
         return;
     }
     // The SDL/main thread retains the host's allowed CPU set. A guest worker

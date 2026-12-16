@@ -900,6 +900,90 @@ void testX11HiddenWindowInvalidation() {
     server->destroyWindow(window->id);
 }
 
+void testX11RaisedTransientWindow() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto visual = std::make_shared<Visual>();
+    visual->bits_per_rgb = 8;
+    const auto& root = server->getRoot();
+    auto owner = server->createNewWindow(0, root, 1, 1, 8, 0, 0, InputOutput, 0, visual);
+    auto background = server->createNewWindow(0, root, 8, 8, 8, 0, 0, InputOutput, 0, visual);
+    auto dialog = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    dialog->setTransient(owner->id);
+    owner->mapWindow();
+    background->mapWindow();
+    XWindowChanges changes = {};
+    changes.stack_mode = 0; // Above
+    background->configure(CWStackMode, &changes);
+
+    // ConfigureWindow changes this X sibling's position, even while unmapped.
+    // WM_TRANSIENT_FOR does not make its owner an X parent or raise that owner.
+    dialog->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(0, 0) != background)
+        testFail("Raising a hidden transient also raised its owner");
+    dialog->mapWindow();
+    if (root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Mapped transient did not retain its configured stacking position");
+    background->configure(CWStackMode, &changes);
+    server->setInputFocus(nullptr, background->id, RevertToParent, 0);
+    U32 staleTime = server->getEventTime() - 100;
+    if (!staleTime) --staleTime;
+    dialog->configure(CWStackMode, &changes);
+    server->setInputFocus(nullptr, dialog->id, RevertToParent, staleTime);
+    if (server->getInputFocusWindow() != background || root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Rejected focus request changed the independent transient raise");
+    if (root->getWindowFromPoint(0, 0) != background)
+        testFail("Raising a transient also raised its owner");
+    server->setInputFocus(nullptr, dialog->id, RevertToParent, 0);
+    if (server->getInputFocusWindow() != dialog || root->getWindowFromPoint(0, 0) != background)
+        testFail("Accepting input focus changed owner stacking");
+
+    auto sibling = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    sibling->setTransient(owner->id);
+    sibling->mapWindow();
+    if (root->getWindowFromPoint(2, 2) != sibling)
+        testFail("Newer transient was not above its sibling");
+    dialog->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != dialog)
+        testFail("Raising a transient did not update sibling order");
+    auto nested = server->createNewWindow(0, root, 2, 2, 8, 2, 2, InputOutput, 0, visual);
+    nested->setTransient(dialog->id);
+    nested->mapWindow();
+    background->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != background)
+        testFail("Unrelated window could not be raised above transients");
+    server->isDisplayDirty = false;
+    nested->configure(CWStackMode, &changes);
+    if (root->getWindowFromPoint(2, 2) != nested || !server->isDisplayDirty)
+        testFail("Raising a nested transient did not redraw it at the top");
+    // Drawing and hit testing must use the same actual X sibling order.
+    std::vector<U32> drawOrder;
+    std::function<void(const XWindowPtr&)> visit = [&](const XWindowPtr& window) {
+        drawOrder.push_back(window->id);
+        window->iterateMappedChildrenBackToFront([&](const XWindowPtr& child) {
+            visit(child);
+            return true;
+        });
+    };
+    visit(root);
+    if (drawOrder.back() != nested->id ||
+            vectorIndexOf(drawOrder, owner->id) > vectorIndexOf(drawOrder, background->id) ||
+            vectorIndexOf(drawOrder, dialog->id) > vectorIndexOf(drawOrder, background->id))
+        testFail("Raising a transient moved its owners in the drawing order");
+    owner->unmapWindow();
+    if (root->getWindowFromPoint(2, 2) != nested)
+        testFail("Unmapping an owner hid an independently mapped transient");
+    server->setInputFocus(nullptr, PointerRoot, RevertToPointerRoot, 0);
+    server->destroyWindow(nested->id);
+    server->destroyWindow(sibling->id);
+    server->destroyWindow(dialog->id);
+    server->destroyWindow(background->id);
+    server->destroyWindow(owner->id);
+}
+
 void testX11DialogFocusRevert() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     x11_init();
@@ -1049,6 +1133,178 @@ void testX11WindowAttributes() {
     server->destroyWindow(parent->id);
     server->closeDisplay(context.thread, second);
     server->closeDisplay(context.thread, first);
+}
+
+void testX11QueryTree() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto& context = testContext();
+    CPU* cpu = context.cpu;
+    auto memory = context.memory;
+    auto first = server->getDisplayDataByAddressOfDisplay(memory, server->openDisplay(context.thread));
+    auto second = server->getDisplayDataByAddressOfDisplay(memory, server->openDisplay(context.thread));
+    auto root = server->getRoot();
+    auto make = [&](const XWindowPtr& parent, U32 windowClass) {
+        return server->createNewWindow(first->displayId, parent, 20, 20,
+            windowClass == InputOnly ? 0 : root->getDepth(), 0, 0, windowClass, 0, root->getVisual());
+    };
+    auto parent = make(root, InputOutput);
+    auto a = make(parent, InputOutput), b = make(parent, InputOutput), input = make(parent, InputOnly);
+    auto leaf = make(a, InputOutput);
+    b->mapWindow(); // Unmapped children and InputOnly windows must also be returned.
+    U32 output = TEST_HEAP_ADDRESS;
+    auto query = [&](const DisplayDataPtr& client, U32 window, U32 expectedParent, const std::vector<U32>& expected) {
+        for (U32 i = 0; i < 5; ++i) memory->writed(output + i * 4, 0xdeadbeef);
+        U32 args[] = {client->displayAddress, window, output, output + 4, output + 8, output + 12};
+        for (U32 i = 0; i < 6; ++i) memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + (i + 1) * 4, args[i]);
+        callX11(cpu, X11_QUERY_TREE);
+        if (EAX != 1 || memory->readd(output) != root->id || memory->readd(output + 4) != expectedParent ||
+            memory->readd(output + 12) != expected.size() || memory->readd(output + 16) != 0xdeadbeef)
+            testFail("XQueryTree returned incorrect status, root, parent, count or ABI size");
+        U32 children = memory->readd(output + 8);
+        if (expected.empty() ? children != 0 : children == 0) testFail("XQueryTree returned an incorrect children pointer");
+        for (U32 i = 0; i < expected.size(); ++i)
+            if (memory->readd(children + i * 4) != expected[i]) testFail("XQueryTree children are not in bottom-to-top order");
+        memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 4, children);
+        callX11(cpu, X11_FREE);
+    };
+    query(first, parent->id, root->id, {a->id, b->id, input->id});
+    query(second, a->id, parent->id, {leaf->id});
+    query(second, leaf->id, a->id, {});
+    query(first, root->id, 0, root->getChildrenBottomToTop());
+    XWindowChanges change = {};
+    change.stack_mode = Above;
+    a->configure(CWStackMode, &change);
+    query(second, parent->id, root->id, {b->id, input->id, a->id});
+    leaf->reparentWindow(parent, 1, 2);
+    query(first, a->id, parent->id, {});
+    query(second, leaf->id, parent->id, {});
+    query(first, parent->id, root->id, {b->id, input->id, a->id, leaf->id});
+    server->destroyWindow(b->id);
+    query(second, parent->id, root->id, {input->id, a->id, leaf->id});
+    memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 4, first->displayAddress);
+    memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + 8, b->id);
+    callX11(cpu, X11_QUERY_TREE);
+    if (EAX) testFail("XQueryTree succeeded for a destroyed window");
+    server->destroyWindow(parent->id);
+    server->closeDisplay(context.thread, second);
+    server->closeDisplay(context.thread, first);
+}
+
+void testX11ConfigureStacking() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto root = server->getRoot();
+    auto make = [&](const XWindowPtr& parent) {
+        return server->createNewWindow(0, parent, 20, 20, root->getDepth(), 0, 0, InputOutput, 1, root->getVisual());
+    };
+    auto parent = make(root), a = make(parent), b = make(parent), c = make(parent), leaf = make(a);
+    parent->mapWindow(); a->mapWindow(); b->mapWindow(); c->mapWindow();
+    XWindowChanges change = {};
+    auto stack = [&](const XWindowPtr& window, S32 mode, const XWindowPtr& sibling, const std::vector<U32>& expected) {
+        change.stack_mode = mode;
+        change.sibling = sibling ? sibling->id : 0;
+        if (window->configure(CWStackMode | (sibling ? CWSibling : 0), &change) != Success ||
+            parent->getChildrenBottomToTop() != expected) testFail("Incorrect X11 sibling/conditional stacking for mode %d", mode);
+    };
+    stack(c, Below, b, {a->id, c->id, b->id});
+    stack(a, Above, c, {c->id, a->id, b->id});
+    stack(a, Below, nullptr, {a->id, c->id, b->id});
+    stack(a, TopIf, c, {c->id, b->id, a->id});
+    stack(a, BottomIf, c, {a->id, c->id, b->id});
+    stack(a, Opposite, nullptr, {c->id, b->id, a->id});
+    stack(a, Opposite, nullptr, {a->id, c->id, b->id});
+    b->unmapWindow(); c->unmapWindow();
+    stack(a, TopIf, nullptr, {a->id, c->id, b->id});
+    stack(b, Below, a, {b->id, a->id, c->id}); // Unconditional modes include hidden windows.
+    b->mapWindow(); c->mapWindow();
+    // A simultaneous move uses the final rectangle, including the border.
+    change.x = 22; change.stack_mode = TopIf;
+    a->configure(CWX | CWStackMode, &change);
+    if (parent->getChildrenBottomToTop() != std::vector<U32>{b->id, a->id, c->id}) testFail("Touching edges should not occlude");
+    change.x = 21;
+    a->configure(CWX | CWStackMode, &change);
+    if (parent->getChildrenBottomToTop() != std::vector<U32>{b->id, c->id, a->id}) testFail("Border overlap should occlude");
+    change.x = 200; change.stack_mode = Above; change.sibling = leaf->id;
+    if (a->configure(CWX | CWSibling | CWStackMode, &change) != BadMatch) testFail("Non-sibling stacking was accepted");
+    S32 x = 0, y = 0; a->windowToScreen(x, y);
+    if (x != 21) testFail("Failed stacking request changed geometry");
+    change.sibling = a->id;
+    if (a->configure(CWSibling | CWStackMode, &change) != BadMatch) testFail("Window stacked relative to itself");
+    change.sibling = b->id;
+    if (a->configure(CWSibling, &change) != BadMatch) testFail("Sibling without stack mode was accepted");
+    change.stack_mode = 5;
+    if (a->configure(CWStackMode, &change) != BadValue) testFail("Invalid stacking mode was accepted");
+    change.stack_mode = Above; change.sibling = 0xffffffff;
+    if (a->configure(CWSibling | CWStackMode, &change) != BadWindow) testFail("Invalid stacking sibling was accepted");
+    server->destroyWindow(parent->id);
+}
+
+void testX11RelativeMouseCoordinates() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    auto& context = testContext();
+    auto display = server->getDisplayDataByAddressOfDisplay(context.memory, server->openDisplay(context.thread));
+    auto root = server->getRoot();
+    auto game = server->createNewWindow(display->displayId, root, 200, 150, root->getDepth(), 10, 20, InputOutput, 0, root->getVisual());
+    game->mapWindow();
+    display->setInput2Mask(root->id, XI_RawMotionMask);
+    server->grabPointer(display, game, game, PointerMotionMask | ButtonPressMask | ButtonReleaseMask, 0);
+    server->setRelativeMouseMode(true, 110, 95);
+    const CapturedMouse::HostPosition staleHost = {199, 149};
+    auto lastEvent = [&]() {
+        U32 count = display->lockEvents();
+        XEvent event = count ? *display->getEvent(count - 1) : XEvent{};
+        display->unlockEvents();
+        return event;
+    };
+    auto check = [&](S32 expectedX, S32 expectedY) {
+        S32 x = 199, y = 149;
+        server->mapCapturedMouse(x, y, &staleHost);
+        if (x != expectedX || y != expectedY) testFail("Relative cursor query used stale host coordinates");
+        for (bool pressed : {true, false}) {
+            server->mouseButton(1, 199, 149, pressed, &staleHost);
+            auto event = lastEvent();
+            if (event.type != (pressed ? ButtonPress : ButtonRelease) ||
+                    event.xbutton.x_root != expectedX || event.xbutton.y_root != expectedY ||
+                    event.xbutton.x != expectedX - 10 || event.xbutton.y != expectedY - 20)
+                testFail("Relative mouse button disagreed with the guest cursor");
+        }
+    };
+    check(110, 95);
+    server->sendRelativeMouseMotion(17, -9);
+    check(127, 86);
+    // A game recenter must affect queries and both button edges even though
+    // SDL still reports its previous absolute position.
+    server->warpCapturedMouse(110, 95, &staleHost);
+    check(110, 95);
+    server->sendRelativeMouseMotion(1000, -1000);
+    auto raw = lastEvent();
+    if (raw.type != GenericEvent || (S32)raw.pad[20] != 1000 || (S32)raw.pad[21] != -1000)
+        testFail("Clamping the relative cursor changed the raw motion");
+    check(209, 20);
+    server->sendRelativeMouseMotion(-1, 1);
+    check(208, 21);
+    game->moveResize(10, 20, 150, 100);
+    check(159, 21);
+    server->sendRelativeMouseMotion(-1, 1);
+    check(158, 22);
+    server->setRelativeMouseMode(false);
+    S32 x = 130, y = 80;
+    server->mapCapturedMouse(x, y);
+    if (x != 130 || y != 80) testFail("Leaving relative mode retained its virtual cursor");
+    server->ungrabPointer(0, display->displayId);
+    server->destroyWindow(game->id);
+    server->closeDisplay(context.thread, display);
 }
 
 void testX11PointerGrabOwnership() {

@@ -245,6 +245,22 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_x11_unmanaged_stacking.patch",
+      "reason": "Keep shown popups above their owners and preserve the Win32 order of unmanaged X11 windows across focus, mouse and Expose events"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_win32u_foreground_caption.patch",
+      "reason": "Activate the caption when a foreground handoff keeps the same active window on the receiving input queue"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_urlmon_localhost_file_uri.patch",
       "reason": "Normalize localhost file URLs as local paths so embedded browser pages such as the Cinebench EULA load correctly"
     },
@@ -479,6 +495,22 @@
       },
       "apply_patch": "wine11_wined3d_disable_a8.patch",
       "reason": "Hide A8 render-target support by default before Windows Vista, with explicit overrides, so games such as The Sims 2 select compatible shadow formats"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_gstreamer_stop_streams.patch",
+      "reason": "Cancel pending GStreamer buffer reads before joining DirectShow streaming threads when a game skips a movie"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "cherry_pick": "0e7224e8522e8dab5aab43c73b94778891c035c8",
+      "reason": "Unregister MIDI streams when midiStreamOpen fails so subsequent opens in F-22 Raptor cannot follow a freed stream"
     },
     {
       "when": {

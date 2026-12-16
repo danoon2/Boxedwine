@@ -596,16 +596,12 @@ U32 Platform::getCpuMaxScalingFreqMHz(U32 cpuIndex) {
 
 U32 Platform::getCpuCount() {
 #ifdef BOXEDWINE_MULTI_THREADED
-    SYSTEM_INFO system_info;
-    system_info.dwNumberOfProcessors = 0;
-
-    // Get the number of CPUs.
-    GetSystemInfo(&system_info);
-    if (system_info.dwNumberOfProcessors == 0) {
-        return 1;
-    } else {
-        return system_info.dwNumberOfProcessors;
-    }
+    static const U32 count = []() -> U32 {
+        SYSTEM_INFO systemInfo = {};
+        GetSystemInfo(&systemInfo);
+        return systemInfo.dwNumberOfProcessors ? systemInfo.dwNumberOfProcessors : 1;
+    }();
+    return count;
 #else
     return 1;
 #endif
@@ -806,8 +802,15 @@ U32 Platform::updateNativePermission(U64 address, U32 permission, U32 len) {
 }
 
 U32 Platform::nanoSleep(U64 nano) {
-    const U64 millis = nano / 1000000;
-    if (millis > NUMBER_OF_MILLIES_TO_SPIN_FOR_WAIT) {
+    U64 millis = nano / 1000000;
+    const bool singleCpu = KSystem::getCpuCount() == 1;
+
+    // Spinning on the only guest CPU delays other runnable guest threads.
+    if (singleCpu || millis > NUMBER_OF_MILLIES_TO_SPIN_FOR_WAIT) {
+        // Round up so positive sub-millisecond waits block instead of calling Sleep(0).
+        if (singleCpu && nano % 1000000) {
+            ++millis;
+        }
         Sleep((DWORD)millis);
     } else {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(nano);
@@ -819,7 +822,7 @@ U32 Platform::nanoSleep(U64 nano) {
 
 #ifdef BOXEDWINE_MULTI_THREADED
 void Platform::setCpuAffinityForThread(KThread* thread, U32 count) {
-    if (!KSystem::cpuAffinityCountForApp) return;
+    if (!KSystem::getCpuAffinityCountForApp()) return;
     DWORD_PTR available = 0, systemMask = 0;
     if (!GetProcessAffinityMask(GetCurrentProcess(), &available, &systemMask) || !available) {
         kwarn_fmt("Could not read host CPU affinity: %u", GetLastError());
