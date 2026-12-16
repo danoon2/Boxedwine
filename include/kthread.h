@@ -221,6 +221,7 @@ public:
     std::function<void()> testBeforeFutexWaitRegistrationHook;
     std::function<void()> testBeforeFutexWaitExitHook;
     std::function<void()> testBeforeFutexSignalSaveHook;
+    std::function<void()> testBeforeProcessSignalClaimHook;
 #endif
 #else
     KListNode<KThread*> scheduledThreadNode;

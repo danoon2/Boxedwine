@@ -251,7 +251,9 @@ U32 KThread::signal(U32 signal, bool wait) {
     if (signal==0) {
         return 0;
     }
-    BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->sigWaitCond);
+#ifdef BOXEDWINE_MULTI_THREADED
+    std::unique_lock<std::mutex> signalLock(this->sigWaitCond->m);
+#endif
     if (this->sigWaitMask & (1ULL << (signal - 1))) {
         this->foundWaitSignal = signal;
         BOXEDWINE_CONDITION_SIGNAL(this->sigWaitCond);
@@ -316,8 +318,13 @@ U32 KThread::signal(U32 signal, bool wait) {
                     BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(c);
                     BOXEDWINE_CONDITION_SIGNAL_ALL(c);
                 }
-                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(this->waitingForSignalToEndCond);
-                BOXEDWINE_CONDITION_WAIT_TIMEOUT(this->waitingForSignalToEndCond, 1000);
+                // A registering futex waiter needs sigWaitCond to dispatch the
+                // queued signal. Lock completion first so its return cannot
+                // notify us between releasing sigWaitCond and starting the wait.
+                const auto completion = this->waitingForSignalToEndCond;
+                BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(completion);
+                signalLock.unlock();
+                BOXEDWINE_CONDITION_WAIT_TIMEOUT(completion, 1000);
             }
             return 0;
         }
@@ -1622,28 +1629,39 @@ bool KThread::runSignals() {
     if ((todoThread & (1ULL << (K_SIGQUIT-1))) && (mask & (1ULL << (K_SIGIO-1)))) {
         todoThread &= ~(1ULL << (K_SIGQUIT-1)); // don't process SIGKILL now
     }
-    if (todoProcess!=0 || todoThread!=0) {
-        U32 i;
+    if (!todoProcess && !todoThread) {
+        return false;
+    }
 
-        for (i=0;i<64;i++) {
-            if ((todoProcess & (1ULL << i))!=0) {
-                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->process->pendingSignalsMutex);
-                if ((this->process->pendingSignals & (1ULL << i))!=0 || i + 1 == K_SIGKILL) { // SIGKILL can't be ignored
-                    this->process->pendingSignals &= ~(1ULL << i);
-                    this->runSignal(i+1, -1, 0);
-                    return true;
-                }
+    for (U32 i = 0; i < 64; ++i) {
+        const U64 bit = 1ULL << i;
+        bool claimed = false;
+        if (todoProcess & bit) {
+#if defined(__TEST) && defined(BOXEDWINE_MULTI_THREADED)
+            if (testBeforeProcessSignalClaimHook) {
+                testBeforeProcessSignalClaimHook();
             }
-            if ((todoThread & (1ULL << i))!=0) {
-                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->pendingSignalsMutex);
-                if ((this->pendingSignals & (1ULL << i))!=0 || i+1 == K_SIGKILL) { // SIGKILL can't be ignored
-                    this->pendingSignals &= ~(1ULL << i);
-                    this->runSignal(i+1, -1, 0);
-                    return true;
-                }
+#endif
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->process->pendingSignalsMutex);
+            if (this->process->pendingSignals & bit) {
+                this->process->pendingSignals &= ~bit;
+                claimed = true;
             }
         }
-    }	
+        if (!claimed && (todoThread & bit)) {
+            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(this->pendingSignalsMutex);
+            if ((this->pendingSignals & bit) || i + 1 == K_SIGKILL) {
+                this->pendingSignals &= ~bit;
+                claimed = true;
+            }
+        }
+        // Fatal signal dispatch waits for other threads to exit. They may
+        // need the pending signal lock to discover we already claimed it.
+        if (claimed) {
+            this->runSignal(i + 1, -1, 0);
+            return true;
+        }
+    }
     return false;
 }
 /*

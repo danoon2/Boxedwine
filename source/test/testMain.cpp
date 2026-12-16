@@ -259,9 +259,11 @@ void testFutexSharedMappingWake();
 void testFutexBitsetSelectsWaiters();
 void testFutexWakeHandoffPreservesBitset();
 void testInterruptedFutexWaitHandsOffWake();
+void testFutexSynchronousSigquitDuringRegistration();
 void testFutexTerminationDuringRegistration();
 void testFutexTerminationAtTimeout();
 void testFutexProcessSignalRegistration();
+void testFutexFatalProcessSignal();
 void testFutexConsecutiveProcessSignals();
 void testFutexProcessSignalTimeout();
 void testFutexProcessSignalWake();
@@ -1399,9 +1401,11 @@ const TestEntry TEST_ENTRIES[] = {
     {testFutexBitsetSelectsWaiters, "Test futex bitset selects waiters", TEST_ENTRY_SERIAL},
     {testFutexWakeHandoffPreservesBitset, "Test futex wake handoff preserves the original bitset", TEST_ENTRY_SERIAL},
     {testInterruptedFutexWaitHandsOffWake, "Test interrupted futex wait hands off a simultaneous wake", TEST_ENTRY_SERIAL},
+    {testFutexSynchronousSigquitDuringRegistration, "Test synchronous SIGQUIT during futex registration", TEST_ENTRY_SERIAL},
     {testFutexTerminationDuringRegistration, "Test termination during futex registration hands off a wake", TEST_ENTRY_SERIAL},
     {testFutexTerminationAtTimeout, "Test terminating futex waiter hands off a wake at timeout across CLONE_VM", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalRegistration, "Test futex process signal during wait registration", TEST_ENTRY_SERIAL},
+    {testFutexFatalProcessSignal, "Test fatal process signal with competing futex waiters", TEST_ENTRY_SERIAL},
     {testFutexConsecutiveProcessSignals, "Test consecutive process signals after a futex wait", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalTimeout, "Test process signal delivery at futex timeout", TEST_ENTRY_SERIAL},
     {testFutexProcessSignalWake, "Test futex wake during process signal frame construction", TEST_ENTRY_SERIAL},

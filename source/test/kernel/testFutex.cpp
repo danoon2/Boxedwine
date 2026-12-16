@@ -329,7 +329,7 @@ bool waitForFutexBlock(KThread* thread, const std::atomic<bool>& done) {
     return false;
 }
 
-// Runs one futex call on a new guest thread of the test process.
+// Runs a blocking call on a new guest thread of the test process.
 class FutexTestWaiter {
 public:
     FutexTestWaiter(U32 addr, U32 op, U32 value, U32 pTime = 0, U32 val3 = 0)
@@ -348,7 +348,7 @@ public:
         });
         // Establish queue order before the test starts another waiter or wakes one.
         if (!waitForFutexBlock(thread, done)) {
-            testFail("futex waiter %u did not block", thread->id);
+            testFail("futex test worker %u did not block", thread->id);
         }
     }
 
@@ -970,6 +970,48 @@ void testFutexSignalRestart() {
 }
 
 #ifdef BOXEDWINE_MULTI_THREADED
+void testFutexSynchronousSigquitDuringRegistration() {
+    ScopedTestProcess fixture;
+    prepareFutexSignalTest(fixture, true);
+    KThread* thread = fixture.thread;
+    CPU* cpu = thread->cpu;
+    auto& action = fixture.process->sigActions[K_SIGQUIT];
+    action.handlerAndSigAction = TEST_CODE_ADDRESS + 0x100;
+    action.flags = K_SA_SIGINFO;
+    fixture.memory->writed(TEST_FUTEX_TIMESPEC, 3);
+
+    // Queue SIGQUIT before the target publishes its wait condition. The
+    // sender blocks in tgkill until the handler returns or its timeout fires.
+    std::unique_ptr<FutexTestWaiter> sender;
+    thread->testAfterFutexEnqueueHook = [&]() {
+        sender = std::make_unique<FutexTestWaiter>([&](KThread*) {
+            return KSystem::tgkill(fixture.process->id, thread->id, K_SIGQUIT);
+        });
+    };
+    ksyscall(cpu, 2);
+    thread->testAfterFutexEnqueueHook = nullptr;
+    if (!sender || thread->inSignal != 1 || EAX != K_SIGQUIT) {
+        testFail("futex registration did not dispatch SIGQUIT");
+        return;
+    }
+
+    // A sender holding sigWaitCond until timeout cannot still be waiting
+    // when the target enters the handler.
+    bool waiting;
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(sender->thread->waitingCondSync);
+        waiting = sender->thread->waitingCond == thread->waitingForSignalToEndCond;
+    }
+    returnFromFutexHandler(cpu);
+    if (!waiting) {
+        testFail("synchronous SIGQUIT sender stopped waiting before handler entry");
+    }
+    if (!sender->finished(500) || sender->value() != 0) {
+        testFail("signal return did not release the synchronous SIGQUIT sender");
+    }
+    testFutexExpect(EAX, -K_EINTR, "timed futex interrupted by synchronous SIGQUIT");
+}
+
 void testFutexTerminationDuringRegistration() {
     for (bool afterEnqueue : {true, false}) {
         ScopedTestProcess fixture;
@@ -1128,6 +1170,51 @@ void testFutexProcessSignalRegistration() {
             testFutexExpect((fixture.process->pendingSignals & childBit) != 0, delivery == Delivery::Masked,
                 "only a masked SIGCHLD stays pending");
         }
+    }
+}
+
+void testFutexFatalProcessSignal() {
+    ScopedTestProcess fixture;
+    prepareFutexSignalTest(fixture);
+    constexpr U32 wait = TEST_FUTEX_WAIT | TEST_FUTEX_PRIVATE_FLAG;
+    std::atomic<bool> observed(false);
+    std::atomic<bool> dispatching(false);
+    bool bothObserved = false;
+    bool peerExited = false;
+
+    // Hold the peer between reading the pending bit and trying to claim it.
+    // The other waiter will claim SIGIO and wait for this peer to exit.
+    FutexTestWaiter peer([&](KThread* thread) {
+        thread->testBeforeProcessSignalClaimHook = [&]() {
+            observed = true;
+            waitForFutexWorker(dispatching, 5000);
+        };
+        return thread->futex(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, 0, 0, false);
+    });
+    fixture.thread->testAfterFutexEnqueueHook = [&]() {
+        fixture.process->signalIO(K_POLL_IN, 0, 7);
+        bothObserved = waitForFutexWorker(observed, 2000);
+    };
+    KProcess::setTestBeforeThreadTerminationHook([&]() { dispatching = true; });
+
+    // Model the peer's removal on exit. On a lock cycle, remove it after
+    // the timeout to let the dispatcher unwind before reporting the failure.
+    std::thread reaper([&]() {
+        waitForFutexWorker(dispatching, 5000);
+        peerExited = peer.finished();
+        fixture.process->removeThread(peer.thread);
+    });
+    U32 result = fixture.thread->futex(TEST_FUTEX_ADDRESS, wait, TEST_FUTEX_VALUE, 0, 0, 0, false);
+    reaper.join();
+    KProcess::setTestBeforeThreadTerminationHook({});
+
+    if (!bothObserved || !dispatching || !peerExited) {
+        testFail("fatal SIGIO did not let the competing futex waiter exit");
+    }
+    testFutexExpect(result, -K_CONTINUE, "fatal signal dispatch");
+    testFutexExpect(peer.value(), -K_EINTR, "terminated competing futex waiter");
+    if (!fixture.thread->terminating || !peer.thread->terminating || fixture.process->pendingSignals) {
+        testFail("fatal SIGIO did not terminate both waiters and clear the pending signal");
     }
 }
 
