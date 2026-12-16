@@ -25,10 +25,8 @@ Pass `-exclusive-tests 3dmark06` before the filesystem argument to reserve the
 native runner for that app's complete install/play sequence and any retries.
 Other apps retain their usual concurrency. The option accepts comma-separated
 app directory names and rejects missing, duplicate or unknown names. It applies
-within one runner invocation. Jenkins uses it for 3DMark06 on Linux ARM64,
-F-22 on macOS and Force Commander on Windows ARM64. Each runs the complete
-install and play sequence before the other cases resume. The same attempt
-limit and diagnostics apply.
+within one runner invocation. Jenkins uses it only for 3DMark06 on Linux
+ARM64 to limit peak memory use. The same attempt limit and diagnostics apply.
 
 The current bundle, `automation102.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,

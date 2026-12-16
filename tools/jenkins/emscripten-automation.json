@@ -101,11 +101,6 @@
       "graphics": "opengl",
       "webgl_thread_canvas": false
     },
-    "f22": {
-      "max_parallel_cases": {
-        "mt": 1
-      }
-    },
     "forcecommander": {
       "graphics": "opengl",
       "webgl_thread_canvas": false,

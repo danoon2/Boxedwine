@@ -1015,7 +1015,7 @@ pipeline {
                         dir("project/mac-xcode/automation") {
                             script { prepareNativeAutomationFilesystem() }
                             sh '''#!/bin/bash
-                                java -jar bin/BoxedWineRunner.jar -attempts 3 -exclusive-tests f22 -graphics-profile native-metal,native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
+                                java -jar bin/BoxedWineRunner.jar -attempts 3 -graphics-profile native-metal,native-asahi -user-reg fs/user.reg \"$WORKSPACE/project/mac-xcode/automation/fs/fs.zip\" \"$WORKSPACE/project/mac-xcode/automation/scripts/" \"$WORKSPACE/project/mac-xcode/bin/BoxedwineAutomation.app/Contents/MacOS/BoxedwineAutomation\" -nosound -novideo || exit 1
                             '''
                             runCinebench('Cinebench-MacOSX') {
                                 sh '''#!/bin/bash    
@@ -1146,7 +1146,7 @@ pipeline {
                                 '''
                             }
                             bat '''
-                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -exclusive-tests forcecommander -graphics-profile native-adreno -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
+                                java -jar bin\\BoxedWineRunner.jar -attempts 3 -graphics-profile native-adreno -user-reg fs/user.reg \"%WORKSPACE%\\automation\\fs\\fs.zip\" \"%WORKSPACE%\\automation\\scripts\" \"%WORKSPACE%\\automation\\Deploy\\WinARM64\\Boxedwine_console.exe\" -nosound -novideo
                             '''
                             stash includes: 'perfScripts/cinebench/cinebench/perf-Cinebench-WinArm64.csv', name: 'windowsARM64Perf'
                         }                        
