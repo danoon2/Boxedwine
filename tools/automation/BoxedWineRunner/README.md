@@ -158,6 +158,13 @@ Metal profile when the app provides one, otherwise its qualified shared Asahi
 profile. Comma-separated profiles are tried in order. Once a profile directory
 is selected, a missing phase fails instead of mixing recordings across profiles.
 Missing GL recordings fail; ordinary GDI recordings keep their existing paths.
+
+Jenkins runs native macOS automation on the `Mac M4` worker. The `Mac M4 Pro`
+worker reports an Apple M4 Max GPU and renders different pixels in the native
+3DMark image-quality checks. Qualify the full set of Metal references on any
+additional GPU before using it for this stage. Both Macs remain eligible for
+unit tests, packaging and browser automation.
+
 For a verified platform limitation, an app's `automation.properties` can declare
 `unsupported.native-metal=Requires D3D10 feature level 10_0; this driver exposes 9_3`.
 The runner checks this alongside profile directories, in the requested profile

@@ -978,9 +978,15 @@ pipeline {
                 }
                 stage ('Mac Automation (ARMv8)') {
                     agent {
-                        label "macArmv8"
+                        // The native Metal 3DMark references match the M4. The M4 Max
+                        // produces repeatable pixel differences with the same recordings.
+                        label 'macArmv8 && "Mac M4"'
                     }
                     steps {
+                        // The test and package stages can run on another Mac.
+                        script {
+                            gitCheckout()
+                        }
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
                                 curl -z automation102.zip http://192.168.48.93/automation/automation102.zip --output automation102.zip
