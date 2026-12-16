@@ -55,14 +55,48 @@ int main(int argc, char **argv) {
 '''
 
 
+def run_emrun(command, cwd, timeout=75):
+    # Firefox helpers can inherit emrun's output and hold a pipe open past
+    # --kill-exit. Capture both streams without waiting for those helpers' EOF.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        with subprocess.Popen(command, cwd=cwd, start_new_session=True,
+                              stdout=log, stderr=subprocess.STDOUT) as process:
+            try:
+                process.wait(timeout=timeout)
+            finally:
+                # Only clean up this invocation's private process group.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        log.seek(0)
+        return process.returncode, log.read()
+
+
+@unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
+class EmrunProcessTests(unittest.TestCase):
+    def test_helper_inheriting_output_does_not_hold_up_exit(self):
+        # The runner exits with a failure summary while a browser helper still
+        # owns its copy of the output descriptor.
+        command = ["sh", "-c", "sleep 10 & echo '1 tests FAILED in 0s' >&2; exit 7"]
+        status, output = run_emrun(command, HERE, timeout=3)
+        self.assertEqual(status, 7)
+        self.assertIn("1 tests FAILED in 0s", output)
+
+    def test_runner_timeout_is_still_an_error(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run_emrun(["sh", "-c", "echo '0 tests FAILED in 0s'; exec sleep 10"], HERE, timeout=0.5)
+
+
 @unittest.skipUnless(os.name == "posix" and FIREFOX and shutil.which("emcc") and shutil.which("emrun"),
                      "requires emsdk and Firefox on Linux/macOS")
 class BrowserRunnerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Match Jenkins' profile placement (some packaged browsers isolate /tmp).
+        # Snap Firefox has a private /tmp. Use a visible profile directory
+        # both in Jenkins and when running the fixtures locally.
         cls.temporary = tempfile.TemporaryDirectory(prefix="boxedwine-test-runner-",
-                                                    dir=os.environ.get("WORKSPACE"))
+                                                    dir=os.environ.get("WORKSPACE") or Path.home())
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
         fixture = cls.root / "fixture.c"
@@ -91,15 +125,8 @@ class BrowserRunnerTests(unittest.TestCase):
                        "--browser=" + str(self.launcher),
                        "--browser-args=--headless --no-remote --profile " + shlex.quote(profile) + " -url",
                        "fixture.html?" + str(status) + ("&late" if late_flush else "")]
-            process = subprocess.Popen(command, cwd=self.root / mode, start_new_session=True,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            try:
-                output, _ = process.communicate(timeout=75)
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.communicate()
-            self.assertEqual(status, process.returncode, output)
+            returncode, output = run_emrun(command, self.root / mode)
+            self.assertEqual(status, returncode, output)
             self.assertIn("Test fixture ... OK\n", output)
             self.assertIn(f"{int(status != 0)} tests FAILED in 0s\n", output)
             self.assertNotIn("Bad file descriptor", output)
