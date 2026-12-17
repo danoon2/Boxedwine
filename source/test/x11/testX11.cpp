@@ -556,6 +556,34 @@ void testX11MonochromeCopy() {
     check(32, 0, 0, 0, 32, 1, 1, false);
     check(32, (-2147483647 - 1), (-2147483647 - 1), 0xffffffff, 0xffffffff,
         (-2147483647 - 1), (-2147483647 - 1), false);
+
+    // Wine builds monochrome cursor masks with GXorReverse, then adds a
+    // shifted shadow with GXor. Plain copies erase all-black cursors.
+    auto src = std::make_shared<GuardedBitmap>(32, visual);
+    auto dst = std::make_shared<GuardedBitmap>(32, visual);
+    auto gc = std::make_shared<XGC>(dst);
+    // The four low bits cover (src,dst) = (1,1), (1,0), (0,1), (0,0).
+    // In this order each GX function's result is its own four-bit opcode.
+    src->getData()[0] = 0x03;
+    for (U32 op = GXclear; op <= GXset; ++op) {
+        dst->getData()[0] = 0xa5;
+        gc->values.function = op;
+        if (dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 0, 0) != Success ||
+            dst->getData()[0] != (0xa0 | op))
+            testFail("monochrome copy ignored raster operation %u", op);
+    }
+    gc->values.function = GXor;
+    gc->values.plane_mask = 0;
+    dst->getData()[0] = 0x08;
+    dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 1, 0);
+    if (dst->getData()[0] != 0x08) testFail("monochrome copy ignored plane mask");
+    gc->values.plane_mask = 1;
+    gc->hasClipRects = true;
+    XRectangle clip;
+    clip.x = 2; clip.y = 0; clip.width = 1; clip.height = 1;
+    gc->clip_rects = {clip};
+    dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 1, 0);
+    if (dst->getData()[0] != 0x0c) testFail("monochrome copy ignored destination clipping");
 }
 
 void testX11ImageReadback() {
