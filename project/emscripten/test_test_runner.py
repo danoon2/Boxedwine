@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 HERE = Path(__file__).resolve().parent
@@ -69,6 +70,12 @@ def run_emrun(command, cwd, timeout=75):
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                except PermissionError:
+                    # macOS can deny group cleanup after emrun has exited.
+                    # Keep its result. On timeout, stop our own child directly
+                    # so Popen can reap it without waiting for the full run.
+                    if process.returncode is None:
+                        process.kill()
         log.seek(0)
         return process.returncode, log.read()
 
@@ -82,6 +89,23 @@ class EmrunProcessTests(unittest.TestCase):
         status, output = run_emrun(command, HERE, timeout=3)
         self.assertEqual(status, 7)
         self.assertIn("1 tests FAILED in 0s", output)
+
+    @mock.patch("os.killpg", side_effect=PermissionError)
+    def test_denied_group_cleanup_preserves_runner_result(self, killpg):
+        for status in (0, 7):
+            with self.subTest(status=status):
+                result, output = run_emrun(["sh", "-c", f"echo summary; exit {status}"], HERE)
+                self.assertEqual(result, status)
+                self.assertEqual(output, "summary\n")
+        self.assertEqual(killpg.call_count, 2)
+
+    @mock.patch("os.killpg", side_effect=PermissionError)
+    def test_denied_group_cleanup_preserves_timeout(self, killpg):
+        with mock.patch("os.kill", wraps=os.kill) as kill:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_emrun(["sleep", "2"], HERE, timeout=0.1)
+        killpg.assert_called_once()
+        kill.assert_called_once_with(killpg.call_args.args[0], signal.SIGKILL)
 
     def test_runner_timeout_is_still_an_error(self):
         with self.assertRaises(subprocess.TimeoutExpired):
