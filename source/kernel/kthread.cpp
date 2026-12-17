@@ -2496,7 +2496,7 @@ U32 KThread::interruptClockSleep() {
         if (!memory->canWrite(clockSleepRemain, clockSleepTime64 ? 16 : 8)) {
             return -K_EFAULT;
         }
-        U64 now = KSystem::getMicroCounter();
+        U64 now = waitClockUs(this, false);
         U64 left = now < clockSleepDeadlineUs ? clockSleepDeadlineUs - now : 0;
         if (clockSleepTime64) {
             memory->writeq(clockSleepRemain, left / 1000000);
@@ -2532,7 +2532,7 @@ U32 KThread::clockNanoSleep(U32 clock, U32 flags, U32 request, U32 remain, bool 
         clockSleepRemain = absolute ? 0 : remain;
         clockSleepTime64 = time64;
         if (!absolute) {
-            now = KSystem::getMicroCounter();
+            now = waitClockUs(this, false);
             duration = now + std::min(duration, UINT64_MAX - now);
         }
         clockSleepDeadlineUs = duration;

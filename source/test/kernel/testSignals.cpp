@@ -14,6 +14,7 @@
 #include "../cpu/testCPU.h"
 #include "ksignal.h"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -621,12 +622,19 @@ void testSignalfdSelectsLayoutByCode() {
 void testClockSleepSignalFrame() {
     for (bool time64 : {false, true}) {
         for (bool absolute : {false, true}) {
+            // Browser clocks can report the same tick at registration and
+            // interruption. Exercise that case and a partial sleep exactly.
+            constexpr U32 startUs = 1000000;
+            constexpr U32 durationUs = 2000000;
+            const U32 elapsedUs = time64 ? 250000 : 0;
+            std::atomic<U32> nowUs{startUs};
             SignalGuest guest;
             KThread* thread = guest.thread;
-            U64 start = KSystem::getMicroCounter();
-            guest.timespec((absolute ? start : 0) + 2000000, time64);
+            thread->testWaitClock = [&](bool) -> U64 { return nowUs.load(); };
+            guest.timespec((absolute ? startUs : 0) + durationUs, time64);
             guest.memory->writeq(TEST_CLOCK_TIMESPEC, 0x12345678);
             auto interrupt = [&]() {
+                nowUs = startUs + elapsedUs;
                 if (time64) {
                     thread->signal(K_SIGUSR1, false);
                 } else {
@@ -637,6 +645,8 @@ void testClockSleepSignalFrame() {
             std::thread sender([&]() {
                 if (registeredWait(thread)) {
                     interrupt();
+                } else {
+                    nowUs = startUs + durationUs; // Let a missed registration fail without hanging.
                 }
             });
 #endif
@@ -656,9 +666,9 @@ void testClockSleepSignalFrame() {
             } else {
                 U32 seconds = guest.memory->readd(TEST_CLOCK_TIMESPEC);
                 U32 nanos = guest.memory->readd(TEST_CLOCK_TIMESPEC + (time64 ? 8 : 4));
-                if (seconds >= 2 || nanos >= 1000000000 || (!seconds && !nanos)) {
-                    testFail("invalid relative sleep remainder");
-                }
+                U32 left = durationUs - elapsedUs;
+                expectSignalResult(seconds, left / 1000000, "relative sleep seconds remaining");
+                expectSignalResult(nanos, left % 1000000 * 1000, "relative sleep nanoseconds remaining");
             }
         }
     }
