@@ -997,126 +997,6 @@ static inline U32 wasmJitFinalizeBlockHash(U32 decodedOpsHash, U32 blockOpCount,
     return hash ? hash : 1;
 }
 
-// ---------------------------------------------------------------------------
-// Helper-call diagnostics (opt-in, BOXEDWINE_WASM_JIT_HELPER_CALL_STATS).
-//
-// Counts every generated-wasm -> C++ helper call by family and, for the
-// bounded x87/SSE helpers, by specific helper. Used to decide which helper to
-// inline or specialize next in the cache-pipeline improvement work (see
-// docs/Wasm-JIT-Cache-Direct-Call-Improvements.md). Intentionally not part of
-// normal benchmark builds: the counters sit inside hot helper paths and can
-// perturb timing.
-// ---------------------------------------------------------------------------
-#if defined(BOXEDWINE_WASM_JIT_HELPER_CALL_STATS) && !defined(BOXEDWINE_MULTI_THREADED)
-enum class WasmJitHelperStat : U8 {
-    ReadMem,
-    WriteMem,
-    WriteMemCheck,
-    FetchNext,
-    Emulate,
-    Flags,
-    Cond,
-    X87,
-    Sse,
-    Movsd32r,
-    BlockEnter,
-    Count,
-};
-
-enum class WasmJitHelperDetail : U8 {
-    CacheFloat,
-    MovsdXmmE64,
-    MovsdE64Xmm,
-    Movsd32r,
-    Count,
-};
-
-static U64 g_wasmJitHelperStatCounts[(U32)WasmJitHelperStat::Count] = {};
-static U64 g_wasmJitHelperDetailCounts[(U32)WasmJitHelperDetail::Count] = {};
-static U64 g_wasmJitHelperStatTotal = 0;
-
-static const char* wasmJitHelperStatName(WasmJitHelperStat stat) {
-    switch (stat) {
-    case WasmJitHelperStat::ReadMem:       return "mem_r";
-    case WasmJitHelperStat::WriteMem:      return "mem_w";
-    case WasmJitHelperStat::WriteMemCheck: return "mem_wc";
-    case WasmJitHelperStat::FetchNext:     return "fetch_next";
-    case WasmJitHelperStat::Emulate:       return "emulate";
-    case WasmJitHelperStat::Flags:         return "flags";
-    case WasmJitHelperStat::Cond:          return "cond";
-    case WasmJitHelperStat::X87:           return "x87";
-    case WasmJitHelperStat::Sse:           return "sse";
-    case WasmJitHelperStat::Movsd32r:      return "movsd32r";
-    case WasmJitHelperStat::BlockEnter:    return "enter";
-    default:                               return "unknown";
-    }
-}
-
-static const char* wasmJitHelperDetailName(WasmJitHelperDetail detail) {
-    switch (detail) {
-    case WasmJitHelperDetail::CacheFloat:      return "cache_float";
-    case WasmJitHelperDetail::MovsdXmmE64:     return "movsd_xmm_e64";
-    case WasmJitHelperDetail::MovsdE64Xmm:     return "movsd_e64_xmm";
-    case WasmJitHelperDetail::Movsd32r:        return "movsd32r";
-    default:                                   return "unknown";
-    }
-}
-
-static void wasmJitRecordHelperCall(WasmJitHelperStat stat) {
-    g_wasmJitHelperStatCounts[(U32)stat]++;
-    g_wasmJitHelperStatTotal++;
-    if (g_wasmJitHelperStatTotal % 5000000 != 0) {
-        return;
-    }
-    char counts[512] = {};
-    size_t offset = 0;
-    for (U32 i = 0; i < (U32)WasmJitHelperStat::Count; i++) {
-        int written = snprintf(counts + offset, sizeof(counts) - offset,
-            "%s%s=%llu",
-            i ? "," : "",
-            wasmJitHelperStatName((WasmJitHelperStat)i),
-            g_wasmJitHelperStatCounts[i]);
-        if (written <= 0) {
-            break;
-        }
-        offset += (size_t)written;
-        if (offset >= sizeof(counts)) {
-            counts[sizeof(counts) - 1] = 0;
-            break;
-        }
-    }
-    char details[512] = {};
-    offset = 0;
-    for (U32 i = 0; i < (U32)WasmJitHelperDetail::Count; i++) {
-        int written = snprintf(details + offset, sizeof(details) - offset,
-            "%s%s=%llu",
-            i ? "," : "",
-            wasmJitHelperDetailName((WasmJitHelperDetail)i),
-            g_wasmJitHelperDetailCounts[i]);
-        if (written <= 0) {
-            break;
-        }
-        offset += (size_t)written;
-        if (offset >= sizeof(details)) {
-            details[sizeof(details) - 1] = 0;
-            break;
-        }
-    }
-    klog_fmt("[WASM JIT helper calls] total=%llu counts[%s] detail[%s]",
-        g_wasmJitHelperStatTotal, counts, details);
-}
-
-static void wasmJitRecordHelperDetail(WasmJitHelperDetail detail) {
-    g_wasmJitHelperDetailCounts[(U32)detail]++;
-}
-
-#define WASM_JIT_HELPER_STAT(STAT) wasmJitRecordHelperCall(WasmJitHelperStat::STAT)
-#define WASM_JIT_HELPER_DETAIL(DETAIL) wasmJitRecordHelperDetail(WasmJitHelperDetail::DETAIL)
-#else
-#define WASM_JIT_HELPER_STAT(STAT) do {} while (0)
-#define WASM_JIT_HELPER_DETAIL(DETAIL) do {} while (0)
-#endif
-
 #ifdef BOXEDWINE_MULTI_THREADED
 #ifndef WASM_JIT_MT_CHAIN_BLOCK_LIMIT
 #define WASM_JIT_MT_CHAIN_BLOCK_LIMIT 32
@@ -1376,892 +1256,6 @@ static inline void wasmJitRecordFetchNextTransition(CPU* cpu, DecodedOp* nextOp)
     }
 }
 
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-static std::atomic<U64> g_wasmJitProfileStartEntries{0};
-static std::atomic<U64> g_wasmJitProfileCallBlockEntries{0};
-static std::atomic<U64> g_wasmJitProfileBlockExits{0};
-static std::atomic<U64> g_wasmJitProfileSlotMisses{0};
-static std::atomic<U64> g_wasmJitProfileCompiledBlocks{0};
-static std::atomic<U64> g_wasmJitProfileCompiledOps{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps1{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps2{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps3To4{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps5To8{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps9To16{0};
-static std::atomic<U64> g_wasmJitProfileBlockOps17Plus{0};
-static std::atomic<U64> g_wasmJitProfileExitNext1{0};
-static std::atomic<U64> g_wasmJitProfileExitNext2{0};
-static std::atomic<U64> g_wasmJitProfileExitJump{0};
-static std::atomic<U64> g_wasmJitProfileExitGeneric{0};
-static std::atomic<U64> g_wasmJitProfileChainNextJit{0};
-static std::atomic<U64> g_wasmJitProfileChainNextJitPlain{0};
-static std::atomic<U64> g_wasmJitProfileChainNextJitMemArrays{0};
-static std::atomic<U64> g_wasmJitProfileChainNextNotJit{0};
-static std::atomic<U64> g_wasmJitProfileChainNextNull{0};
-static std::atomic<U64> g_wasmJitProfileChainStopNull{0};
-static std::atomic<U64> g_wasmJitProfileChainStopNoJitFlag{0};
-static std::atomic<U64> g_wasmJitProfileChainStopNoTable{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInterior{0};
-static std::atomic<U64> g_wasmJitProfileChainStopPfn{0};
-static std::atomic<U64> g_wasmJitProfileChainStopOther{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx1{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx2{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx3To4{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx5To8{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx9To16{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorIdx17Plus{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorByte1To15{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorByte16To31{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorByte32To63{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorByte64To127{0};
-static std::atomic<U64> g_wasmJitProfileChainStopInteriorByte128Plus{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopsCreated{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopOps{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopIterations{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopOps1To4{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopOps5To8{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopOps9To16{0};
-static std::atomic<U64> g_wasmJitProfileDirectLoopOps17Plus{0};
-static std::atomic<U64> g_wasmJitProfileInteriorByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileInteriorBlockStartByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileChainStopPfnByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileChainStopOtherByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileLoopEntries{0};
-static std::atomic<U64> g_wasmJitProfileLoopExtraBlocks{0};
-static std::atomic<U64> g_wasmJitProfileLoopLimitStops{0};
-static std::atomic<U64> g_wasmJitProfileLoopSampleEntries{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen1{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen2{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen3To4{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen5To8{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen9To16{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen17To32{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen33To64{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen65To128{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen129To511{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen512To1023{0};
-static std::atomic<U64> g_wasmJitProfileLoopLen1024To2047{0};
-static std::atomic<U64> g_wasmJitProfileLoopLenCap{0};
-static std::atomic<U64> g_wasmJitProfileMemArrayChecks{0};
-static std::atomic<U64> g_wasmJitProfileMemArrayRefreshes{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextCalls{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetJit{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetInterior{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetNull{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetNoJitFlag{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetNoTable{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetPfn{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetOther{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextTargetByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileGenericExitByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileHelperMemRead{0};
-static std::atomic<U64> g_wasmJitProfileHelperMemWrite{0};
-static std::atomic<U64> g_wasmJitProfileHelperMemWriteCheck{0};
-static std::atomic<U64> g_wasmJitProfileHelperBlockEnter{0};
-static std::atomic<U64> g_wasmJitProfileHelperEmulate{0};
-static std::atomic<U64> g_wasmJitProfileHelperFlags{0};
-static std::atomic<U64> g_wasmJitProfileHelperFlagCF{0};
-static std::atomic<U64> g_wasmJitProfileHelperFlagZF{0};
-static std::atomic<U64> g_wasmJitProfileHelperFlagFill{0};
-static std::atomic<U64> g_wasmJitProfileHelperCond{0};
-static std::atomic<U64> g_wasmJitProfileInlineCond{0};
-static std::atomic<U64> g_wasmJitProfileCondByType[16];
-static std::atomic<U64> g_wasmJitProfileCondByLazyFlag[52];
-static std::atomic<U64> g_wasmJitProfileEmulateByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileRmwByInst[InstructionCount];
-static std::atomic<U64> g_wasmJitProfileMovsdTotal{0};
-static std::atomic<U64> g_wasmJitProfileMovsdRep{0};
-static std::atomic<U64> g_wasmJitProfileMovsdSingle{0};
-static std::atomic<U64> g_wasmJitProfileMovsdEa16{0};
-static std::atomic<U64> g_wasmJitProfileMovsdEa32{0};
-static std::atomic<U64> g_wasmJitProfileMovsdSegmented{0};
-static std::atomic<U64> g_wasmJitProfileMovsdFlat{0};
-static std::atomic<U64> g_wasmJitProfileMovsdDf1{0};
-static std::atomic<U64> g_wasmJitProfileMovsdDf0{0};
-static std::atomic<U64> g_wasmJitProfileMovsdRepFlat{0};
-static std::atomic<U64> g_wasmJitProfileMovsdRepSegmented{0};
-static std::atomic<U64> g_wasmJitProfileMovsdRepEa16{0};
-static std::atomic<U64> g_wasmJitProfileJitUs{0};
-static std::atomic<U64> g_wasmJitProfileInstantiateUs{0};
-static std::atomic<U64> g_wasmJitProfileStartUs{0};
-static std::atomic<U64> g_wasmJitProfileStartPreCallUs{0};
-static std::atomic<U64> g_wasmJitProfileStartPostCallUs{0};
-static std::atomic<U64> g_wasmJitProfileCallBlockUs{0};
-static std::atomic<U64> g_wasmJitProfileFetchNextUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperMemReadUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperMemWriteUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperMemWriteCheckUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperBlockEnterUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperEmulateUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperFlagsUs{0};
-static std::atomic<U64> g_wasmJitProfileHelperCondUs{0};
-static std::atomic<U32> g_wasmJitProfileLastLogMs{0};
-
-static constexpr U64 WASM_JIT_PROFILE_TIMING_SAMPLE = 1024;
-static constexpr U32 WASM_JIT_PROFILE_SAMPLE_MASK = (U32)WASM_JIT_PROFILE_TIMING_SAMPLE - 1;
-
-static constexpr U32 WASM_JIT_PROFILE_MOVSD_REP = 1;
-static constexpr U32 WASM_JIT_PROFILE_MOVSD_EA16 = 2;
-static constexpr U32 WASM_JIT_PROFILE_MOVSD_SEGMENTED = 4;
-
-static inline U64 wasmJitProfileNowNs() {
-#ifdef __EMSCRIPTEN__
-    return (U64)(emscripten_get_now() * 1000000.0);
-#else
-    return KSystem::getSystemTimeAsMicroSeconds() * 1000;
-#endif
-}
-
-static inline void wasmJitProfileAddElapsed(std::atomic<U64>& counter, U64 startNs) {
-    counter.fetch_add(wasmJitProfileNowNs() - startNs, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileAddElapsedScaled(std::atomic<U64>& counter, U64 startNs) {
-    counter.fetch_add((wasmJitProfileNowNs() - startNs) * WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-}
-
-class WasmJitProfileTimer {
-public:
-    explicit WasmJitProfileTimer(std::atomic<U64>& counter, bool active = true, U64 scale = 1)
-        : counter(counter), active(active), scale(scale), startNs(active ? wasmJitProfileNowNs() : 0) {}
-    ~WasmJitProfileTimer() {
-        if (active) {
-            counter.fetch_add((wasmJitProfileNowNs() - startNs) * scale, std::memory_order_relaxed);
-        }
-    }
-private:
-    std::atomic<U64>& counter;
-    bool active;
-    U64 scale;
-    U64 startNs;
-};
-
-static U64 wasmJitProfileUs(U64 totalNs) {
-    return totalNs / 1000;
-}
-
-static U64 wasmJitProfileAvgNs(U64 totalNs, U64 count) {
-    return count ? (totalNs / count) : 0;
-}
-
-static const char* wasmJitProfileCondName(U32 cond) {
-    static const char* names[] = {
-        "O", "NO", "B", "NB", "Z", "NZ", "BE", "NBE",
-        "S", "NS", "P", "NP", "L", "NL", "LE", "NLE"
-    };
-    return cond < 16 ? names[cond] : "?";
-}
-
-static const char* wasmJitProfileLazyFlagName(U32 lazyFlagType) {
-    static const char* names[] = {
-        "NONE", "ADD8", "ADD16", "ADD32", "OR8", "OR16", "OR32",
-        "ADC8", "ADC16", "ADC32", "SBB8", "SBB16", "SBB32",
-        "AND8", "AND16", "AND32", "SUB8", "SUB16", "SUB32",
-        "XOR8", "XOR16", "XOR32", "INC8", "INC16", "INC32",
-        "DEC8", "DEC16", "DEC32", "SHL8", "SHL16", "SHL32",
-        "SHR8", "SHR16", "SHR32", "SAR8", "SAR16", "SAR32",
-        "CMP8", "CMP16", "CMP32", "TEST8", "TEST16", "TEST32",
-        "DSHL16", "DSHL32", "DSHR16", "DSHR32", "NEG8", "NEG16",
-        "NEG32", "CFOF", "NULL"
-    };
-    return lazyFlagType < 52 ? names[lazyFlagType] : "?";
-}
-
-static void wasmJitProfileFormatTopCounters(char* dst, size_t dstSize, const std::atomic<U64>* counters, U32 count, const char* (*nameFn)(U32)) {
-    U32 topIndex[4] = {0, 0, 0, 0};
-    U64 topValue[4] = {0, 0, 0, 0};
-    for (U32 i = 0; i < count; i++) {
-        U64 value = counters[i].load(std::memory_order_relaxed);
-        for (U32 j = 0; j < 4; j++) {
-            if (value > topValue[j]) {
-                for (U32 k = 3; k > j; k--) {
-                    topValue[k] = topValue[k - 1];
-                    topIndex[k] = topIndex[k - 1];
-                }
-                topValue[j] = value;
-                topIndex[j] = i;
-                break;
-            }
-        }
-    }
-    snprintf(dst, dstSize, "%s=%llu %s=%llu %s=%llu %s=%llu",
-             nameFn(topIndex[0]), (unsigned long long)topValue[0],
-             nameFn(topIndex[1]), (unsigned long long)topValue[1],
-             nameFn(topIndex[2]), (unsigned long long)topValue[2],
-             nameFn(topIndex[3]), (unsigned long long)topValue[3]);
-}
-
-static const char* wasmJitProfileInstName(U32 inst) {
-    switch ((Instruction)inst) {
-    case Pause: return "Pause";
-    case FDIV_ST0_STj: return "FDIV_ST0_STj";
-    case Int80: return "Int80";
-    case Movsd: return "Movsd";
-    case MovsdXmmE64: return "MovsdXmmE64";
-    case MovsdE64Xmm: return "MovsdE64Xmm";
-    case AddR32E32: return "AddR32E32";
-    case AddE32R32: return "AddE32R32";
-    case AddR32R32: return "AddR32R32";
-    case AddR32I32: return "AddR32I32";
-    case AddE32I32: return "AddE32I32";
-    case AdcE32R32: return "AdcE32R32";
-    case AdcE32I32: return "AdcE32I32";
-    case SbbE32I32: return "SbbE32I32";
-    case SubE32I32: return "SubE32I32";
-    case SbbR32R32: return "SbbR32R32";
-    case SbbR32I32: return "SbbR32I32";
-    case XorR32R32: return "XorR32R32";
-    case CmpR32E32: return "CmpR32E32";
-    case CmpE32R32: return "CmpE32R32";
-    case CmpR32R32: return "CmpR32R32";
-    case CmpR32I32: return "CmpR32I32";
-    case CmpE32I32: return "CmpE32I32";
-    case JumpO: return "JumpO";
-    case JumpNO: return "JumpNO";
-    case JumpB: return "JumpB";
-    case JumpNB: return "JumpNB";
-    case JumpZ: return "JumpZ";
-    case JumpNZ: return "JumpNZ";
-    case JumpBE: return "JumpBE";
-    case JumpNBE: return "JumpNBE";
-    case JumpS: return "JumpS";
-    case JumpNS: return "JumpNS";
-    case JumpP: return "JumpP";
-    case JumpNP: return "JumpNP";
-    case JumpL: return "JumpL";
-    case JumpNL: return "JumpNL";
-    case JumpLE: return "JumpLE";
-    case JumpNLE: return "JumpNLE";
-    case CallR32: return "CallR32";
-    case CallE32: return "CallE32";
-    case Retn32Iw: return "Retn32Iw";
-    case Retn32: return "Retn32";
-    case JmpR32: return "JmpR32";
-    case JmpE32: return "JmpE32";
-    case MovE8R8: return "MovE8R8";
-    case MovR32R32: return "MovR32R32";
-    case MovE32R32: return "MovE32R32";
-    case MovR32E32: return "MovR32E32";
-    case MovR32I32: return "MovR32I32";
-    case MovE32I32: return "MovE32I32";
-    case MovOdEax: return "MovOdEax";
-    case MovGdXzE8: return "MovGdXzE8";
-    case MovGdXzE16: return "MovGdXzE16";
-    case MovGdSxE8: return "MovGdSxE8";
-    case LeaR32: return "LeaR32";
-    case TestR32R32: return "TestR32R32";
-    case OrE32R32: return "OrE32R32";
-    case IncE32: return "IncE32";
-    case DecE32: return "DecE32";
-    case XaddR32E32: return "XaddR32E32";
-    case JmpJb: return "JmpJb";
-    case IncR32: return "IncR32";
-    case PushR32: return "PushR32";
-    case PopR32: return "PopR32";
-    case FLD1: return "FLD1";
-    case FLD_STi: return "FLD_STi";
-    case FLD_SINGLE_REAL: return "FLD_SINGLE_REAL";
-    case FST_SINGLE_REAL_Pop: return "FST_SINGLE_REAL_Pop";
-    case FIST_DWORD_INTEGER_Pop: return "FIST_DWORD_INTEGER_Pop";
-    case RcrR32I8: return "RcrR32I8";
-    case FADD_ST0_STj: return "FADD_ST0_STj";
-    case FCOM_SINGLE_REAL_Pop: return "FCOM_SINGLE_REAL_Pop";
-    case FLD_DOUBLE_REAL: return "FLD_DOUBLE_REAL";
-    case FNSTSW_AX: return "FNSTSW_AX";
-    case Bswap32: return "Bswap32";
-    case SubsdXmmXmm: return "SubsdXmmXmm";
-    case AndpdXmmXmm: return "AndpdXmmXmm";
-    case OrpdXmmXmm: return "OrpdXmmXmm";
-    case MovapdXmmXmm: return "MovapdXmmXmm";
-    case Enter16: return "Enter16";
-    case Lodsw: return "Lodsw";
-    case RorR16I8: return "RorR16I8";
-    case PsllwXmmXmm: return "PsllwXmmXmm";
-    default: return nullptr;
-    }
-}
-
-static void wasmJitProfileFormatTopInstCounters(char* dst, size_t dstSize, const std::atomic<U64>* counters) {
-    static constexpr U32 TopInstCount = 12;
-    U32 topIndex[TopInstCount] = {};
-    U64 topValue[TopInstCount] = {};
-    for (U32 i = 0; i < InstructionCount; i++) {
-        U64 value = counters[i].load(std::memory_order_relaxed);
-        for (U32 slot = 0; slot < TopInstCount; slot++) {
-            if (value > topValue[slot]) {
-                for (U32 move = TopInstCount - 1; move > slot; move--) {
-                    topValue[move] = topValue[move - 1];
-                    topIndex[move] = topIndex[move - 1];
-                }
-                topValue[slot] = value;
-                topIndex[slot] = i;
-                break;
-            }
-        }
-    }
-    char names[TopInstCount][48];
-    for (U32 i = 0; i < TopInstCount; i++) {
-        const char* name = wasmJitProfileInstName(topIndex[i]);
-        if (name) {
-            snprintf(names[i], sizeof(names[i]), "%s(%u)", name, topIndex[i]);
-        } else {
-            snprintf(names[i], sizeof(names[i]), "%u", topIndex[i]);
-        }
-    }
-    size_t used = 0;
-    for (U32 i = 0; i < TopInstCount && used < dstSize; i++) {
-        int written = snprintf(dst + used, dstSize - used, "%s%s=%llu",
-                               i ? " " : "",
-                               names[i],
-                               (unsigned long long)topValue[i]);
-        if (written < 0) {
-            break;
-        }
-        used += (size_t)written;
-    }
-}
-
-static void wasmJitProfileMaybeLog() {
-    U32 now = KSystem::getMilliesSinceStart();
-    U32 last = g_wasmJitProfileLastLogMs.load(std::memory_order_relaxed);
-    if (last && now - last < 5000) {
-        return;
-    }
-    if (!g_wasmJitProfileLastLogMs.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
-        return;
-    }
-    U64 compiledBlocks = g_wasmJitProfileCompiledBlocks.load(std::memory_order_relaxed);
-    U64 compiledOps = g_wasmJitProfileCompiledOps.load(std::memory_order_relaxed);
-    U64 avgOpsX10 = compiledBlocks ? (compiledOps * 10 / compiledBlocks) : 0;
-    U64 startCount = g_wasmJitProfileStartEntries.load(std::memory_order_relaxed);
-    U64 callBlockCount = g_wasmJitProfileCallBlockEntries.load(std::memory_order_relaxed);
-    U64 blockExitCount = g_wasmJitProfileBlockExits.load(std::memory_order_relaxed);
-    U64 fetchNextCount = g_wasmJitProfileFetchNextCalls.load(std::memory_order_relaxed);
-    U64 memReadCount = g_wasmJitProfileHelperMemRead.load(std::memory_order_relaxed);
-    U64 memWriteCount = g_wasmJitProfileHelperMemWrite.load(std::memory_order_relaxed);
-    U64 memWriteCheckCount = g_wasmJitProfileHelperMemWriteCheck.load(std::memory_order_relaxed);
-    U64 blockEnterCount = g_wasmJitProfileHelperBlockEnter.load(std::memory_order_relaxed);
-    U64 emulateCount = g_wasmJitProfileHelperEmulate.load(std::memory_order_relaxed);
-    U64 flagsCount = g_wasmJitProfileHelperFlags.load(std::memory_order_relaxed);
-    U64 condCount = g_wasmJitProfileHelperCond.load(std::memory_order_relaxed);
-    U64 movsdTotal = g_wasmJitProfileMovsdTotal.load(std::memory_order_relaxed);
-    U64 chainNextJit = g_wasmJitProfileChainNextJit.load(std::memory_order_relaxed);
-    U64 chainNextNotJit = g_wasmJitProfileChainNextNotJit.load(std::memory_order_relaxed);
-    U64 chainNextNull = g_wasmJitProfileChainNextNull.load(std::memory_order_relaxed);
-    U64 loopEntries = g_wasmJitProfileLoopEntries.load(std::memory_order_relaxed);
-    U64 loopExtraBlocks = g_wasmJitProfileLoopExtraBlocks.load(std::memory_order_relaxed);
-    U64 loopAvgBlocksX10 = loopEntries ? ((loopEntries + loopExtraBlocks) * 10 / loopEntries) : 0;
-    U64 directLoopsCreated = g_wasmJitProfileDirectLoopsCreated.load(std::memory_order_relaxed);
-    U64 directLoopAvgOpsX10 = directLoopsCreated ?
-        (g_wasmJitProfileDirectLoopOps.load(std::memory_order_relaxed) * 10 / directLoopsCreated) : 0;
-    U64 directLoopAvgIterations = directLoopsCreated ?
-        (g_wasmJitProfileDirectLoopIterations.load(std::memory_order_relaxed) / directLoopsCreated) : 0;
-    U64 memArrayChecks = g_wasmJitProfileMemArrayChecks.load(std::memory_order_relaxed);
-    U64 jitUs = g_wasmJitProfileJitUs.load(std::memory_order_relaxed);
-    U64 instantiateUs = g_wasmJitProfileInstantiateUs.load(std::memory_order_relaxed);
-    U64 startUs = g_wasmJitProfileStartUs.load(std::memory_order_relaxed);
-    U64 startPreCallUs = g_wasmJitProfileStartPreCallUs.load(std::memory_order_relaxed);
-    U64 startPostCallUs = g_wasmJitProfileStartPostCallUs.load(std::memory_order_relaxed);
-    U64 callBlockUs = g_wasmJitProfileCallBlockUs.load(std::memory_order_relaxed);
-    U64 fetchNextUs = g_wasmJitProfileFetchNextUs.load(std::memory_order_relaxed);
-    U64 memReadUs = g_wasmJitProfileHelperMemReadUs.load(std::memory_order_relaxed);
-    U64 memWriteUs = g_wasmJitProfileHelperMemWriteUs.load(std::memory_order_relaxed);
-    U64 memWriteCheckUs = g_wasmJitProfileHelperMemWriteCheckUs.load(std::memory_order_relaxed);
-    U64 blockEnterUs = g_wasmJitProfileHelperBlockEnterUs.load(std::memory_order_relaxed);
-    U64 emulateUs = g_wasmJitProfileHelperEmulateUs.load(std::memory_order_relaxed);
-    U64 flagsUs = g_wasmJitProfileHelperFlagsUs.load(std::memory_order_relaxed);
-    U64 condUs = g_wasmJitProfileHelperCondUs.load(std::memory_order_relaxed);
-    char topCond[96];
-    char topLazy[128];
-    char topEmulate[512];
-    char topInterior[512];
-    char topInteriorBlockStart[512];
-    char topChainStopPfn[512];
-    char topChainStopOther[512];
-    char topFetchNextTarget[512];
-    char topGenericExit[512];
-    char topRmw[512];
-    wasmJitProfileFormatTopCounters(topCond, sizeof(topCond), g_wasmJitProfileCondByType, 16, wasmJitProfileCondName);
-    wasmJitProfileFormatTopCounters(topLazy, sizeof(topLazy), g_wasmJitProfileCondByLazyFlag, 52, wasmJitProfileLazyFlagName);
-    wasmJitProfileFormatTopInstCounters(topEmulate, sizeof(topEmulate), g_wasmJitProfileEmulateByInst);
-    wasmJitProfileFormatTopInstCounters(topInterior, sizeof(topInterior), g_wasmJitProfileInteriorByInst);
-    wasmJitProfileFormatTopInstCounters(topInteriorBlockStart, sizeof(topInteriorBlockStart), g_wasmJitProfileInteriorBlockStartByInst);
-    wasmJitProfileFormatTopInstCounters(topChainStopPfn, sizeof(topChainStopPfn), g_wasmJitProfileChainStopPfnByInst);
-    wasmJitProfileFormatTopInstCounters(topChainStopOther, sizeof(topChainStopOther), g_wasmJitProfileChainStopOtherByInst);
-    wasmJitProfileFormatTopInstCounters(topFetchNextTarget, sizeof(topFetchNextTarget), g_wasmJitProfileFetchNextTargetByInst);
-    wasmJitProfileFormatTopInstCounters(topGenericExit, sizeof(topGenericExit), g_wasmJitProfileGenericExitByInst);
-    wasmJitProfileFormatTopInstCounters(topRmw, sizeof(topRmw), g_wasmJitProfileRmwByInst);
-    klog_fmt("[WASM JIT profile] start=%llu call_block=%llu block_exit=%llu slot_miss=%llu "
-             "compiled=%llu avg_ops=%llu.%llu ops[1=%llu 2=%llu 3-4=%llu 5-8=%llu 9-16=%llu 17+=%llu] "
-             "exits[next1=%llu next2=%llu jump=%llu generic=%llu] "
-             "helpers[fetch_next=%llu mem_r=%llu mem_w=%llu mem_wc=%llu enter=%llu emulate=%llu flags=%llu cond=%llu inline_cond=%llu] "
-             "flag_helpers[cf=%llu zf=%llu fill=%llu] "
-             "fetch_next_target[jit=%llu interior=%llu null=%llu no_flag=%llu no_table=%llu pfn=%llu other=%llu] "
-             "chain[next_jit=%llu plain=%llu mem_arrays=%llu not_jit=%llu null=%llu pct=%llu] "
-             "chain_stop[null=%llu no_flag=%llu no_table=%llu interior=%llu pfn=%llu other=%llu] "
-             "interior_idx[1=%llu 2=%llu 3-4=%llu 5-8=%llu 9-16=%llu 17+=%llu] "
-             "interior_byte[1-15=%llu 16-31=%llu 32-63=%llu 64-127=%llu 128+=%llu] "
-             "direct_loop[created=%llu avg_ops=%llu.%llu avg_iter=%llu ops1-4=%llu ops5-8=%llu ops9-16=%llu ops17+=%llu] "
-             "loop[entries=%llu extra=%llu avg_blocks=%llu.%llu limit=%llu] "
-             "loop_len[1=%llu 2=%llu 3-4=%llu 5-8=%llu 9-16=%llu 17-32=%llu 33-64=%llu 65-128=%llu 129-511=%llu 512-1023=%llu 1024-2047=%llu cap=%llu] "
-             "mem_arrays[checks=%llu refresh=%llu] "
-             "time_us[jit=%llu instantiate=%llu codegen=%llu start=%llu start_pre=%llu start_post=%llu call_block=%llu fetch_next=%llu "
-             "mem_r=%llu mem_w=%llu mem_wc=%llu enter=%llu emulate=%llu flags=%llu cond=%llu] "
-             "avg_ns[start=%llu start_pre=%llu start_post=%llu call_block=%llu fetch_next=%llu mem_r=%llu mem_w=%llu mem_wc=%llu enter=%llu emulate=%llu flags=%llu cond=%llu] "
-             "movsd[total=%llu rep=%llu single=%llu ea16=%llu ea32=%llu seg=%llu flat=%llu df1=%llu df0=%llu rep_flat=%llu rep_seg=%llu rep_ea16=%llu] "
-             "cond_top[%s] lazy_top[%s] emulate_top[%s] interior_top[%s] interior_block_top[%s] "
-             "chain_pfn_top[%s] chain_other_top[%s] fetch_next_top[%s] generic_exit_top[%s] rmw_top[%s]",
-             (unsigned long long)startCount,
-             (unsigned long long)callBlockCount,
-             (unsigned long long)blockExitCount,
-             (unsigned long long)g_wasmJitProfileSlotMisses.load(std::memory_order_relaxed),
-             (unsigned long long)compiledBlocks,
-             (unsigned long long)(avgOpsX10 / 10),
-             (unsigned long long)(avgOpsX10 % 10),
-             (unsigned long long)g_wasmJitProfileBlockOps1.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileBlockOps2.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileBlockOps3To4.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileBlockOps5To8.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileBlockOps9To16.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileBlockOps17Plus.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileExitNext1.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileExitNext2.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileExitJump.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileExitGeneric.load(std::memory_order_relaxed),
-             (unsigned long long)fetchNextCount,
-             (unsigned long long)memReadCount,
-             (unsigned long long)memWriteCount,
-             (unsigned long long)memWriteCheckCount,
-             (unsigned long long)blockEnterCount,
-             (unsigned long long)emulateCount,
-             (unsigned long long)flagsCount,
-             (unsigned long long)condCount,
-             (unsigned long long)g_wasmJitProfileInlineCond.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileHelperFlagCF.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileHelperFlagZF.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileHelperFlagFill.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetJit.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetInterior.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetNull.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetNoJitFlag.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetNoTable.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetPfn.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileFetchNextTargetOther.load(std::memory_order_relaxed),
-             (unsigned long long)chainNextJit,
-             (unsigned long long)g_wasmJitProfileChainNextJitPlain.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainNextJitMemArrays.load(std::memory_order_relaxed),
-             (unsigned long long)chainNextNotJit,
-             (unsigned long long)chainNextNull,
-             (unsigned long long)(callBlockCount ? (chainNextJit * 100 / callBlockCount) : 0),
-             (unsigned long long)g_wasmJitProfileChainStopNull.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopNoJitFlag.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopNoTable.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInterior.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopPfn.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopOther.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx1.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx2.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx3To4.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx5To8.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx9To16.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorIdx17Plus.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorByte1To15.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorByte16To31.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorByte32To63.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorByte64To127.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileChainStopInteriorByte128Plus.load(std::memory_order_relaxed),
-             (unsigned long long)directLoopsCreated,
-             (unsigned long long)(directLoopAvgOpsX10 / 10),
-             (unsigned long long)(directLoopAvgOpsX10 % 10),
-             (unsigned long long)directLoopAvgIterations,
-             (unsigned long long)g_wasmJitProfileDirectLoopOps1To4.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileDirectLoopOps5To8.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileDirectLoopOps9To16.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileDirectLoopOps17Plus.load(std::memory_order_relaxed),
-             (unsigned long long)loopEntries,
-             (unsigned long long)loopExtraBlocks,
-             (unsigned long long)(loopAvgBlocksX10 / 10),
-             (unsigned long long)(loopAvgBlocksX10 % 10),
-             (unsigned long long)g_wasmJitProfileLoopLimitStops.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen1.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen2.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen3To4.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen5To8.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen9To16.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen17To32.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen33To64.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen65To128.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen129To511.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen512To1023.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLen1024To2047.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileLoopLenCap.load(std::memory_order_relaxed),
-             (unsigned long long)memArrayChecks,
-             (unsigned long long)g_wasmJitProfileMemArrayRefreshes.load(std::memory_order_relaxed),
-             (unsigned long long)wasmJitProfileUs(jitUs),
-             (unsigned long long)wasmJitProfileUs(instantiateUs),
-             (unsigned long long)wasmJitProfileUs(jitUs > instantiateUs ? jitUs - instantiateUs : 0),
-             (unsigned long long)wasmJitProfileUs(startUs),
-             (unsigned long long)wasmJitProfileUs(startPreCallUs),
-             (unsigned long long)wasmJitProfileUs(startPostCallUs),
-             (unsigned long long)wasmJitProfileUs(callBlockUs),
-             (unsigned long long)wasmJitProfileUs(fetchNextUs),
-             (unsigned long long)wasmJitProfileUs(memReadUs),
-             (unsigned long long)wasmJitProfileUs(memWriteUs),
-             (unsigned long long)wasmJitProfileUs(memWriteCheckUs),
-             (unsigned long long)wasmJitProfileUs(blockEnterUs),
-             (unsigned long long)wasmJitProfileUs(emulateUs),
-             (unsigned long long)wasmJitProfileUs(flagsUs),
-             (unsigned long long)wasmJitProfileUs(condUs),
-             (unsigned long long)wasmJitProfileAvgNs(startUs, startCount),
-             (unsigned long long)wasmJitProfileAvgNs(startPreCallUs, callBlockCount),
-             (unsigned long long)wasmJitProfileAvgNs(startPostCallUs, callBlockCount),
-             (unsigned long long)wasmJitProfileAvgNs(callBlockUs, callBlockCount),
-             (unsigned long long)wasmJitProfileAvgNs(fetchNextUs, fetchNextCount),
-             (unsigned long long)wasmJitProfileAvgNs(memReadUs, memReadCount),
-             (unsigned long long)wasmJitProfileAvgNs(memWriteUs, memWriteCount),
-             (unsigned long long)wasmJitProfileAvgNs(memWriteCheckUs, memWriteCheckCount),
-             (unsigned long long)wasmJitProfileAvgNs(blockEnterUs, blockEnterCount),
-             (unsigned long long)wasmJitProfileAvgNs(emulateUs, emulateCount),
-             (unsigned long long)wasmJitProfileAvgNs(flagsUs, flagsCount),
-             (unsigned long long)wasmJitProfileAvgNs(condUs, condCount),
-             (unsigned long long)movsdTotal,
-             (unsigned long long)g_wasmJitProfileMovsdRep.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdSingle.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdEa16.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdEa32.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdSegmented.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdFlat.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdDf1.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdDf0.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdRepFlat.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdRepSegmented.load(std::memory_order_relaxed),
-             (unsigned long long)g_wasmJitProfileMovsdRepEa16.load(std::memory_order_relaxed),
-             topCond,
-             topLazy,
-             topEmulate,
-             topInterior,
-             topInteriorBlockStart,
-             topChainStopPfn,
-             topChainStopOther,
-             topFetchNextTarget,
-             topGenericExit,
-             topRmw);
-#ifndef BOXEDWINE_MULTI_THREADED
-    wasmJitLogRuntimeStats();
-#endif
-}
-
-static inline bool wasmJitProfileStartEntry() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = (++sampleCounter & WASM_JIT_PROFILE_SAMPLE_MASK) == 0;
-    if (sample) {
-        g_wasmJitProfileStartEntries.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-        wasmJitProfileMaybeLog();
-    }
-    return sample;
-}
-
-static inline bool wasmJitProfileCallBlock() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = (++sampleCounter & WASM_JIT_PROFILE_SAMPLE_MASK) == 0;
-    if (sample) {
-        g_wasmJitProfileCallBlockEntries.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return sample;
-}
-
-static inline void wasmJitProfileBlockExit(U64 scale = 1) {
-    g_wasmJitProfileBlockExits.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileSlotMiss() {
-    g_wasmJitProfileSlotMisses.fetch_add(1, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileCompiledBlock(U32 opCount) {
-    g_wasmJitProfileCompiledBlocks.fetch_add(1, std::memory_order_relaxed);
-    g_wasmJitProfileCompiledOps.fetch_add(opCount, std::memory_order_relaxed);
-    if (opCount <= 1) {
-        g_wasmJitProfileBlockOps1.fetch_add(1, std::memory_order_relaxed);
-    } else if (opCount == 2) {
-        g_wasmJitProfileBlockOps2.fetch_add(1, std::memory_order_relaxed);
-    } else if (opCount <= 4) {
-        g_wasmJitProfileBlockOps3To4.fetch_add(1, std::memory_order_relaxed);
-    } else if (opCount <= 8) {
-        g_wasmJitProfileBlockOps5To8.fetch_add(1, std::memory_order_relaxed);
-    } else if (opCount <= 16) {
-        g_wasmJitProfileBlockOps9To16.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        g_wasmJitProfileBlockOps17Plus.fetch_add(1, std::memory_order_relaxed);
-    }
-}
-
-static inline void wasmJitProfileExitNext1(U64 scale = 1) {
-    g_wasmJitProfileExitNext1.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileExitNext2(U64 scale = 1) {
-    g_wasmJitProfileExitNext2.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileExitJump(U64 scale = 1) {
-    g_wasmJitProfileExitJump.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileExitGeneric(U32 inst, U64 scale = 1) {
-    g_wasmJitProfileExitGeneric.fetch_add(scale, std::memory_order_relaxed);
-    if (inst < InstructionCount) {
-        g_wasmJitProfileGenericExitByInst[inst].fetch_add(scale, std::memory_order_relaxed);
-    }
-}
-
-static inline bool wasmJitProfileSample(U32& counter) {
-    return (++counter & WASM_JIT_PROFILE_SAMPLE_MASK) == 0;
-}
-
-static inline bool wasmJitProfileHelperMemRead() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = wasmJitProfileSample(sampleCounter);
-    if (sample) {
-        g_wasmJitProfileHelperMemRead.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return sample;
-}
-
-static inline bool wasmJitProfileHelperMemWrite() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = wasmJitProfileSample(sampleCounter);
-    if (sample) {
-        g_wasmJitProfileHelperMemWrite.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return sample;
-}
-
-static inline bool wasmJitProfileHelperMemWriteCheck() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = wasmJitProfileSample(sampleCounter);
-    if (sample) {
-        g_wasmJitProfileHelperMemWriteCheck.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return sample;
-}
-
-static inline void wasmJitProfileHelperBlockEnter() {
-    g_wasmJitProfileHelperBlockEnter.fetch_add(1, std::memory_order_relaxed);
-}
-
-static inline bool wasmJitProfileHelperEmulate() {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = wasmJitProfileSample(sampleCounter);
-    if (sample) {
-        g_wasmJitProfileHelperEmulate.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return sample;
-}
-
-static inline bool wasmJitProfileHelperFlags(U32 detail) {
-    static thread_local U32 sampleCounter[3] = {};
-    bool sample = detail < 3 && wasmJitProfileSample(sampleCounter[detail]);
-    if (!sample) {
-        return false;
-    }
-    g_wasmJitProfileHelperFlags.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    std::atomic<U64>* detailCounters[] = {
-        &g_wasmJitProfileHelperFlagCF,
-        &g_wasmJitProfileHelperFlagZF,
-        &g_wasmJitProfileHelperFlagFill,
-    };
-    detailCounters[detail]->fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    return true;
-}
-
-static inline bool wasmJitProfileHelperCond(U32 cond, U32 lazyFlagType) {
-    static thread_local U32 sampleCounter = 0;
-    bool sample = wasmJitProfileSample(sampleCounter);
-    if (!sample) {
-        return false;
-    }
-    g_wasmJitProfileHelperCond.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    if (cond < 16) {
-        g_wasmJitProfileCondByType[cond].fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    if (lazyFlagType < 52) {
-        g_wasmJitProfileCondByLazyFlag[lazyFlagType].fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    return true;
-}
-
-static inline void wasmJitProfileInlineCond(U64 scale = 1) {
-    g_wasmJitProfileInlineCond.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileChainTarget(CPU* cpu, DecodedOp* nextOp, U64 scale) {
-    if (!nextOp) {
-        g_wasmJitProfileChainNextNull.fetch_add(scale, std::memory_order_relaxed);
-        return;
-    }
-    if (wasmJitCanChainTo(cpu, nextOp)) {
-        g_wasmJitProfileChainNextJit.fetch_add(scale, std::memory_order_relaxed);
-        if (nextOp->flags2 & OP_FLAG2_WASM_JIT_MEM_ARRAYS) {
-            g_wasmJitProfileChainNextJitMemArrays.fetch_add(scale, std::memory_order_relaxed);
-        } else {
-            g_wasmJitProfileChainNextJitPlain.fetch_add(scale, std::memory_order_relaxed);
-        }
-        return;
-    }
-    g_wasmJitProfileChainNextNotJit.fetch_add(scale, std::memory_order_relaxed);
-}
-
-static inline void wasmJitProfileChainStop(CPU* cpu, DecodedOp* nextOp, U64 scale) {
-    if (!nextOp) {
-        g_wasmJitProfileChainStopNull.fetch_add(scale, std::memory_order_relaxed);
-    } else if (!(nextOp->flags & OP_FLAG_JIT)) {
-        g_wasmJitProfileChainStopNoJitFlag.fetch_add(scale, std::memory_order_relaxed);
-    } else if (!nextOp->pfnJitCode) {
-        g_wasmJitProfileChainStopNoTable.fetch_add(scale, std::memory_order_relaxed);
-    } else if (nextOp->blockStart != nextOp) {
-        g_wasmJitProfileChainStopInterior.fetch_add(scale, std::memory_order_relaxed);
-        U32 index = 0;
-        U32 byteOffset = 0;
-        DecodedOp* cur = nextOp->blockStart;
-        U32 blockOpCount = cur ? cur->blockOpCount : 0;
-        while (cur && cur != nextOp && index < blockOpCount) {
-            byteOffset += cur->len;
-            cur = cur->next;
-            index++;
-        }
-        if (nextOp->inst < InstructionCount) {
-            g_wasmJitProfileInteriorByInst[nextOp->inst].fetch_add(scale, std::memory_order_relaxed);
-        }
-        if (nextOp->blockStart && nextOp->blockStart->inst < InstructionCount) {
-            g_wasmJitProfileInteriorBlockStartByInst[nextOp->blockStart->inst].fetch_add(scale, std::memory_order_relaxed);
-        }
-        if (index <= 1) {
-            g_wasmJitProfileChainStopInteriorIdx1.fetch_add(scale, std::memory_order_relaxed);
-        } else if (index == 2) {
-            g_wasmJitProfileChainStopInteriorIdx2.fetch_add(scale, std::memory_order_relaxed);
-        } else if (index <= 4) {
-            g_wasmJitProfileChainStopInteriorIdx3To4.fetch_add(scale, std::memory_order_relaxed);
-        } else if (index <= 8) {
-            g_wasmJitProfileChainStopInteriorIdx5To8.fetch_add(scale, std::memory_order_relaxed);
-        } else if (index <= 16) {
-            g_wasmJitProfileChainStopInteriorIdx9To16.fetch_add(scale, std::memory_order_relaxed);
-        } else {
-            g_wasmJitProfileChainStopInteriorIdx17Plus.fetch_add(scale, std::memory_order_relaxed);
-        }
-        if (byteOffset <= 15) {
-            g_wasmJitProfileChainStopInteriorByte1To15.fetch_add(scale, std::memory_order_relaxed);
-        } else if (byteOffset <= 31) {
-            g_wasmJitProfileChainStopInteriorByte16To31.fetch_add(scale, std::memory_order_relaxed);
-        } else if (byteOffset <= 63) {
-            g_wasmJitProfileChainStopInteriorByte32To63.fetch_add(scale, std::memory_order_relaxed);
-        } else if (byteOffset <= 127) {
-            g_wasmJitProfileChainStopInteriorByte64To127.fetch_add(scale, std::memory_order_relaxed);
-        } else {
-            g_wasmJitProfileChainStopInteriorByte128Plus.fetch_add(scale, std::memory_order_relaxed);
-        }
-    } else if (nextOp->pfn != cpu->thread->process->startJITOp) {
-        g_wasmJitProfileChainStopPfn.fetch_add(scale, std::memory_order_relaxed);
-        if (nextOp->inst < InstructionCount) {
-            g_wasmJitProfileChainStopPfnByInst[nextOp->inst].fetch_add(scale, std::memory_order_relaxed);
-        }
-    } else {
-        g_wasmJitProfileChainStopOther.fetch_add(scale, std::memory_order_relaxed);
-        if (nextOp->inst < InstructionCount) {
-            g_wasmJitProfileChainStopOtherByInst[nextOp->inst].fetch_add(scale, std::memory_order_relaxed);
-        }
-    }
-}
-
-static inline void wasmJitProfileFetchNextTarget(CPU* cpu, DecodedOp* nextOp, U64 scale) {
-    if (!nextOp) {
-        g_wasmJitProfileFetchNextTargetNull.fetch_add(scale, std::memory_order_relaxed);
-    } else if (wasmJitCanChainTo(cpu, nextOp)) {
-        g_wasmJitProfileFetchNextTargetJit.fetch_add(scale, std::memory_order_relaxed);
-    } else if (!(nextOp->flags & OP_FLAG_JIT)) {
-        g_wasmJitProfileFetchNextTargetNoJitFlag.fetch_add(scale, std::memory_order_relaxed);
-    } else if (!nextOp->pfnJitCode) {
-        g_wasmJitProfileFetchNextTargetNoTable.fetch_add(scale, std::memory_order_relaxed);
-    } else if (nextOp->blockStart != nextOp) {
-        g_wasmJitProfileFetchNextTargetInterior.fetch_add(scale, std::memory_order_relaxed);
-    } else if (nextOp->pfn != cpu->thread->process->startJITOp) {
-        g_wasmJitProfileFetchNextTargetPfn.fetch_add(scale, std::memory_order_relaxed);
-    } else {
-        g_wasmJitProfileFetchNextTargetOther.fetch_add(scale, std::memory_order_relaxed);
-    }
-    if (nextOp && nextOp->inst < InstructionCount) {
-        g_wasmJitProfileFetchNextTargetByInst[nextOp->inst].fetch_add(scale, std::memory_order_relaxed);
-    }
-}
-
-static inline void wasmJitProfileLoop(U32 blocks, bool stoppedAtLimit, U64 scale) {
-    g_wasmJitProfileLoopEntries.fetch_add(scale, std::memory_order_relaxed);
-    if (blocks > 1) {
-        g_wasmJitProfileLoopExtraBlocks.fetch_add((blocks - 1) * scale, std::memory_order_relaxed);
-    }
-    if (blocks <= 1) {
-        g_wasmJitProfileLoopLen1.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks == 2) {
-        g_wasmJitProfileLoopLen2.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 4) {
-        g_wasmJitProfileLoopLen3To4.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 8) {
-        g_wasmJitProfileLoopLen5To8.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 16) {
-        g_wasmJitProfileLoopLen9To16.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 32) {
-        g_wasmJitProfileLoopLen17To32.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 64) {
-        g_wasmJitProfileLoopLen33To64.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 128) {
-        g_wasmJitProfileLoopLen65To128.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 511) {
-        g_wasmJitProfileLoopLen129To511.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks <= 1023) {
-        g_wasmJitProfileLoopLen512To1023.fetch_add(scale, std::memory_order_relaxed);
-    } else if (blocks < WASM_JIT_CHAIN_BLOCK_LIMIT) {
-        g_wasmJitProfileLoopLen1024To2047.fetch_add(scale, std::memory_order_relaxed);
-    } else {
-        g_wasmJitProfileLoopLenCap.fetch_add(scale, std::memory_order_relaxed);
-    }
-    if (stoppedAtLimit) {
-        g_wasmJitProfileLoopLimitStops.fetch_add(scale, std::memory_order_relaxed);
-    }
-}
-
-static inline bool wasmJitProfileLoopSample() {
-    static thread_local U32 sampleCounter = 0;
-    return wasmJitProfileSample(sampleCounter);
-}
-
-static inline void wasmJitProfileMemArrayCheck(bool refreshed, U64 scale) {
-    g_wasmJitProfileMemArrayChecks.fetch_add(scale, std::memory_order_relaxed);
-    if (refreshed) {
-        g_wasmJitProfileMemArrayRefreshes.fetch_add(scale, std::memory_order_relaxed);
-    }
-}
-
-static inline void wasmJitProfileMovsd(U32 shape, bool df, U64 scale) {
-    g_wasmJitProfileMovsdTotal.fetch_add(scale, std::memory_order_relaxed);
-    bool rep = (shape & WASM_JIT_PROFILE_MOVSD_REP) != 0;
-    bool ea16 = (shape & WASM_JIT_PROFILE_MOVSD_EA16) != 0;
-    bool segmented = (shape & WASM_JIT_PROFILE_MOVSD_SEGMENTED) != 0;
-    (rep ? g_wasmJitProfileMovsdRep : g_wasmJitProfileMovsdSingle).fetch_add(scale, std::memory_order_relaxed);
-    (ea16 ? g_wasmJitProfileMovsdEa16 : g_wasmJitProfileMovsdEa32).fetch_add(scale, std::memory_order_relaxed);
-    (segmented ? g_wasmJitProfileMovsdSegmented : g_wasmJitProfileMovsdFlat).fetch_add(scale, std::memory_order_relaxed);
-    (df ? g_wasmJitProfileMovsdDf1 : g_wasmJitProfileMovsdDf0).fetch_add(scale, std::memory_order_relaxed);
-    if (rep) {
-        (segmented ? g_wasmJitProfileMovsdRepSegmented : g_wasmJitProfileMovsdRepFlat).fetch_add(scale, std::memory_order_relaxed);
-        if (ea16) {
-            g_wasmJitProfileMovsdRepEa16.fetch_add(scale, std::memory_order_relaxed);
-        }
-    }
-}
-#define WASM_JIT_PROFILE_ONLY(stmt) stmt
-#else
-#define WASM_JIT_PROFILE_ONLY(stmt)
-#endif
-
 static bool wasmMemoryPageArraysNeedRefresh(CPU* cpu, KMemoryData** memoryDataOut) {
     KMemoryData* d = cpu->memory->getData();
     *memoryDataOut = d;
@@ -2270,10 +1264,6 @@ static bool wasmMemoryPageArraysNeedRefresh(CPU* cpu, KMemoryData** memoryDataOu
 }
 
 static void wasmPrepareBlockEnter(CPU* cpu, KMemoryData* memoryData) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileHelperBlockEnter();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperBlockEnterUs);
-#endif
     cpu->wasmJitMemoryData = (U32)(uintptr_t)memoryData;
     cpu->wasmReadPageBaseArray  = (U32)(uintptr_t)memoryData->wasmReadPageBase;
     cpu->wasmWritePageBaseArray = (U32)(uintptr_t)memoryData->wasmWritePageBase;
@@ -3846,10 +2836,6 @@ extern "C" void wasm_jit_mt_prepare_export() {
 // catch(...) exactly as they do for the x32/arm JIT backends.
 typedef void (*WasmBlockFn)(int, int);
 static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int relocBase) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileCallBlock();
-    U64 profileStartNs = profileSample ? wasmJitProfileNowNs() : 0;
-#endif
     CPU* cpu = (CPU*)(uintptr_t)cpuPtr;
     // Generated code may be compiled or shared by a different pthread. Resolve
     // SoftFloat TLS on the worker that actually enters this activation. Linked
@@ -3880,9 +2866,6 @@ static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int rel
     // Log it and bail out so the normal CPU interpreter picks up execution on
     // the next dispatch rather than crashing the worker thread.
     if (tableIndex <= 0 || tableIndex >= g_wasmTableNextSlot) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        wasmJitProfileSlotMiss();
-#endif
         klog_fmt("[WASM JIT] WARNING: call_block skipped bad tableIndex=%d "
                  "(nextSlot=%d)", tableIndex, (int)g_wasmTableNextSlot);
         return;
@@ -3899,11 +2882,6 @@ static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int rel
                   "WASM32: function-pointer and unsigned must be the same width");
     WasmBlockFn fn = std::bit_cast<WasmBlockFn>((unsigned int)tableIndex);
     fn(cpuPtr, relocBase);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    if (profileSample) {
-        wasmJitProfileAddElapsedScaled(g_wasmJitProfileCallBlockUs, profileStartNs);
-    }
-#endif
 }
 
 // Single-threaded: return the slot to Emscripten's free-list. If the slot
@@ -4086,11 +3064,6 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
 #ifdef BOXEDWINE_MULTI_THREADED
     U32 chainedBlocks = 0;
     do {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        bool profileSample = wasmJitProfileStartEntry();
-        U64 profileStartNs = profileSample ? wasmJitProfileNowNs() : 0;
-        U64 startPreCallNs = profileStartNs;
-#endif
         void* jitCode = wasmJitMtLoadPublishedCode(op);
         if (jitCode) {
             // Guard against cross-worker table visibility. Readiness cannot be
@@ -4108,9 +3081,6 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
                 // falls back if retirement already removed lazy-install metadata.
                 wasmJitMtLeaveCpu(cpu);
                 if (!wasmJitSlotReadyForWorker(tableIndex, cpu, op)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-                    wasmJitProfileSlotMiss();
-#endif
                     disableWasmJitBlockAfterSlotMiss(op);
                     NormalCPU::getFunctionForOp(op)(cpu, op);
                     return;
@@ -4123,18 +3093,13 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
                         wasmPrepareBlockEnter(cpu, memoryData);
                     }
                 }
-                WASM_JIT_PROFILE_ONLY(if (profileSample) { wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPreCallUs, startPreCallNs); })
                 boxedwine_wasm_call_block(tableIndex, (int)(uintptr_t)cpu, 0);
-                WASM_JIT_PROFILE_ONLY(if (profileSample) { U64 startPostCallNs = wasmJitProfileNowNs(); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPostCallUs, startPostCallNs); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartUs, profileStartNs); })
             } else {
                 WasmJitMtActiveCall activeCall(cpu, tableIndex, op, jitCode);
                 if (!activeCall.canCall()) {
                     return;
                 }
                 if (!wasmJitSlotReadyForWorker(tableIndex, cpu, op)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-                    wasmJitProfileSlotMiss();
-#endif
                     disableWasmJitBlockAfterSlotMiss(op);
                     activeCall.finish(false);
                     NormalCPU::getFunctionForOp(op)(cpu, op);
@@ -4147,9 +3112,7 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
                         wasmPrepareBlockEnter(cpu, memoryData);
                     }
                 }
-                WASM_JIT_PROFILE_ONLY(if (profileSample) { wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPreCallUs, startPreCallNs); })
                 boxedwine_wasm_call_block(tableIndex, (int)(uintptr_t)cpu, (int)wasmJitRelocBaseForTable(tableIndex));
-                WASM_JIT_PROFILE_ONLY(if (profileSample) { U64 startPostCallNs = wasmJitProfileNowNs(); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPostCallUs, startPostCallNs); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartUs, profileStartNs); })
                 // nextOp is updated by the WASM block itself (via helper call).
                 activeCall.finish(cpu->nextOp && !cpu->yield &&
                     !cpu->thread->terminating &&
@@ -4187,13 +3150,7 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
     U32 chainedBlocks = 0;
     U32 chainedInstructionCount = 0;
     bool memoryArraysChecked = false;
-    WASM_JIT_PROFILE_ONLY(bool loopProfileSample = wasmJitProfileLoopSample();)
     while (op && op->pfnJitCode && chainedBlocks < WASM_JIT_CHAIN_BLOCK_LIMIT && !cpu->yield) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        bool profileSample = wasmJitProfileStartEntry();
-        U64 profileStartNs = profileSample ? wasmJitProfileNowNs() : 0;
-        U64 startPreCallNs = profileStartNs;
-#endif
         int tableIndex = (int)(uintptr_t)op->pfnJitCode;
 #ifdef BOXEDWINE_MULTI_THREADED
         // Guard against cross-worker table visibility. Readiness cannot be
@@ -4202,9 +3159,6 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
         if (!boxedwine_wasm_slot_check(tableIndex, (int)(uintptr_t)cpu, (int)(uintptr_t)op)) {
             if (!lazyInstallWasmJitBlockForWorker(tableIndex) ||
                 !boxedwine_wasm_slot_check(tableIndex, (int)(uintptr_t)cpu, (int)(uintptr_t)op)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-                wasmJitProfileSlotMiss();
-#endif
                 disableWasmJitBlockAfterSlotMiss(op);
                 NormalCPU::getFunctionForOp(op)(cpu, op);
                 return;
@@ -4219,13 +3173,9 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
             if (refreshed) {
                 wasmPrepareBlockEnter(cpu, memoryData);
             }
-            WASM_JIT_PROFILE_ONLY(if (profileSample) { wasmJitProfileMemArrayCheck(refreshed, WASM_JIT_PROFILE_TIMING_SAMPLE); })
             memoryArraysChecked = true;
         }
-        WASM_JIT_PROFILE_ONLY(if (profileSample) { wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPreCallUs, startPreCallNs); })
         boxedwine_wasm_call_block(tableIndex, (int)(uintptr_t)cpu, (int)wasmJitRelocBaseForTable(tableIndex));
-        WASM_JIT_PROFILE_ONLY(if (profileSample) { U64 startPostCallNs = wasmJitProfileNowNs(); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartPostCallUs, startPostCallNs); wasmJitProfileAddElapsedScaled(g_wasmJitProfileStartUs, profileStartNs); })
-        WASM_JIT_PROFILE_ONLY(if (profileSample) { wasmJitProfileChainTarget(cpu, cpu->nextOp, WASM_JIT_PROFILE_TIMING_SAMPLE); })
         // nextOp is updated by the WASM block itself (via helper call).
         if (chainedBlocks) {
             chainedInstructionCount += executedOp->blockOpCount;
@@ -4241,7 +3191,6 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
     }
 #if !defined(BOXEDWINE_MULTI_THREADED)
     cpu->blockInstructionCount += chainedInstructionCount;
-    WASM_JIT_PROFILE_ONLY(if (loopProfileSample) { bool stoppedAtLimit = chainedBlocks == WASM_JIT_CHAIN_BLOCK_LIMIT && wasmJitCanChainTo(cpu, op); wasmJitProfileLoop(chainedBlocks, stoppedAtLimit, WASM_JIT_PROFILE_TIMING_SAMPLE); if (!stoppedAtLimit) { wasmJitProfileChainStop(cpu, op, WASM_JIT_PROFILE_TIMING_SAMPLE); } })
 #endif
 #endif
 }
@@ -4255,51 +3204,21 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
 // (rather than cpu->src.u32 / cpu->dst.u32) keeps lazy-flag state intact
 // across an RMW op's callback.
 static void wasmHelper_readMem32(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemRead();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memHelperValue = cpu->memory->readd(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem32(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWrite();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writed(cpu->memHelperAddr, cpu->memHelperValue);
 }
 static void wasmHelper_readMem8(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemRead();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memHelperValue = cpu->memory->readb(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem8(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWrite();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writeb(cpu->memHelperAddr, (U8)cpu->memHelperValue);
 }
 static void wasmHelper_readMem16(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(ReadMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemRead();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemReadUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memHelperValue = cpu->memory->readw(cpu->memHelperAddr);
 }
 static void wasmHelper_writeMem16(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMem);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWrite();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writew(cpu->memHelperAddr, (U16)cpu->memHelperValue);
 }
 
@@ -4334,44 +3253,20 @@ static inline void checkActiveBlockAfterWrite(CPU* cpu) {
     }
 }
 static void wasmHelper_writeMem32_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWriteCheck();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writed(cpu->memHelperAddr, cpu->memHelperValue);
     checkActiveBlockAfterWrite(cpu);
 }
 static void wasmHelper_writeMem16_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWriteCheck();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writew(cpu->memHelperAddr, (U16)cpu->memHelperValue);
     checkActiveBlockAfterWrite(cpu);
 }
 static void wasmHelper_writeMem8_check(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(WriteMemCheck);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperMemWriteCheck();
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperMemWriteCheckUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->memory->writeb(cpu->memHelperAddr, (U8)cpu->memHelperValue);
     checkActiveBlockAfterWrite(cpu);
 }
 
 // Update cpu->nextOp by decoding the block at cpu->eip.u32
 static void wasmHelper_fetchNextOp(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(FetchNext);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    static thread_local U32 profileSampleCounter = 0;
-    bool profileSample = wasmJitProfileSample(profileSampleCounter);
-    if (profileSample) {
-        g_wasmJitProfileFetchNextCalls.fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileFetchNextUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     if (!cpu->thread->terminating) {
         // Fetch from the current memory's cache: exec can replace KMemoryData.
         // A miss still takes the normal decoding and instruction-fault path.
@@ -4386,11 +3281,6 @@ static void wasmHelper_fetchNextOp(CPU* cpu) {
         if (wasmJitRecordActive()) {
             wasmJitRecordFetchNextTransition(cpu, cpu->nextOp);
         }
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        if (profileSample) {
-            wasmJitProfileFetchNextTarget(cpu, cpu->nextOp, WASM_JIT_PROFILE_TIMING_SAMPLE);
-        }
-#endif
     }
 }
 
@@ -4419,28 +3309,15 @@ static void wasmHelper_specialOp(CPU* cpu) {
     if ((helperOp & 0xff) == WASM_JIT_HELPER_OP_INT99) {
         wasmHelper_int99(cpu, cpu->memHelperValue, (helperOp >> 8) & 0xff);
     } else if (helperOp == WASM_JIT_HELPER_OP_FXSAVE) {
-        WASM_JIT_HELPER_STAT(Sse);
         common_fxsave(cpu, cpu->memHelperAddr);
         checkActiveBlockAfterWrite(cpu);
     } else if (helperOp == WASM_JIT_HELPER_OP_FXRSTOR) {
-        WASM_JIT_HELPER_STAT(Sse);
         common_fxrstor(cpu, cpu->memHelperAddr);
     }
 }
 
 // Fall back to the normal CPU interpreter for one instruction.
 static void wasmHelper_emulateSingleOp(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Emulate);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperEmulate();
-    if (profileSample && cpu->tmpReg < InstructionCount) {
-        g_wasmJitProfileEmulateByInst[cpu->tmpReg].fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-    if (profileSample && cpu->tmpReg == Movsd) {
-        wasmJitProfileMovsd(cpu->memHelperValue, (cpu->flags & DF) != 0, WASM_JIT_PROFILE_TIMING_SAMPLE);
-    }
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperEmulateUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     // Native JITs use jitRunSingleOp()'s return value for chaining. WASM
     // returns through generated code, but still must honor false: it means
     // exception/debug handling changed control flow and this block is stale.
@@ -4477,7 +3354,6 @@ static void wasmHelper_int99(CPU* cpu, U32 index, U32 len) {
         cpu->wasmJitBailout = WASM_JIT_BAILOUT_CONTROL_FLOW;
         return;
     }
-    WASM_JIT_HELPER_STAT(Emulate);
 #if defined(__TEST) && defined(BOXEDWINE_OPENGL)
     jitOpenGLFastCallCount++;
 #endif
@@ -4502,30 +3378,15 @@ static void wasmHelper_int99(CPU* cpu, U32 index, U32 len) {
 // cpu->tmpReg. Used by the WASM backend's getCF() override since it can't
 // do a nakedCall to the per-flag-type computation functions.
 static void wasmHelper_computeCF(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperFlags(0);
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->tmpReg = cpu->getCF() ? 1 : 0;
 }
 static void wasmHelper_computeZF(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperFlags(1);
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     cpu->tmpReg = cpu->getZF() ? 1 : 0;
 }
 
 // Materialize all lazy flags into cpu->flags; reset lazyFlagType to FLAGS_NONE.
 void common_fillFlags(CPU* cpu);
 static void wasmHelper_fillFlags(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Flags);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    bool profileSample = wasmJitProfileHelperFlags(2);
-    WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperFlagsUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);
-#endif
     common_fillFlags(cpu);
 }
 
@@ -4535,9 +3396,6 @@ static void wasmHelper_fillFlags(CPU* cpu) {
 // cpu->src.u32 would clobber live lazy-flag state.
 #define WASM_COND_HELPER(NAME, EXPR)                                           \
     static void wasmHelper_cond_##NAME(CPU* cpu) {                             \
-        WASM_JIT_HELPER_STAT(Cond);                                            \
-        WASM_JIT_PROFILE_ONLY(bool profileSample = wasmJitProfileHelperCond((U32)JitConditional::NAME, (U32)cpu->lazyFlagType);) \
-        WASM_JIT_PROFILE_ONLY(WasmJitProfileTimer profileTimer(g_wasmJitProfileHelperCondUs, profileSample, WASM_JIT_PROFILE_TIMING_SAMPLE);) \
         cpu->tmpReg = (EXPR) ? 1 : 0;                                          \
     }
 WASM_COND_HELPER(O,   cpu->getOF())
@@ -4558,58 +3416,20 @@ WASM_COND_HELPER(LE,  cpu->getZF() || ((cpu->getSF() ? 1 : 0) != (cpu->getOF() ?
 WASM_COND_HELPER(NLE, !cpu->getZF() && ((cpu->getSF() ? 1 : 0) == (cpu->getOF() ? 1 : 0)))
 #undef WASM_COND_HELPER
 
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-static void wasmHelper_profileBlockExit(CPU* cpu) {
-    (void)cpu;
-    wasmJitProfileBlockExit(WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileExitNext1(CPU* cpu) {
-    (void)cpu;
-    wasmJitProfileBlockExit(WASM_JIT_PROFILE_TIMING_SAMPLE);
-    wasmJitProfileExitNext1(WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileExitNext2(CPU* cpu) {
-    (void)cpu;
-    wasmJitProfileBlockExit(WASM_JIT_PROFILE_TIMING_SAMPLE);
-    wasmJitProfileExitNext2(WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileExitJump(CPU* cpu) {
-    (void)cpu;
-    wasmJitProfileBlockExit(WASM_JIT_PROFILE_TIMING_SAMPLE);
-    wasmJitProfileExitJump(WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileExitGeneric(CPU* cpu) {
-    wasmJitProfileBlockExit(WASM_JIT_PROFILE_TIMING_SAMPLE);
-    wasmJitProfileExitGeneric(cpu->tmpReg, WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileInlineCond(CPU* cpu) {
-    (void)cpu;
-    wasmJitProfileInlineCond(WASM_JIT_PROFILE_TIMING_SAMPLE);
-}
-static void wasmHelper_profileRmw(CPU* cpu) {
-    if (cpu->tmpReg < InstructionCount) {
-        g_wasmJitProfileRmwByInst[cpu->tmpReg].fetch_add(WASM_JIT_PROFILE_TIMING_SAMPLE, std::memory_order_relaxed);
-    }
-}
-#endif
 
 static void wasmHelper_cacheFloat(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
-    WASM_JIT_HELPER_DETAIL(CacheFloat);
     U32 regIndex = cpu->memHelperValue;
     cpu->fpu.getF64(cpu->fpu.STV(regIndex));
     cpu->fpu.getF64(cpu->fpu.STV(0));
 }
 
 static void wasmHelper_storeExtendedI64(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     S64 value = cpu->fpu.toInt64(cpu->memHelperValue & 7, (cpu->memHelperValue & 8) != 0);
     // The write wrapper has checked the entire operand and excluded code pages.
     memcpy((void*)(uintptr_t)cpu->memHelperAddr, &value, sizeof(value));
 }
 
 static void wasmHelper_transferFpu80(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     U32 index = cpu->memHelperValue & 7;
     U32 operation = cpu->memHelperValue >> 3;
     U8* address = (U8*)(uintptr_t)cpu->memHelperAddr;
@@ -4631,7 +3451,6 @@ static void wasmHelper_transferFpu80(CPU* cpu) {
 }
 
 static void wasmHelper_fpuSlotArithmetic(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(X87);
     U32 st0 = cpu->memHelperValue & 7;
     U32 st1 = (cpu->memHelperValue >> 3) & 7;
     switch (cpu->memHelperValue >> 6) {
@@ -4643,21 +3462,15 @@ static void wasmHelper_fpuSlotArithmetic(CPU* cpu) {
 }
 
 static void wasmHelper_movsdXmmE64(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Sse);
-    WASM_JIT_HELPER_DETAIL(MovsdXmmE64);
     common_movsdXmmE64(cpu, cpu->memHelperValue, cpu->memHelperAddr);
 }
 
 static void wasmHelper_movsdE64Xmm(CPU* cpu) {
-    WASM_JIT_HELPER_STAT(Sse);
-    WASM_JIT_HELPER_DETAIL(MovsdE64Xmm);
     common_movsdE64Xmm(cpu, cpu->memHelperValue, cpu->memHelperAddr);
 }
 
 static void wasmHelper_movsd32r(CPU* cpu) {
     // Retain this import for saved modules generated before typed RAM helpers.
-    WASM_JIT_HELPER_STAT(Movsd32r);
-    WASM_JIT_HELPER_DETAIL(Movsd32r);
     movsd32r(cpu, cpu->memHelperValue);
     checkActiveBlockAfterWrite(cpu);
 }
@@ -4716,15 +3529,6 @@ static const void* g_wasmHelperTable[] = {
     (void*)(double(*)(double, double))pow,
     (void*)(double(*)(double, double))atan2,
     (void*)wasmHelper_fpuSlotArithmetic,
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    (void*)wasmHelper_profileBlockExit,
-    (void*)wasmHelper_profileExitNext1,
-    (void*)wasmHelper_profileExitNext2,
-    (void*)wasmHelper_profileExitJump,
-    (void*)wasmHelper_profileExitGeneric,
-    (void*)wasmHelper_profileInlineCond,
-    (void*)wasmHelper_profileRmw,
-#endif
     // Typed non-faulting CPU helpers: void(CPU*, U32).
     (void*)movsd32rRam,
     (void*)movsb32rRam,
@@ -4862,9 +3666,6 @@ static void publishWasmJitBlock(WasmJitPendingBlock& pending, int tableIdx) {
     }
 
     claimJitBlockOps(pending.op, pending.blockOpCount, pending.emulatedLen);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileCompiledBlock(pending.blockOpCount);
-#endif
     DecodedOp* cur = pending.op;
     for (U32 i = 0; i < pending.blockOpCount && cur; ++i) {
         if (cur == pending.op) {
@@ -5489,9 +4290,6 @@ static void wasmJitMtCancelPendingMemory(KMemory* memory) {
 
 static void publishMtPendingBlock(WasmJitMtPendingBlock& pending, int tableIdx) {
     claimJitBlockOps(pending.op, pending.blockOpCount, pending.emulatedLen);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileCompiledBlock(pending.blockOpCount);
-#endif
     DecodedOp* cur = pending.op;
     for (U32 i = 0; i < pending.blockOpCount && cur; ++i) {
         if (cur == pending.op) {
@@ -10783,10 +9581,6 @@ RegPtr JitWasmCodeGen::readWriteMem(JitWidth w, RegPtr addressReg,
     // The writable-page fast path cannot fault after prepareWrite, and the
     // helper path preflights writes, so both force modes share this emission.
     (void)forceMmuCheck;
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    emitProfileSampledCall(HELPER_PROFILE_RMW,
-        m_currentWasmOp ? (U32)m_currentWasmOp->inst : InstructionCount);
-#endif
     m_needsWasmMemoryPageArrays = true;
     auto result = getTmpReg();
     U32 entryLocal = allocScratch();
@@ -12751,9 +11545,6 @@ void JitWasmCodeGen::writeFlags(RegPtr flags) {
     writeCPU(JitWidth::b32, (U32)offsetof(CPU, flags), flags);
 }
 void JitWasmCodeGen::emitMaterializedCondition(JitConditional cond, U32 condLocal) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
     U32 flagsLocal = allocScratch();
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitI32Load((U32)offsetof(CPU, flags));
@@ -12875,9 +11666,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
     }
     if (resultSignMask && (cond == JitConditional::P || cond == JitConditional::NP) &&
             !std::getenv("BOXEDWINE_WASM_PARITY_SLOW")) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         // x86 parity counts only the low byte, independent of operand width.
         // Keep the cached guest registers live instead of calling a flag helper.
         U32 condLocal = allocScratch();
@@ -12923,9 +11711,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
         return tmp;
     }
     if (resultSignMask && (cond == JitConditional::S || cond == JitConditional::NS)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         U32 condLocal = allocScratch();
         pushLazyFlagResult();
         m_emitter.emitI32Const((S32)resultSignMask);
@@ -12965,9 +11750,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
          cond == JitConditional::BE || cond == JitConditional::NBE ||
          cond == JitConditional::L || cond == JitConditional::NL ||
          cond == JitConditional::LE || cond == JitConditional::NLE)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         U32 condLocal = allocScratch();
         if (cond == JitConditional::B) {
             m_emitter.emitI32Const(0);
@@ -13043,9 +11825,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
          cond == JitConditional::BE || cond == JitConditional::NBE ||
          cond == JitConditional::L || cond == JitConditional::NL ||
          cond == JitConditional::LE || cond == JitConditional::NLE)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         U32 bitWidth = currentLazyFlags == FLAGS_SUB8 ? 8 : (currentLazyFlags == FLAGS_SUB16 ? 16 : 32);
         U32 valueMask = bitWidth == 8 ? 0xff : (bitWidth == 16 ? 0xffff : 0xffffffffu);
         U32 condLocal = allocScratch();
@@ -13157,9 +11936,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
                            currentLazyFlags == FLAGS_INC8 ||
                            currentLazyFlags == FLAGS_DEC8;
     if ((inlineZeroCond32 || inlineZeroCond16 || inlineZeroCond8) && (cond == JitConditional::Z || cond == JitConditional::NZ)) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         U32 condLocal = allocScratch();
         pushLazyFlagResult();
         if (inlineZeroCond16 || inlineZeroCond8) {
@@ -13187,9 +11963,6 @@ RegPtr JitWasmCodeGen::getCondition(JitConditional cond, RegPtr res) {
     WasmLazyKind knownKind;
     if (wasmLazyKindOf(currentLazyFlags, knownKind) && wasmLazyConditionSupported(cond) &&
             !std::getenv("BOXEDWINE_WASM_RUNTIME_COND_SLOW")) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         U32 condLocal = allocScratch();
         pushLazyCondition(cond, knownKind);
         m_emitter.emitLocalSet(condLocal);
@@ -13423,9 +12196,6 @@ void JitWasmCodeGen::emitRuntimeLazyDispatch(U32 destLocal, JitConditional cond)
     m_emitter.emitBr(m_emitter.currentCtrlDepth() - doneDepth);
     for (U32 i = 0; i < formulaCount; ++i) {
         m_emitter.emitEnd();
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_INLINE_COND);
-#endif
         pushLazyCondition(cond, groups[i].kind);
         m_emitter.emitLocalSet(destLocal);
         m_emitter.emitBr(m_emitter.currentCtrlDepth() - doneDepth);
@@ -13626,9 +12396,6 @@ void JitWasmCodeGen::JumpIfCondition(JitConditional cond, U32 address) {
         m_emitter.emitI32Load(slotOffset);         // target DecodedOp*
         m_emitter.emitLocalTee(targetLocal);
         m_emitter.emitIf();                        // target != 0
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_JUMP);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13640,9 +12407,6 @@ void JitWasmCodeGen::JumpIfCondition(JitConditional cond, U32 address) {
     } else if (targetOp) {
         syncDirtyRegsToHost();
         writeEip(address - cpu->seg[CS].address);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_JUMP);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitI32Const((S32)(uintptr_t)targetOp);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13694,61 +12458,23 @@ void JitWasmCodeGen::JumpInBlock(U32 address) {
     }
     emitDirectLoopBackedge(address);
     writeEip(address - cpu->seg[CS].address);
-    emitBlockExitWithProfile(HELPER_PROFILE_EXIT_JUMP);
+    emitBlockExit();
 }
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-void JitWasmCodeGen::emitProfileSampledCall(U32 helperIdx, U32 detail) {
-    U32 counterOffset = (U32)offsetof(CPU, wasmJitProfileSampleCounter);
-
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitI32Load(counterOffset);
-    m_emitter.emitI32Const(1);
-    m_emitter.emitOp(WASM_I32_ADD);
-    m_emitter.emitI32Store(counterOffset);
-
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitI32Load(counterOffset);
-    m_emitter.emitI32Const(WASM_JIT_PROFILE_SAMPLE_MASK);
-    m_emitter.emitOp(WASM_I32_AND);
-    m_emitter.emitOp(WASM_I32_EQZ);
-    m_emitter.setNextBranchHint(WasmBranchHint::Unlikely);
-    m_emitter.emitIf();
-    if (detail < InstructionCount) {
-        m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-        m_emitter.emitI32Const(detail);
-        m_emitter.emitI32Store((U32)offsetof(CPU, tmpReg));
-    }
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitCall(helperIdx);
-    m_emitter.emitEnd();
-}
-#endif
 void JitWasmCodeGen::emitFunctionReturn() {
     materializeFpuCache();
     syncDirtyRegsToHost();
     m_emitter.emitReturn();
 }
 
-void JitWasmCodeGen::emitBlockExitWithProfile(U32 profileHelperIdx) {
+void JitWasmCodeGen::emitBlockExit() {
     materializeFpuCache();
     syncDirtyRegsToHost();
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    emitProfileSampledCall(profileHelperIdx);
-#else
-    (void)profileHelperIdx;
-#endif
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitCall(m_helperGetNextOpIdx);
     m_emitter.emitReturn();
 }
 void JitWasmCodeGen::blockExit() {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitI32Const((U32)(m_currentWasmOp ? m_currentWasmOp->inst : InstructionCount));
-    m_emitter.emitI32Store((U32)offsetof(CPU, tmpReg));
-#endif
-    emitBlockExitWithProfile(HELPER_PROFILE_EXIT_GENERIC);
+    emitBlockExit();
 }
 // blockNext1/2 are block-terminating branch destinations (taken vs. fall-
 // through). Mirror the base JitCodeGen::blockNext{1,2}: write the CS-offset
@@ -13781,9 +12507,6 @@ void JitWasmCodeGen::blockNext1(U32 eip, DecodedOp* op) {
         m_emitter.emitI32Load(0);                  // live target DecodedOp*
         m_emitter.emitLocalTee(targetLocal);
         m_emitter.emitIf();                        // target != 0
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_NEXT1);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13807,9 +12530,6 @@ void JitWasmCodeGen::blockNext1(U32 eip, DecodedOp* op) {
 
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitIf();
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_NEXT1);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13821,7 +12541,7 @@ void JitWasmCodeGen::blockNext1(U32 eip, DecodedOp* op) {
     }
     writeCPUValue(DYN_PTR, (U32)offsetof(CPU, nextOp), 0);
     writeEip(eip - cpu->seg[CS].address);
-    emitBlockExitWithProfile(HELPER_PROFILE_EXIT_NEXT1);
+    emitBlockExit();
 }
 void JitWasmCodeGen::blockNext2(U32 eip, DecodedOp* op) {
     m_manifestNext2Count++;
@@ -13849,9 +12569,6 @@ void JitWasmCodeGen::blockNext2(U32 eip, DecodedOp* op) {
         m_emitter.emitI32Load((U32)offsetof(DecodedOp, next));
         m_emitter.emitLocalTee(targetLocal);
         m_emitter.emitIf();                        // live op->next != 0
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_NEXT2);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13868,9 +12585,6 @@ void JitWasmCodeGen::blockNext2(U32 eip, DecodedOp* op) {
         m_emitter.emitI32Load((U32)offsetof(DecodedOp, next));
         m_emitter.emitLocalTee(targetLocal);
         m_emitter.emitIf();
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        emitProfileSampledCall(HELPER_PROFILE_EXIT_NEXT2);
-#endif
         m_emitter.emitLocalGet(WASM_CPU_LOCAL);
         m_emitter.emitLocalGet(targetLocal);
         m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
@@ -13880,7 +12594,7 @@ void JitWasmCodeGen::blockNext2(U32 eip, DecodedOp* op) {
     }
     writeCPUValue(DYN_PTR, (U32)offsetof(CPU, nextOp), 0);
     writeEip(eip - cpu->seg[CS].address);
-    emitBlockExitWithProfile(HELPER_PROFILE_EXIT_NEXT2);
+    emitBlockExit();
 }
 void JitWasmCodeGen::jumpEip(RegPtr reg) {
     writeEip(reg);
@@ -13961,12 +12675,6 @@ void JitWasmCodeGen::jumpEip(RegPtr reg) {
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitLocalGet(target);
     m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitI32Const((U32)(m_currentWasmOp ? m_currentWasmOp->inst : InstructionCount));
-    m_emitter.emitI32Store((U32)offsetof(CPU, tmpReg));
-    emitProfileSampledCall(HELPER_PROFILE_EXIT_GENERIC);
-#endif
     emitFunctionReturn();
     m_emitter.emitEnd();
     m_emitter.emitEnd();
@@ -14208,26 +12916,6 @@ void JitWasmCodeGen::emulateSingleOp() {
         writeCurrentEip(0);
     }
     syncDirtyRegsToHost();
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-    m_emitter.emitI32Const((U32)(m_currentWasmOp ? m_currentWasmOp->inst : InstructionCount));
-    m_emitter.emitI32Store((U32)offsetof(CPU, tmpReg));
-    if (m_currentWasmOp && m_currentWasmOp->inst == Movsd) {
-        U32 movsdShape = 0;
-        if (m_currentWasmOp->repZero || m_currentWasmOp->repNotZero) {
-            movsdShape |= WASM_JIT_PROFILE_MOVSD_REP;
-        }
-        if (m_currentWasmOp->ea16) {
-            movsdShape |= WASM_JIT_PROFILE_MOVSD_EA16;
-        }
-        if (cpu->thread->process->hasSetSeg[ES] || cpu->thread->process->hasSetSeg[m_currentWasmOp->base]) {
-            movsdShape |= WASM_JIT_PROFILE_MOVSD_SEGMENTED;
-        }
-        m_emitter.emitLocalGet(WASM_CPU_LOCAL);
-        m_emitter.emitI32Const(movsdShape);
-        m_emitter.emitI32Store((U32)offsetof(CPU, memHelperValue));
-    }
-#endif
     emitArmSmcBailout();
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitCall(m_helperEmulateSingleOpIdx);
@@ -14302,69 +12990,6 @@ void JitWasmCodeGen::dynamic_int99(DecodedOp* op) {
     m_emitter.emitCall(HELPER_SPECIAL_OP);
     emitBailoutCheck();
     m_gpLoaded.fill(false);
-}
-
-void JitWasmCodeGen::fallbackToEmulateSingleOp(const char* family) {
-#ifdef BOXEDWINE_WASM_JIT_FALLBACK_STATS
-    static std::mutex fallbackStatsMutex;
-    static std::unordered_map<const char*, U64> fallbackStats;
-    static constexpr U32 FALLBACK_TOP_COUNT = 8;
-    static U64 fallbackTotal = 0;
-    U64 total;
-    bool shouldLog;
-    const char* topFamilies[FALLBACK_TOP_COUNT] = {};
-    U64 topCounts[FALLBACK_TOP_COUNT] = {};
-    char topText[256] = {};
-
-    {
-        std::lock_guard<std::mutex> lock(fallbackStatsMutex);
-        ++fallbackStats[family];
-        total = ++fallbackTotal;
-        shouldLog = (total % 5) == 0;
-
-        if (shouldLog) {
-            for (const auto& entry : fallbackStats) {
-                for (U32 i = 0; i < FALLBACK_TOP_COUNT; ++i) {
-                    if (entry.second > topCounts[i]) {
-                        for (U32 j = FALLBACK_TOP_COUNT - 1; j > i; --j) {
-                            topCounts[j] = topCounts[j - 1];
-                            topFamilies[j] = topFamilies[j - 1];
-                        }
-                        topCounts[i] = entry.second;
-                        topFamilies[i] = entry.first;
-                        break;
-                    }
-                }
-            }
-            U32 offset = 0;
-            for (U32 i = 0; i < FALLBACK_TOP_COUNT && topCounts[i]; ++i) {
-                int written = std::snprintf(
-                    topText + offset,
-                    sizeof(topText) - offset,
-                    "%s%s:%llu",
-                    i ? "," : "",
-                    topFamilies[i],
-                    (unsigned long long)topCounts[i]);
-                if (written < 0) {
-                    break;
-                }
-                if ((U32)written >= sizeof(topText) - offset) {
-                    offset = sizeof(topText) - 1;
-                    break;
-                }
-                offset += (U32)written;
-            }
-        }
-    }
-
-    if (shouldLog) {
-        klog_fmt("[WASM JIT fallback] total=%llu top=%s",
-            (unsigned long long)total, topText);
-    }
-#else
-    (void)family;
-#endif
-    emulateSingleOp();
 }
 
 // ---------------------------------------------------------------------------
@@ -15042,20 +13667,6 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
             m_emitter.emitBlock();
             target.token = m_emitter.currentCtrlDepth();
         }
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-        g_wasmJitProfileDirectLoopsCreated.fetch_add(1, std::memory_order_relaxed);
-        g_wasmJitProfileDirectLoopOps.fetch_add(m_directLoop->opCount, std::memory_order_relaxed);
-        g_wasmJitProfileDirectLoopIterations.fetch_add(WASM_DIRECT_LOOP_ITERATIONS, std::memory_order_relaxed);
-        if (m_directLoop->opCount <= 4) {
-            g_wasmJitProfileDirectLoopOps1To4.fetch_add(1, std::memory_order_relaxed);
-        } else if (m_directLoop->opCount <= 8) {
-            g_wasmJitProfileDirectLoopOps5To8.fetch_add(1, std::memory_order_relaxed);
-        } else if (m_directLoop->opCount <= 16) {
-            g_wasmJitProfileDirectLoopOps9To16.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            g_wasmJitProfileDirectLoopOps17Plus.fetch_add(1, std::memory_order_relaxed);
-        }
-#endif
         if (m_directLoop->keepsRegisters) {
             // A side exit near the top of a later iteration must publish
             // writes made later in the preceding iteration too.
@@ -15387,9 +13998,6 @@ void JitWasmCodeGen::commitJIT(DecodedOp* op) {
     // Pass the helper function table to the JS instantiator.
     // In pthreads builds use the Atomics-based allocator; in single-threaded
     // builds use the standard addFunction() wrapper.
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    U64 instantiateStartUs = wasmJitProfileNowNs();
-#endif
 #ifdef BOXEDWINE_MULTI_THREADED
     // When persistence is active, check the piped-group registry first, then
     // the flat persistent cache (primed from the server zip before main()
@@ -15674,9 +14282,6 @@ void JitWasmCodeGen::commitJIT(DecodedOp* op) {
     wasmJitRecordStandaloneTranslation(m_wasmBinary.size(), tableIdx, retryProbe);
   #endif
 #endif
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileAddElapsed(g_wasmJitProfileInstantiateUs, instantiateStartUs);
-#endif
 
 #ifndef BOXEDWINE_MULTI_THREADED
     if (tableIdx >= 0) {
@@ -15778,9 +14383,6 @@ void JitWasmCodeGen::commitJIT(DecodedOp* op) {
     // The owner's invalidation sweep frees any subblock table entries it
     // finds in the covered range. Only callable entries get OP_FLAG_JIT.
     claimJitBlockOps(op, this->blockOpCount, this->emulatedLen);
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileCompiledBlock(this->blockOpCount);
-#endif
     DecodedOp* cur = op;
     for (U32 i = 0; i < this->blockOpCount && cur; i++) {
         if (cur == op) {
@@ -16489,15 +15091,9 @@ JitCodeGen* startNewJIT(CPU* cpu) {
 }
 
 void startNewJIT(CPU* cpu, U32 address, DecodedOp* op) {
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    U64 jitStartUs = wasmJitProfileNowNs();
-#endif
     JitCodeGen* jit = startNewJIT(cpu);
     jit->doJIT(address, op);
     delete jit;
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    wasmJitProfileAddElapsed(g_wasmJitProfileJitUs, jitStartUs);
-#endif
 }
 
 // ---------------------------------------------------------------------------

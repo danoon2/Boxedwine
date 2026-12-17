@@ -412,9 +412,6 @@ std::vector<BString> StartUpArgs::buildArgs() {
     if (this->cacheReads) {
         args.push_back(B("-cacheReads"));
     }
-    if (this->disableWasmJitForWrittenCode) {
-        args.push_back(B("-disableWasmJitForWrittenCode"));
-    }
     if (this->safeMemory) {
         args.push_back(B("-safe-memory"));
     }
@@ -565,7 +562,6 @@ bool StartUpArgs::apply() {
     KSystem::forceRelativeMouse = this->forceRelativeMouse;
     KSystem::relativeMouseSensitivity = this->rel_mouse_sensitivity ? this->rel_mouse_sensitivity : 100;
     KSystem::cacheReads = this->cacheReads;
-    KSystem::disableWasmJitForWrittenCode = this->disableWasmJitForWrittenCode;
     KSystem::pentiumLevel = this->pentiumLevel;
     KSystem::pollRate = this->pollRate;
     if (KSystem::pollRate < 0) {
@@ -1358,8 +1354,6 @@ bool StartUpArgs::parseStartupArgs(int argc, const char **argv) {
             this->forceRelativeMouse = true;
         }  else if (!strcmp(argv[i], "-cacheReads")) {
             this->cacheReads = true;
-        }  else if (!strcmp(argv[i], "-disableWasmJitForWrittenCode")) {
-            this->disableWasmJitForWrittenCode = true;
         }  else if (!strcmp(argv[i], "-safe-memory")) {
             this->safeMemory = true;
         }  else if (!strcmp(argv[i], "-disableLinearMemory")) {

@@ -159,7 +159,6 @@ public:
     static bool forceRelativeMouse;
     static U32 relativeMouseSensitivity;
     static bool cacheReads;
-    static bool disableWasmJitForWrittenCode;
     static bool useF64;
     static U32 pageSize;
     static bool canJitUse4KPage;

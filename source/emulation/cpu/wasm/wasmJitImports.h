@@ -55,19 +55,8 @@ enum WasmHelperIdx {
     HELPER_FPU_POW = 45,
     HELPER_FPU_ATAN2 = 46,
     HELPER_FPU_SLOT_ARITHMETIC = 47,
-    HELPER_PROFILE_BLOCK_EXIT = 48,
-    HELPER_PROFILE_EXIT_NEXT1 = 49,
-    HELPER_PROFILE_EXIT_NEXT2 = 50,
-    HELPER_PROFILE_EXIT_JUMP = 51,
-    HELPER_PROFILE_EXIT_GENERIC = 52,
-    HELPER_PROFILE_INLINE_COND = 53,
-    HELPER_PROFILE_RMW = 54,
     // Append typed helpers without changing existing imports in saved modules.
-#ifdef BOXEDWINE_WASM_JIT_PROFILE
-    HELPER_CPU_FIRST = 55,
-#else
     HELPER_CPU_FIRST = 48,
-#endif
 };
 
 #endif

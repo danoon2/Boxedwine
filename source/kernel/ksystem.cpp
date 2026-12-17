@@ -67,7 +67,6 @@ bool KSystem::disableHideCursor = false;
 bool KSystem::forceRelativeMouse = false;
 U32 KSystem::relativeMouseSensitivity = 100;
 bool KSystem::cacheReads = false;
-bool KSystem::disableWasmJitForWrittenCode = false;
 BString KSystem::showWindowTimestamp;
 U32 KSystem::pageSize = 4096;
 bool KSystem::canJitUse4KPage = false;
