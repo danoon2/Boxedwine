@@ -453,6 +453,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testWasmJitOnlyBlockEntryIsCallable, "Test WASM JIT subblock entries and invalidation"},
     {testExecutableFixedReplacementPreparationFailurePreservesState, "Test WASM JIT fixed replacement backend preparation is transactional", TEST_ENTRY_SERIAL},
     {testWasmJitModuleMerger, "Test WASM JIT runtime module merger"},
+    {testWasmEmitterCompactsLocals, "Test WASM emitter declares only the locals a body uses"},
     {testWasmJitBatchPolicy, "Test WASM JIT runtime batch policy"},
     {testWasmJitAbandonedBlockRunsInInterpreter, "Test WASM JIT abandoned block runs in the interpreter", TEST_ENTRY_SERIAL},
     {testWasmJitMappedFileRange, "Test WASM JIT mapped file range"},

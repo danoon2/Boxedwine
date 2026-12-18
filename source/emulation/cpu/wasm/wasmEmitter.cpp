@@ -148,17 +148,114 @@ void WasmEmitter::beginFunction(const std::vector<std::pair<U32, WasmType>>& loc
     m_ctrlDepth = 0;
     m_currentFunctionIndex = m_lastFunctionIndex;
     clearNextBranchHint();
+    // The function being written is the last one declared with addFunction.
+    m_currentParamCount = m_localFunctions.empty() ? 0 :
+        (U32)m_types[m_localFunctions.back()].params.size();
+    m_currentLocalTypes.clear();
+    m_localRefs.clear();
+    m_currentFirstHint = m_branchHints.size();
     // Encode locals declaration
     appendULEB128(m_currentBody, (U64)locals.size());
     for (auto& lp : locals) {
         appendULEB128(m_currentBody, lp.first);
         m_currentBody.push_back((U8)lp.second);
+        m_currentLocalTypes.insert(m_currentLocalTypes.end(), lp.first, lp.second);
     }
+    m_currentDeclSize = (U32)m_currentBody.size();
+}
+
+static U32 ulebSize(U32 val) {
+    U32 size = 1;
+    while (val >= 0x80) {
+        val >>= 7;
+        size++;
+    }
+    return size;
+}
+
+// Declares only the locals the body references, numbered in their declared
+// order (so same-typed locals stay in runs), and rewrites every local operand
+// and this function's branch-hint offsets to match. Parameters keep their
+// indices, and a local that is referenced is still zero-initialized, so the
+// function behaves exactly as before.
+void WasmEmitter::compactCurrentLocals() {
+    const U32 declared = (U32)m_currentLocalTypes.size();
+    std::vector<U32> newIndex(declared, (U32)-1);
+    for (const LocalRef& ref : m_localRefs) {
+        if (ref.index >= m_currentParamCount && ref.index - m_currentParamCount < declared) {
+            newIndex[ref.index - m_currentParamCount] = 0;
+        }
+    }
+    U32 used = 0;
+    for (U32 i = 0; i < declared; i++) {
+        if (newIndex[i] != (U32)-1) {
+            newIndex[i] = m_currentParamCount + used++;
+        }
+    }
+    if (used == declared) {
+        return; // every declared local is used: nothing to drop
+    }
+
+    // The new declaration: runs of consecutive used locals of one type.
+    std::vector<std::pair<U32, WasmType>> runs;
+    for (U32 i = 0; i < declared; i++) {
+        if (newIndex[i] == (U32)-1) {
+            continue;
+        }
+        if (!runs.empty() && runs.back().second == m_currentLocalTypes[i]) {
+            runs.back().first++;
+        } else {
+            runs.emplace_back(1, m_currentLocalTypes[i]);
+        }
+    }
+    std::vector<U8> body;
+    body.reserve(m_currentBody.size());
+    appendULEB128(body, (U64)runs.size());
+    for (auto& run : runs) {
+        appendULEB128(body, run.first);
+        body.push_back((U8)run.second);
+    }
+
+    // Copy the instructions, re-encoding each local operand. growth[k] is how
+    // much the new body's offsets differ from the old ones after operand k.
+    const S64 declDelta = (S64)body.size() - (S64)m_currentDeclSize;
+    std::vector<S64> growth;
+    growth.reserve(m_localRefs.size());
+    S64 delta = declDelta;
+    U32 from = m_currentDeclSize;
+    for (const LocalRef& ref : m_localRefs) {
+        body.insert(body.end(), m_currentBody.begin() + from, m_currentBody.begin() + ref.offset);
+        U32 index = ref.index;
+        if (index >= m_currentParamCount && index - m_currentParamCount < declared) {
+            index = newIndex[index - m_currentParamCount];
+        }
+        appendULEB128(body, index);
+        delta += (S64)ulebSize(index) - (S64)ulebSize(ref.index);
+        growth.push_back(delta);
+        from = ref.offset + ulebSize(ref.index);
+    }
+    body.insert(body.end(), m_currentBody.begin() + from, m_currentBody.end());
+
+    // A hint sits on an if/br_if opcode, never inside a local operand, so its
+    // shift is that of the last operand before it.
+    size_t k = 0;
+    for (size_t h = m_currentFirstHint; h < m_branchHints.size(); h++) {
+        U32 offset = m_branchHints[h].offset;
+        while (k < m_localRefs.size() && m_localRefs[k].offset < offset) {
+            k++;
+        }
+        S64 shift = k ? growth[k - 1] : declDelta;
+        m_branchHints[h].offset = (U32)((S64)offset + shift);
+    }
+    m_currentBody.swap(body);
 }
 
 void WasmEmitter::endFunction() {
     // Append end opcode
     m_currentBody.push_back(WASM_END);
+    if (m_compactLocals) {
+        compactCurrentLocals();
+    }
     // Prepend size of body, then append to code section
     std::vector<U8> sizedBody;
     appendULEB128(sizedBody, (U64)m_currentBody.size());
@@ -178,16 +275,12 @@ void WasmEmitter::emitByte(U8 b) { m_currentBody.push_back(b); }
 void WasmEmitter::emitULEB(U32 val) { appendULEB128(m_currentBody, val); }
 void WasmEmitter::emitSLEB(S32 val) { appendSLEB128(m_currentBody, (S64)val); }
 
-void WasmEmitter::emitLocalGet(U32 idx) {
-    m_currentBody.push_back(WASM_LOCAL_GET);
-    appendULEB128(m_currentBody, idx);
-}
-void WasmEmitter::emitLocalSet(U32 idx) {
-    m_currentBody.push_back(WASM_LOCAL_SET);
-    appendULEB128(m_currentBody, idx);
-}
-void WasmEmitter::emitLocalTee(U32 idx) {
-    m_currentBody.push_back(WASM_LOCAL_TEE);
+void WasmEmitter::emitLocalGet(U32 idx) { recordLocalRef(WASM_LOCAL_GET, idx); }
+void WasmEmitter::emitLocalSet(U32 idx) { recordLocalRef(WASM_LOCAL_SET, idx); }
+void WasmEmitter::emitLocalTee(U32 idx) { recordLocalRef(WASM_LOCAL_TEE, idx); }
+void WasmEmitter::recordLocalRef(U8 op, U32 idx) {
+    m_currentBody.push_back(op);
+    m_localRefs.push_back({(U32)m_currentBody.size(), idx});
     appendULEB128(m_currentBody, idx);
 }
 void WasmEmitter::emitGlobalGet(U32 idx) {
@@ -356,9 +449,9 @@ void WasmEmitter::recordBranchHintIfNeeded() {
     if (!m_hasNextBranchHint) {
         return;
     }
-    // Branch-hint offsets are relative to the start of the function body
-    // (after locals). m_currentBody starts there, so the current size is the
-    // exact byte offset the metadata section expects.
+    // Branch-hint offsets are in m_currentBody's coordinates, which start
+    // with the locals declaration; compactCurrentLocals() keeps them in step
+    // when it rewrites the body.
     m_branchHints.push_back({
         m_currentFunctionIndex,
         (U32)m_currentBody.size(),

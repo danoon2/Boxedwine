@@ -12,6 +12,7 @@
 
 #ifdef BOXEDWINE_WASM_JIT
 void testWasmJitModuleMerger();
+void testWasmEmitterCompactsLocals();
 void testWasmJitBatchPolicy();
 void testWasmJitAbandonedBlockRunsInInterpreter();
 void testWasmJitMappedFileRange();
