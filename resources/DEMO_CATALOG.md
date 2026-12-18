@@ -8,7 +8,7 @@ URL. An unchanged pin makes no network request when its verified ZIP is cached.
 
 The package contains `catalog.xml` and its referenced PNGs in one flat directory.
 The XML's `release` matches the lock's `version`; `schemaVersion` describes the
-recipe format separately. The current pin, `26R2-catalog-46`, contains 56 recipes and icons,
+recipe format separately. The current pin, `26R2-catalog-47`, contains 56 recipes and icons,
 including 3DMark2001 SE, 3DMark03 (2003), 3DMark05 (2004),
 3DMark06 (2006), 3DMark Vantage (2008), SimTower Demo (1994), Max Payne Demo (2001),
 SimCity 3000 Demo (1999), System Shock 2 Demo (1999), Pharaoh Demo (1999),
@@ -651,3 +651,15 @@ A fresh HTTPS download into an empty cache matched the staged pin and the
 uploaded ZIP exactly. The catalog audit verified schema 11, all 56 recipes and
 all 56 icons. Publication receipts are in `tmp/system-shock-recipe/` as
 `catalog46-upload-receipt.json` and `catalog46-public-verification.json`.
+
+Catalog 47 adds `+sfx_no_asynch` and `+sfx_no_asynch_all` as separate app
+arguments for the Thief demo. These match the [Thief automation settings](../tools/jenkins/instructions.md#thief-broken-sword-and-alice-arm-automation61)
+and disable asynchronous sound loading to work around an intermittent hang.
+Existing installations keep their saved arguments. The game download, all
+56 icons and the other 55 recipes are unchanged.
+
+The published ZIP is 141,175 bytes with SHA-256
+`01aaaee27587c2a00096a949623d1b3e7745e3ad9a002e4268d48dc7736ff543`.
+A fresh HTTPS download matched the local ZIP byte for byte. The macOS
+release catalog and artwork checks passed, and the Linux UI parser read
+both Thief arguments separately.
