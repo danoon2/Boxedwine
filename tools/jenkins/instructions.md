@@ -1677,6 +1677,11 @@ With GDI, psVoodoo cannot create its Direct3D 9 device and crashes in
 Quick Mission, accept Combat Air Patrol and its briefing, then check the
 runway, F1 cockpit and F2 HUD.
 
+Keep `urlParams.audioFreq` at `"22050"` for F-22 Raptor. The default web
+limit of 11025 Hz plays the mission radio voices at half speed. To verify,
+start Quick Mission, accept Tophat and its briefing, and listen for the
+tower's takeoff clearance. It should take about 1.5 seconds.
+
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened
 when a manifest is present; an empty manifest selects no demos. Local folders

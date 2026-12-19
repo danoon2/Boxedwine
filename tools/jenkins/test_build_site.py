@@ -529,17 +529,24 @@ class DemoWindowsVersionTests(unittest.TestCase):
 
 
 class PublishedAssetUrlTests(unittest.TestCase):
-    def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
+    def example_demo_queries(self, game):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
             shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
-            create_zip(source / "web-f16-v56-r2.zip", {"home/username/.wine/drive_c/web-f16.bat": b""})
+            create_zip(source / f"web-{game}-v56-r2.zip", {f"home/username/.wine/drive_c/web-{game}.bat": b""})
             demo, = build_site.discover_demos(source)
-            for link in (build_site.demo_launch_url("branch", "1", "st-jit", demo),
-                         build_site.build_demo_launch_url("st-jit", demo)):
-                query = parse_qs(urlsplit(link).query)
-                self.assertEqual(["gl"], query["registry"])
-                self.assertNotIn("glide", " ".join(query.get("env", [])).lower())
+            links = (build_site.demo_launch_url("branch", "1", "st-jit", demo),
+                     build_site.build_demo_launch_url("st-jit", demo))
+            return [parse_qs(urlsplit(link).query) for link in links]
+
+    def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
+        for query in self.example_demo_queries("f16"):
+            self.assertEqual(["gl"], query["registry"])
+            self.assertNotIn("glide", " ".join(query.get("env", [])).lower())
+
+    def test_f22_web_demo_uses_22050_hz_for_radio_voices(self):
+        for query in self.example_demo_queries("f22"):
+            self.assertEqual(["22050"], query.get("audioFreq"))
 
     def test_published_links_resolve_assets_in_all_modes_and_page_locations(self):
         with tempfile.TemporaryDirectory() as directory:

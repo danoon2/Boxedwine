@@ -501,6 +501,7 @@
       "zipParam": "overlay",
       "urlParams": {
         "auto": "true",
+        "audioFreq": "22050",
         "wine-override": "nomono",
         "registry": "gdi",
         "resolution": "1024x768"
