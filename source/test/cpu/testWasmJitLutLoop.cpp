@@ -45,7 +45,7 @@ void reference(std::vector<U8>& m, const LutCase& c, U32 regs[8], U32& flags) {
     regs[0] = eax; regs[1] = ecx; regs[2] = edx; regs[3] = ebx; regs[6] = esi; regs[7] = edi;
 }
 
-void runCase(const LutCase& c, U32 pass, bool helperOn, bool constants) {
+void runCase(const LutCase& c, U32 pass, bool helperOn, bool constants, bool twoTemps) {
     testNewInstruction(0);
     auto& ctx = testContext();
     CPU* cpu = ctx.cpu;
@@ -72,8 +72,14 @@ void runCase(const LutCase& c, U32 pass, bool helperOn, bool constants) {
     }
     const U32 head = ctx.codeIp;
     testPushCode8(0x83); testPushCode8(0xc2); testPushCode8(0x01);                         // add edx,1
-    testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x0c); testPushCode8(0x03);   // movzx ecx,byte [ebx+eax]
-    testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x4c); testPushCode8(0x0e); testPushCode8(0x4c); // movzx ecx,byte [esi+ecx+0x4c]
+    if (twoTemps) {
+        // Source byte and table value in different registers (gcc 15).
+        testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x2c); testPushCode8(0x03);   // movzx ebp,byte [ebx+eax]
+        testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x4c); testPushCode8(0x2e); testPushCode8(0x4c); // movzx ecx,byte [esi+ebp+0x4c]
+    } else {
+        testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x0c); testPushCode8(0x03);   // movzx ecx,byte [ebx+eax]
+        testPushCode8(0x0f); testPushCode8(0xb6); testPushCode8(0x4c); testPushCode8(0x0e); testPushCode8(0x4c); // movzx ecx,byte [esi+ecx+0x4c]
+    }
     testPushCode8(0x88); testPushCode8(0x4a); testPushCode8(0xff);                         // mov [edx-1],cl
     testPushCode8(0x83); testPushCode8(0xc0); testPushCode8(0x01);                         // add eax,1
     testPushCode8(0x39); testPushCode8(0x47); testPushCode8(0x08);                         // cmp [edi+8],eax (DS; ebp would use SS)
@@ -134,8 +140,8 @@ void testWasmJitLutLoop() {
         wasmLutLoopTestSetMatch(helperOn);
         for (const auto& c : cases) {
             // Registers from CPU state, and from constants in the same block.
-            for (bool constants : {false, true}) {
-                for (U32 pass = 0; pass < 3; ++pass) runCase(c, pass, helperOn, constants);
+            for (bool constants : {false, true}) for (bool twoTemps : {false, true}) {
+                for (U32 pass = 0; pass < 3; ++pass) runCase(c, pass, helperOn, constants, twoTemps);
             }
         }
     }

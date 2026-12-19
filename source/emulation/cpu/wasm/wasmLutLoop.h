@@ -23,15 +23,15 @@
 //
 //   head: add  d, 1
 //         movzx t, byte [i + s]        ; source, i or s may be base/index
-//         movzx t, byte [m + t + disp] ; 256-byte table
-//         mov   byte [d + disp], t8
+//         movzx u, byte [m + t + disp] ; 256-byte table; u may be t
+//         mov   byte [d + disp], u8
 //         add   i, 1
 //         cmp   dword [bound], i
 //         jg    head
 //
 // At the head the JIT calls wasmLutLoopRun, which runs all but the last
 // iteration on plain RAM and advances d and i. The compiled loop then does
-// the final iteration, so flags and t come out exactly as before. Anything
+// the final iteration, so flags, t and u come out exactly as before. Anything
 // unusual (special pages, a store that could change the bound or the table)
 // makes the helper do less or nothing; the compiled loop does the rest.
 

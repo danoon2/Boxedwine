@@ -38,10 +38,10 @@ struct Ea {
 };
 
 struct LutLoopDesc {
-    U8 d, i, t;
+    U8 d, i, t, u;
     Ea src, table, dst, bound;  // table.index is t; dst.base is d
     bool operator==(const LutLoopDesc& o) const {
-        return d == o.d && i == o.i && t == o.t && src == o.src && table == o.table &&
+        return d == o.d && i == o.i && t == o.t && u == o.u && src == o.src && table == o.table &&
             dst == o.dst && bound == o.bound;
     }
 };
@@ -57,10 +57,6 @@ std::atomic<U64> g_calls{0}, g_iterations{0}, g_bails{0}, g_totalIterations{0};
 
 Ea eaOf(DecodedOp* op) {
     return Ea{op->base, op->rm, op->sibIndex, op->sibScale, op->data.disp};
-}
-
-inline bool usesReg(const Ea& ea, U8 reg) {
-    return ea.base == reg || ea.index == reg;
 }
 
 inline U32 eaAddress(CPU* cpu, const Ea& ea) {
@@ -117,43 +113,41 @@ bool wasmLutLoopMatch(DecodedOp* head, U32 headEip, U32 lastOpEip, WasmLutLoopMa
     LutLoopDesc desc{};
     desc.d = ops[0]->reg;
     desc.i = ops[4]->reg;
-    desc.t = ops[1]->reg;
-    if (desc.d >= 8 || desc.i >= 8 || desc.t >= 4) return false;
-    if (desc.d == desc.i || desc.d == desc.t || desc.i == desc.t) return false;
-    if (desc.i == 4 || desc.d == 4) return false;  // never esp
+    desc.t = ops[1]->reg;   // source byte
+    desc.u = ops[2]->reg;   // table value, stored as a byte register
+    if (desc.d >= 8 || desc.i >= 8 || desc.t >= 8 || desc.u >= 4) return false;
+    if (desc.d == desc.i || desc.d == desc.t || desc.d == desc.u || desc.i == desc.t || desc.i == desc.u) return false;
+    if (desc.i == 4 || desc.d == 4 || desc.t == 4) return false;  // never esp
+    // Registers the loop writes; addresses that must stay put cannot use them.
+    auto written = [&](U8 r) { return r == desc.d || r == desc.i || r == desc.t || r == desc.u; };
 
     // Source: i appears once, unscaled; the other register is loop-invariant.
     desc.src = eaOf(ops[1]);
     if (desc.src.base == desc.i) {
-        if (desc.src.index == desc.i || desc.src.index == desc.d || desc.src.index == desc.t) return false;
+        if (written(desc.src.index)) return false;
     } else if (desc.src.index == desc.i && desc.src.scale == 0) {
-        if (desc.src.base == desc.d || desc.src.base == desc.t) return false;
+        if (written(desc.src.base)) return false;
     } else {
         return false;
     }
 
     // Table: indexed by t, unscaled; base is loop-invariant.
-    if (ops[2]->reg != desc.t) return false;
     desc.table = eaOf(ops[2]);
-    if (desc.table.index == desc.t && desc.table.scale == 0) {
-        if (desc.table.base == desc.t || desc.table.base == desc.d || desc.table.base == desc.i) return false;
-    } else if (desc.table.base == desc.t && desc.table.scale == 0) {
+    if (desc.table.base == desc.t && desc.table.scale == 0 && desc.table.index != desc.t) {
         // Normalise so index is t.
         std::swap(desc.table.base, desc.table.index);
-        if (desc.table.base == desc.t || desc.table.base == desc.d || desc.table.base == desc.i) return false;
-    } else {
-        return false;
     }
+    if (desc.table.index != desc.t || desc.table.scale != 0 || written(desc.table.base)) return false;
 
-    // Store: [d + disp], byte register t (low byte).
-    if (ops[3]->reg != desc.t) return false;
+    // Store: [d + disp], low byte of u.
+    if (ops[3]->reg != desc.u) return false;
     desc.dst = eaOf(ops[3]);
     if (desc.dst.base != desc.d || desc.dst.index != 8) return false;
 
     // Bound: cmp dword [loop-invariant ea], i.
     if (ops[5]->reg != desc.i) return false;
     desc.bound = eaOf(ops[5]);
-    if (usesReg(desc.bound, desc.d) || usesReg(desc.bound, desc.i) || usesReg(desc.bound, desc.t)) return false;
+    if (written(desc.bound.base) || written(desc.bound.index)) return false;
 
     int index = registerDesc(desc);
     if (index < 0) return false;
