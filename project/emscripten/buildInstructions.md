@@ -61,7 +61,13 @@ Browser input regression checks (no build required):
 ```text
 node testBrowserMouseCoordinates.mjs
 node testBrowserMouseButtons.mjs
+node testBrowserKeyboard.mjs
 ```
+
+To check the single-threaded browser keyboard path in Fire Fight, hold Left
+and Up, then hold Ctrl to fire. Release Left while firing. The ship should
+stop turning and keep accelerating. Release Up before Ctrl and check that
+the ship slows down without another key press. Also try pressing Ctrl first.
 
 Browser mouse movement and buttons use Boxedwine's own DOM handlers in both
 absolute and pointer-lock modes. SDL's Emscripten backend unregisters its canvas
