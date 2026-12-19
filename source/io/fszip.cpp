@@ -102,6 +102,20 @@ bool memZipEnabled() {
     });
     return enabled != 0;
 }
+
+// Once the archive is in the heap nothing opens it by path again, so the
+// page's copy in the JS file system (as large as the archive) can go.
+void releasePageCopy(const BString& path) {
+    MAIN_THREAD_EM_ASM({
+        try {
+            FS.unlink(UTF8ToString($0));
+        } catch (e) {
+        }
+    }, path.c_str());
+}
+#else
+void releasePageCopy(const BString& path) {
+}
 #endif
 
 // Reads the whole archive into the heap, in large reads.
@@ -427,6 +441,9 @@ bool FsZip::init(BString zipPath, BString mount) {
             }
         }   
         delete[] zipInfo;
+        if (memData) {
+            releasePageCopy(zipPath);
+        }
     }
 #endif
     return true;
