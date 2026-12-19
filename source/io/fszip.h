@@ -54,6 +54,11 @@ public:
     bool init(BString zipPath, BString mount);
     unzFile zipfile = nullptr;
     BString zipPath;
+    // The whole archive when it is kept in memory (emscripten), else null.
+    // In multi-threaded builds each file read would otherwise be proxied to
+    // the page, where the archive lives in the JS file system.
+    U8* memData = nullptr;
+    U64 memSize = 0;
 
     U64 lastZipOffset = 0xFFFFFFFFFFFFFFFFl;
     U64 lastZipFileOffset = 0;
