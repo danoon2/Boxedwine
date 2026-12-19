@@ -411,6 +411,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testWasmJitMultipleLoops, "Test WASM JIT multiple separate loops"},
     {testWasmJitConditionalSideExits, "Test WASM JIT conditional side exits"},
     {testWasmJitSseCompareConditions, "Test WASM JIT SSE compare conditions"},
+    {testWasmJitLutLoop, "Test WASM JIT byte table loop"},
     {testWasmJitFpuCache, "Test WASM JIT x87 stack cache"},
     {testWasmJitFpuMemory, "Test WASM JIT x87 cache memory paths"},
     {testWasmJitFpuIntegerStores, "Test WASM JIT x87 cached integer stores"},

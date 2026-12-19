@@ -107,6 +107,7 @@ void testWasmJitRepMovsdState();
 void testWasmJitMultipleLoops();
 void testWasmJitConditionalSideExits();
 void testWasmJitSseCompareConditions();
+void testWasmJitLutLoop();
 void testWasmJitFpuCache();
 void testWasmJitFpuMemory();
 void testWasmJitFpuIntegerStores();
