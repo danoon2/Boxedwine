@@ -23,6 +23,15 @@
 #include "kbrowsersocket.h"
 #include "knativesystem.h"
 
+#ifdef __EMSCRIPTEN_PTHREADS__
+// Shared with boxedwine-stat-cache.js: [0] counts changes to the page's file
+// system, [1] is 1 while workers may cache stat results (?no-stat-cache sets 0).
+extern "C" EMSCRIPTEN_KEEPALIVE S32* boxedwine_stat_cache_state() {
+    alignas(8) static S32 state[2] = {0, 1};
+    return state;
+}
+#endif
+
 #ifdef BOXEDWINE_MULTI_THREADED
 #include "knativethread.h"
 #include "../../x11/x11.h"
