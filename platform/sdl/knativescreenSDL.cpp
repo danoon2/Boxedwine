@@ -345,7 +345,13 @@ void KNativeScreenSDL::showWindow(bool show) {
                 BWriteFile file(KSystem::showWindowTimestamp);
                 file.write("Showing Window");
             }
+#ifdef __EMSCRIPTEN__
+            // Emscripten buffers stdout until a newline. Wine can leave a cursor
+            // escape pending, but the web player expects this marker on its own line.
+            klog("\nShowing Window");
+#else
             klog("Showing Window");
+#endif
 #endif
         }
     }

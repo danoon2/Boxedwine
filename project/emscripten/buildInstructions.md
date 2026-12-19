@@ -81,6 +81,13 @@ mouse-look, release/reacquire capture, and click through the pause menu. Test
 after the transition to 3D: working menus alone do not cover the GL window
 destruction that previously broke captured input.
 
+For a startup check, launch Motorhead from the Demos page. The player removes
+its loading screen when it sees `Showing Window` on a line by itself. In
+Troubleshooting, check that Wine's cursor control sequence (`ESC[?25h`) does
+not share the first marker's line. The intro should appear with about 20
+seconds left. Press Enter to start a race, then restart and let the countdown
+expire to check that the noninteractive demo still starts.
+
 
 ## Running Multi-Threaded Build
 - runs using Emscripten -pthread -sPROXY_TO_PTHREAD=1
