@@ -2745,6 +2745,8 @@ static void callOpenGLWithCurrentContext(CPU* cpu, U32 index) {
 }
 
 void callOpenGL(CPU* cpu, U32 index) {
+    // a GL call between clock reads (e.g. polling a fence) is real work, not a clock spin
+    cpu->thread->clockSpin.count = 0;
 #ifdef BOXEDWINE_OPENGL
     //KNativeWindow::getNativeWindow()->preOpenGLCall(index);
 #ifdef __EMSCRIPTEN__

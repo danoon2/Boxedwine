@@ -3402,6 +3402,8 @@ void x11_init() {
 }
 
 void callX11(CPU* cpu, U32 index) {
+    // an X11 call between clock reads is real work, not a clock spin
+    cpu->thread->clockSpin.count = 0;
     if (index < int9BCallbackSize) {
         if (int9BCallback[index]) {
             int9BCallback[index](cpu);

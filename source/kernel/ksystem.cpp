@@ -67,6 +67,11 @@ bool KSystem::disableHideCursor = false;
 bool KSystem::forceRelativeMouse = false;
 U32 KSystem::relativeMouseSensitivity = 100;
 bool KSystem::cacheReads = false;
+bool KSystem::clockSpinPark = true;
+U32 KSystem::clockSpinMinReads = 8;
+U32 KSystem::clockSpinMaxWork = 2000; // guest instructions between reads, single-threaded builds
+U32 KSystem::clockSpinMaxGapUs = 20; // microseconds between reads, multi-threaded builds
+bool KSystem::clockSpinCheckCallers = true;
 BString KSystem::showWindowTimestamp;
 U32 KSystem::pageSize = 4096;
 bool KSystem::canJitUse4KPage = false;

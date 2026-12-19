@@ -787,7 +787,11 @@ static U32 syscall_getrusuage(CPU* cpu, U32 eipCount) {
 
 static U32 syscall_gettimeofday(CPU* cpu, U32 eipCount) {	
     SYS_LOG1(SYSCALL_SYSTEM, cpu, "gettimeofday: tv=%X tz=%X", ARG1, ARG2);
-    U32 result = KSystem::gettimeofday(cpu->thread, ARG1, ARG2);
+    U32 result = cpu->thread->clockSpinGate();
+    if (result) {
+        return result;
+    }
+    result = KSystem::gettimeofday(cpu->thread, ARG1, ARG2);
     SYS_LOG(SYSCALL_SYSTEM, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
@@ -1801,14 +1805,22 @@ static U32 syscall_set_tid_address(CPU* cpu, U32 eipCount) {
 
 static U32 syscall_clock_gettime(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SYSTEM, cpu, "clock_gettime: clock_id=%d tp=%X", ARG1, ARG2);
-    U32 result = KSystem::clock_gettime(cpu->thread, ARG1, ARG2);
+    U32 result = cpu->thread->clockSpinGate();
+    if (result) {
+        return result;
+    }
+    result = KSystem::clock_gettime(cpu->thread, ARG1, ARG2);
     SYS_LOG(SYSCALL_SYSTEM, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
 
 static U32 syscall_clock_gettime64(CPU* cpu, U32 eipCount) {
     SYS_LOG1(SYSCALL_SYSTEM, cpu, "clock_gettime64: clock_id=%d tp=%X", ARG1, ARG2);
-    U32 result = KSystem::clock_gettime64(cpu->thread, ARG1, ARG2);
+    U32 result = cpu->thread->clockSpinGate();
+    if (result) {
+        return result;
+    }
+    result = KSystem::clock_gettime64(cpu->thread, ARG1, ARG2);
     SYS_LOG(SYSCALL_SYSTEM, cpu, " result=%d(0x%X)\n", result, result);
     return result;
 }
@@ -2723,6 +2735,10 @@ void ksyscall(CPU* cpu, U32 eipCount) {
         result = -K_ENOSYS;
         kdebug("no syscall for %d", EAX);
     } else {
+        if (EAX != 78 && EAX != 265 && EAX != 403) {
+            // any syscall other than gettimeofday/clock_gettime/clock_gettime64 ends a clock-spin run
+            cpu->thread->clockSpin.count = 0;
+        }
 #ifndef BOXEDWINE_MULTI_THREADED
         U64 startTime = KSystem::getMicroCounter();
 #elif defined(__EMSCRIPTEN__)
