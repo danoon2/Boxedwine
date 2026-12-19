@@ -489,9 +489,8 @@
       "urlParams": {
         "auto": "true",
         "wine-override": "nomono",
-        "registry": "gdi",
-        "resolution": "1024x768",
-        "env": "WINEDLLOVERRIDES=glide2x,glide3x="
+        "registry": "gl",
+        "resolution": "1024x768"
       },
       "description": "Fly an F-16 and take on a combat mission."
     },

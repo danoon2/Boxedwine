@@ -1668,6 +1668,15 @@ Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archiv
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.
 
+Keep the interactive F-16 demo on `registry=gl` with Glide enabled. The
+automation recording uses GDI and explicitly disables Glide for software
+rendering. Copying its raw `-env` argument into the web catalog leaves Glide
+enabled because the browser launcher expects a quoted `"NAME:value"` parameter.
+With GDI, psVoodoo cannot create its Direct3D 9 device and crashes in
+`glide2x.dll` when loading the mission. To check a catalog update, select
+Quick Mission, accept Combat Air Patrol and its briefing, then check the
+runway, F1 cockpit and F2 HUD.
+
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened
 when a manifest is present; an empty manifest selects no demos. Local folders

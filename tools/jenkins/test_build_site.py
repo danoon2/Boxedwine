@@ -529,6 +529,18 @@ class DemoWindowsVersionTests(unittest.TestCase):
 
 
 class PublishedAssetUrlTests(unittest.TestCase):
+    def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
+            create_zip(source / "web-f16-v56-r2.zip", {"home/username/.wine/drive_c/web-f16.bat": b""})
+            demo, = build_site.discover_demos(source)
+            for link in (build_site.demo_launch_url("branch", "1", "st-jit", demo),
+                         build_site.build_demo_launch_url("st-jit", demo)):
+                query = parse_qs(urlsplit(link).query)
+                self.assertEqual(["gl"], query["registry"])
+                self.assertNotIn("glide", " ".join(query.get("env", [])).lower())
+
     def test_published_links_resolve_assets_in_all_modes_and_page_locations(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / 'state.json'
