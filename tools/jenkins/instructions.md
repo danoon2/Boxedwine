@@ -1677,6 +1677,14 @@ With GDI, psVoodoo cannot create its Direct3D 9 device and crashes in
 Quick Mission, accept Combat Air Patrol and its briefing, then check the
 runway, F1 cockpit and F2 HUD.
 
+The F-16 web overlay includes the [automation workaround](#f16-audio-mixer-race)
+that sets Wine's audio driver to an empty string. Keep that workaround in
+automation only. The interactive launch sets `HKCU\Software\Wine\Drivers\Audio`
+to `oss` before running `web-f16.bat` on every launch, including when the
+browser reuses a saved prefix. Set `audioFreq=22050` to match the game's
+DirectSound buffers. Check for menu music and the tower's takeoff clearance.
+The original mixer can still crash intermittently on exit.
+
 Keep `urlParams.audioFreq` at `"22050"` for F-22 Raptor. The default web
 limit of 11025 Hz plays the mission radio voices at half speed. To verify,
 start Quick Mission, accept Tophat and its briefing, and listen for the

@@ -535,14 +535,25 @@ class PublishedAssetUrlTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
             create_zip(source / f"web-{game}-v56-r2.zip", {f"home/username/.wine/drive_c/web-{game}.bat": b""})
             demo, = build_site.discover_demos(source)
-            links = (build_site.demo_launch_url("branch", "1", "st-jit", demo),
-                     build_site.build_demo_launch_url("st-jit", demo))
-            return [parse_qs(urlsplit(link).query) for link in links]
+            for mode, *_ in build_site.DEMO_RUNNER_SPECS:
+                links = (build_site.demo_launch_url("branch", "1", mode, demo),
+                         build_site.build_demo_launch_url(mode, demo))
+                for link in links:
+                    yield parse_qs(urlsplit(link).query)
 
     def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
         for query in self.example_demo_queries("f16"):
             self.assertEqual(["gl"], query["registry"])
             self.assertNotIn("glide", " ".join(query.get("env", [])).lower())
+
+    def test_f16_web_demo_enables_audio_before_launch(self):
+        for query in self.example_demo_queries("f16"):
+            self.assertEqual(["cmd"], query["p"])
+            self.assertEqual(
+                [r'/c reg add "HKCU\Software\Wine\Drivers" /v Audio /t REG_SZ /d oss /f && c:\web-f16.bat'],
+                query["args"],
+            )
+            self.assertEqual(["22050"], query["audioFreq"])
 
     def test_f22_web_demo_uses_22050_hz_for_radio_voices(self):
         for query in self.example_demo_queries("f22"):

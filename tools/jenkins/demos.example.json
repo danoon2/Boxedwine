@@ -483,11 +483,13 @@
     },
     "web-f16-v56-r2.zip": {
       "title": "F-16 Multirole Fighter",
-      "exe": "c:/web-f16.bat",
+      "exe": "cmd",
       "root": "TinyCore15Wine11.0-web.zip",
       "zipParam": "overlay",
       "urlParams": {
+        "args": "/c reg add \"HKCU\\Software\\Wine\\Drivers\" /v Audio /t REG_SZ /d oss /f && c:\\web-f16.bat",
         "auto": "true",
+        "audioFreq": "22050",
         "wine-override": "nomono",
         "registry": "gl",
         "resolution": "1024x768"
