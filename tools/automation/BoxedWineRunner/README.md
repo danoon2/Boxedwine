@@ -30,7 +30,7 @@ F-22 on macOS and Force Commander on Windows ARM64. Each runs the complete
 install and play sequence before the other cases resume. The same attempt
 limit and diagnostics apply.
 
-The current bundle, `automation102.zip`, contains 57 native app recordings plus the
+The current bundle, `automation103.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -128,6 +128,13 @@ are unchanged. Reuse the runner from automation101 when repackaging.
 
 ```text
 python tools/automation/BoxedWineRunner/package_assets.py automation101.zip automation102.zip --runner BoxedWineRunner.jar
+```
+
+Automation103 pins filesystem 67 at `/v2/26R2/` for the Wine OSS audio fix.
+It reuses the runner, recordings and references from automation102.
+
+```text
+python tools/automation/BoxedWineRunner/package_assets.py automation102.zip automation103.zip --runner BoxedWineRunner.jar
 ```
 
 ## Native graphics recordings

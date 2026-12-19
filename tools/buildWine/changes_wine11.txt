@@ -1,3 +1,5 @@
+v67 Dec 19, 2026 Fix half-speed voices in Spherejongg, F-22 Raptor and F-16 Multirole Fighter. Wine now converts audio when the OSS device cannot play the requested sample rate.
+
 v66 Dec 14, 2026 Fix a crash in F-22 Raptor when changing music after a flight. Wine now removes failed MIDI streams from its lookup table before freeing them.
 
 v65 Dec 14, 2026 Fix a hang when skipping the System Shock 2 intro. Wine now cancels pending GStreamer buffer reads before waiting for DirectShow playback threads to stop.

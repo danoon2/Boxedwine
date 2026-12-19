@@ -1,0 +1,22 @@
+From: Boxedwine project
+Subject: [PATCH] wineoss: Reject a substituted format when opening a stream.
+
+setup_oss_device returns S_FALSE when OSS cannot match the requested
+format. This is useful for IsFormatSupported, but FAILED(S_FALSE) is
+false, so stream creation proceeded with the original format even when
+the device was playing at a different rate.
+
+Report AUDCLNT_E_UNSUPPORTED_FORMAT on open so waveOut can retry with
+ACM conversion. This lets Spherejongg play its 22050 Hz startup voices
+at normal speed on a 11025 Hz device.
+
+---
+--- a/dlls/wineoss.drv/oss.c
++++ b/dlls/wineoss.drv/oss.c
+@@ -588,3 +588,6 @@ static NTSTATUS oss_create_stream(void *args)
+     params->result = setup_oss_device(params->share, stream->fd, params->fmt);
++    /* Only format queries can accept a closest match. */
++    if (params->result == S_FALSE)
++        params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
+     if(FAILED(params->result))
+         goto exit;

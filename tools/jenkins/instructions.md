@@ -152,17 +152,17 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation102.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation102.zip` from `/automation` on that
+The current app archive is `automation103.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation103.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths and the
-standalone bundle use filesystem 66 at
+standalone bundle use filesystem 67 at
 `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`. The full and web archives
-and the Wine catalog are also retained under `/v2/66/`. Revision 66 fixes a
-crash when F-22 Raptor changes music after a failed MIDI stream open.
-Automation102 updates the filesystem pin with all recordings and references
+and the Wine catalog are also retained under `/v2/67/`. Revision 67 fixes
+half-speed voices when the OSS device requires a lower sample rate.
+Automation103 updates the filesystem pin with all recordings and references
 unchanged. The 26R2 branch stays pinned to `/v2/26R2/`. Artifacts and
-validation are in `tmp/filesystem-v66-release`.
+validation are in `tmp/filesystem-v67-release`.
 
 Automation101 checks the Pause label in the Steel Soldiers Metal browser
 recording, holds P for two seconds to resume and waits for the gameplay HUD
@@ -1681,14 +1681,15 @@ The F-16 web overlay includes the [automation workaround](#f16-audio-mixer-race)
 that sets Wine's audio driver to an empty string. Keep that workaround in
 automation only. The interactive launch sets `HKCU\Software\Wine\Drivers\Audio`
 to `oss` before running `web-f16.bat` on every launch, including when the
-browser reuses a saved prefix. Set `audioFreq=22050` to match the game's
-DirectSound buffers. Check for menu music and the tower's takeoff clearance.
-The original mixer can still crash intermittently on exit.
+browser reuses a saved prefix. Check for menu music and the tower's takeoff
+clearance. The original mixer can still crash intermittently on exit.
 
-Keep `urlParams.audioFreq` at `"22050"` for F-22 Raptor. The default web
-limit of 11025 Hz plays the mission radio voices at half speed. To verify,
-start Quick Mission, accept Tophat and its briefing, and listen for the
-tower's takeoff clearance. It should take about 1.5 seconds.
+The Jenkins examples use `audioFreq=22050` for F-16 and F-22 for compatibility
+with filesystems through revision 66. Starting with revision 67, Wine converts
+the voices to the default web rate of 11025 Hz. To check F-22 without the
+override, start Quick Mission, accept Tophat and its briefing, then listen
+for the tower's takeoff clearance. It should take about 1.5 seconds.
+Spherejongg's two startup voices should last about 0.61 and 1.08 seconds.
 
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened
