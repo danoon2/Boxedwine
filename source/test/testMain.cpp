@@ -287,6 +287,9 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11ConcurrentInitialization, "Test concurrent X11 initialization", TEST_ENTRY_SERIAL},
     {testDspAudioWriteMath, "Test DSP Audio Write Math"},
     {testFastModeSelectionHelpers, "Test fast mode selection helpers"},
+#ifdef __EMSCRIPTEN__
+    {testBrowserPerformanceCounter, "Test browser performance counter precision", TEST_ENTRY_SERIAL},
+#endif
 #ifndef BOXEDWINE_MULTI_THREADED
     {testSingleThreadSchedulerTimeSlice, "Test single-thread scheduler timed turns", TEST_ENTRY_SERIAL},
     {testSingleThreadSchedulerTimers, "Test single-thread scheduler timer deadlines", TEST_ENTRY_SERIAL},

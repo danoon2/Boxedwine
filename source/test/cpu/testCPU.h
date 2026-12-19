@@ -68,6 +68,7 @@ void testCloneVmCompiledEntryHelpers();
 void testSingleThreadSchedulerTimeSlice();
 void testSingleThreadSchedulerTimers();
 #ifdef __EMSCRIPTEN__
+void testBrowserPerformanceCounter();
 void testBrowserSchedulerFaultRecovery();
 #endif
 void testFail(const char* msg, ...);

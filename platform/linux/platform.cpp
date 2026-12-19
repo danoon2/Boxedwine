@@ -36,6 +36,7 @@
 #include <sys/sysctl.h>
 #endif
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h>
 #include <emscripten/threading.h>
 #endif
 
@@ -119,17 +120,19 @@ void Platform::writeCodeToMemory(void* address, U32 len, WriteCodeCallback callb
 #endif
 }
 
-//#ifdef __EMSCRIPTEN__
-#ifdef __THIS_HANGS__
-// error TypeError: asm.js type error: missing definition of function _testSetjmp
-#include <emscripten.h>
+#ifdef __EMSCRIPTEN__
+// Wine uses the monotonic counter for QueryPerformanceCounter. gettimeofday()
+// in the browser only advances in whole milliseconds.
+static double counterStartMs;
+
 void Platform::startMicroCounter()
-{    
+{
+    counterStartMs = emscripten_get_now();
 }
 
 unsigned long long int Platform::getMicroCounter()
 {
-    return (unsigned long long int)(emscripten_get_now()*1000000.0);
+    return (U64)((emscripten_get_now() - counterStartMs) * 1000.0);
 }
 #else
 long long int CounterStart;
