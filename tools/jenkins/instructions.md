@@ -1697,6 +1697,11 @@ override, start Quick Mission, accept Tophat and its briefing, then listen
 for the tower's takeoff clearance. It should take about 1.5 seconds.
 Spherejongg's two startup voices should last about 0.61 and 1.08 seconds.
 
+Keep `audioFreq=22050` for Motorhead. It writes directly to a 22050 Hz
+DirectSound primary buffer (`DSSCL_WRITEPRIMARY`). With filesystem 67,
+the default 11025 Hz device rejects that format and the race is silent.
+Check the countdown and engine sounds in both the automatic and playable races.
+
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened
 when a manifest is present; an empty manifest selects no demos. Local folders

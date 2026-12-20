@@ -286,7 +286,7 @@
       "root": "TinyCore15Wine11.0-web.zip",
       "zipParam": "overlay",
       "urlParams": {
-        "resolution": "800x600",
+        "resolution": "1024x768",
         "bpp": "32",
         "auto": "true",
         "wine-override": "nomono"
@@ -545,6 +545,7 @@
       "zipParam": "overlay",
       "urlParams": {
         "auto": "true",
+        "audioFreq": "22050",
         "wine-override": "nomono",
         "registry": "gl",
         "resolution": "640x480",

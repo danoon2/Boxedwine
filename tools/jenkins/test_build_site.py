@@ -529,11 +529,13 @@ class DemoWindowsVersionTests(unittest.TestCase):
 
 
 class PublishedAssetUrlTests(unittest.TestCase):
-    def example_demo_queries(self, game):
+    def example_demo_queries(self, game, *, archive=None, launcher=None):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
             shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
-            create_zip(source / f"web-{game}-v56-r2.zip", {f"home/username/.wine/drive_c/web-{game}.bat": b""})
+            archive = archive or f"web-{game}-v56-r2.zip"
+            launcher = launcher or f"web-{game}.bat"
+            create_zip(source / archive, {f"home/username/.wine/drive_c/{launcher}": b""})
             demo, = build_site.discover_demos(source)
             for mode, *_ in build_site.DEMO_RUNNER_SPECS:
                 links = (build_site.demo_launch_url("branch", "1", mode, demo),
@@ -558,6 +560,16 @@ class PublishedAssetUrlTests(unittest.TestCase):
     def test_f22_web_demo_uses_22050_hz_for_radio_voices(self):
         for query in self.example_demo_queries("f22"):
             self.assertEqual(["22050"], query.get("audioFreq"))
+
+    def test_motorhead_web_demo_matches_directsound_primary_buffer_rate(self):
+        for query in self.example_demo_queries("motorhead"):
+            self.assertEqual(["22050"], query.get("audioFreq"))
+
+    def test_tropico_desktop_covers_the_tutorial_mouse_range(self):
+        for query in self.example_demo_queries("tropico", archive="tropico-demo-overlay.zip",
+                                               launcher="tropico-demo.bat"):
+            self.assertEqual(["c:/tropico-demo.bat"], query.get("p"))
+            self.assertEqual(["1024x768"], query.get("resolution"))
 
     def test_published_links_resolve_assets_in_all_modes_and_page_locations(self):
         with tempfile.TemporaryDirectory() as directory:
