@@ -152,17 +152,23 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation103.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation103.zip` from `/automation` on that
+The current app archive is `automation104.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation104.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. Both automation paths and the
 standalone bundle use filesystem 67 at
 `https://boxedwine.org/v2/26R2/TinyCore15Wine11.0.zip`. The full and web archives
 and the Wine catalog are also retained under `/v2/67/`. Revision 67 fixes
 half-speed voices when the OSS device requires a lower sample rate.
-Automation103 updates the filesystem pin with all recordings and references
-unchanged. The 26R2 branch stays pinned to `/v2/26R2/`. Artifacts and
-validation are in `tmp/filesystem-v67-release`.
+Automation104 retains the automation103 filesystem pin. The 26R2 branch stays
+pinned to `/v2/26R2/`. Artifacts and validation are in `tmp/filesystem-v67-release`.
+
+Automation104 extends only Tropico's wait for `completed.png` to 600 seconds.
+The MT interpreter on the Linux M1 can spend more than five minutes copying
+files. The subsequent DirectX and launch dialogs use the default 300 seconds.
+On `linux-aarch64`, 3DMark2001 selects `webgl-asahi`. Its four quality images
+come from the M1's `IQ01I_LastI.bmp` through `IQ04I_LastI.bmp` outputs, using
+the original WebGL recording's rectangles. The native Asahi profile is separate.
 
 Automation101 checks the Pause label in the Steel Soldiers Metal browser
 recording, holds P for two seconds to resume and waits for the gameplay HUD

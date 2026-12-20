@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import zipfile
 
@@ -21,7 +22,8 @@ def member_sha256(archive, name):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def package(source, output, runner, *, recordings=None, references=None, qualification=None):
+def package(source, output, runner, *, recordings=None, references=None, profile_copies=None,
+            qualification=None):
     if output.exists():
         raise ValueError(f'Output already exists: {output}')
     replacements = {'automation/' + path.name: path.read_bytes()
@@ -40,11 +42,29 @@ def package(source, output, runner, *, recordings=None, references=None, qualifi
             if name not in names or not name.startswith('automation/scripts/') or not name.endswith('/script.txt'):
                 raise ValueError(f'Expected an existing recording: {name}')
             replacements[name] = script
+        # A new renderer can share every action and UI checkpoint with an
+        # existing profile. Only its own copies of reference PNGs may change.
+        profile_pattern = re.compile(r'automation/scripts/([a-z0-9-]+)/profiles/[a-z0-9-]+/')
+        cloned = set()
+        for src, dst in (profile_copies or {}).items():
+            old, new = profile_pattern.fullmatch(src), profile_pattern.fullmatch(dst)
+            if (not old or not new or old[1] != new[1]
+                    or src + 'play/script.txt' not in names
+                    or any(n.startswith(dst) for n in names)):
+                raise ValueError(f'Expected a new profile beside {src}: {dst}')
+            for name in names:
+                if name.startswith(src):
+                    target = dst + name[len(src):]
+                    if target in replacements:
+                        raise ValueError(f'Duplicate profile member: {target}')
+                    replacements[target] = original.read(name)
+                    cloned.add(target)
         for name, image in (references or {}).items():
             path = PurePosixPath(name)
             script = str(path.with_name('script.txt'))
             if (name in names or str(path) != name or '..' in path.parts or '\\' in name or
-                    path.suffix != '.png' or script not in (recordings or {})):
+                    path.suffix != '.png' or
+                    not (script in (recordings or {}) or (name in cloned and script in cloned))):
                 raise ValueError(f'Expected a new PNG beside an updated recording: {name}')
             replacements[name] = image
         for entry in original.infolist():
