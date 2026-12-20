@@ -242,6 +242,8 @@ struct NativeHelpView: View {
                     Text("Use Compatibility options during review if the app requires a particular Windows or Wine version. The choice takes effect before the installer or app first opens.")
                     explanation("Add App", "For an app that runs without installation. Choose its program and include its supporting files in the folder or ZIP.")
                     explanation("Run Installer", "For an .exe or .msi setup program. Choose a folder or ZIP when setup needs nearby data files.")
+                    explanation("Install from disc", "Drop ISO or CUE images onto empty space in All Apps, or select them with Choose file. For a multi-disc app, add the images together and put the installation disc first. Install runs autorun when available. Browse disc opens Wine Explorer so you can choose setup yourself.")
+                    Text("Keep the original images in place. For a CUE sheet, grant access to the folder containing its tracks. Backups save the disc list and leave the images on your Mac.")
                     Text("Local installers mount their source folder without copying. Keep it available to run setup again; backups do not include the original setup files. Apps, downloads and extracted ZIP contents are copied into your library. After an installer closes, choose the installed program you want to open. If setup did not finish, open Troubleshooting and use Run Installer Again.")
                 }
                 topic("Add or update a collection", symbol: "folder.badge.plus") {

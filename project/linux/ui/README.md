@@ -272,6 +272,12 @@ frames before closing, and finishes closing before the launch callback runs.
   Linux now applies CPU affinity to the correct native thread. Installers,
   alternate executables, and Wine tools do not receive this default.
 - Installer file, installer folder, portable folder, and file-drop import.
+- Drop one or more ISO or CUE images onto empty library space, or select them
+  under **Add to Library → App or installer → Choose file**. Put the installation
+  disc first. **Install** runs its autorun program and falls back to Wine Explorer.
+  **Browse disc** opens Explorer directly. Use Ctrl+Shift+F12 to switch discs.
+  Images stay in place. Keep CUE tracks beside the sheet or in a subfolder.
+  Backups save the paths, so keep the original media available.
 - Choose an installed program after setup; run another program in the same
   Windows environment, including an external EXE/MSI after folder-access consent.
   Run Another Program includes Wine Configuration, Registry Editor, Command
@@ -356,6 +362,7 @@ python3 ui/tests/launch_ui_smoke.py  # Progress lifecycle, icons, and desktop ac
 python3 ui/tests/launch_card_smoke.py  # Launch/Stop controls and fixed icon positions, light/dark, X11/Wayland
 python3 ui/tests/scroll_smoke.py  # Refresh/search/navigation and selected-card visibility
 python3 ui/tests/source_import_ui_smoke.py  # Inline URL errors, cancellation, and retry
+python3 ui/tests/disc_install_ui_smoke.py  # ISO/CUE drops, picker, review, Install and Browse disc
 python3 ui/tests/pointer_smoke.py  # X11 + libXtst; uses actual pointer clicks
 python3 ui/tests/context_menu_smoke.py  # Right-click/keyboard menus, guards, and storage
 python3 ui/tests/runtime_smoke.py --wine /path/to/TinyCore15Wine11.0.zip

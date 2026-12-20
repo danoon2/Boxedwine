@@ -366,7 +366,21 @@ struct LibraryRepository: Sendable {
         var app = LibraryApp(name: program.name)
         if program == .notepad { app.isNotepad = true }
         else { app.builtInProgram = program }
-        _ = try beginOperation(kind: .folder, name: app.name, id: app.id)
+        return try createAppRoot(app, wine: wine, control: control)
+    }
+
+    func importDiscs(_ paths: [String], bookmarks: [String: Data], name: String, windowsVersion: WindowsVersion = .wineDefault,
+                     wine: WineImportSelection, control: ImportControl = ImportControl()) throws -> LibraryApp {
+        var app = LibraryApp(name: name, installFromDisc: true, cdromImages: paths, cdromBookmarks: bookmarks)
+        app.chooseWindowsVersion(windowsVersion)
+        try control.checkCancellation()
+        try CdromImages.validateImport(app)
+        return try createAppRoot(app, wine: wine, control: control)
+    }
+
+    private func createAppRoot(_ app: LibraryApp, wine: WineImportSelection, control: ImportControl) throws -> LibraryApp {
+        var app = app
+        _ = try beginOperation(kind: app.hasInstaller ? .installer : .folder, name: app.name, id: app.id)
         do {
             try prepare(app)
             try saveImportWine(wine, for: &app, control: control)
@@ -585,6 +599,7 @@ struct LaunchRequest: Sendable {
     let repository: LibraryRepository
     let wineZip: URL
     var installing = false
+    var browseDisc = false
     /// A one-time Windows utility launch; never written into the library entry.
     var alternateExecutable: String?
     var externalProgram: ExternalProgram?
@@ -592,6 +607,7 @@ struct LaunchRequest: Sendable {
 
     func arguments() throws -> [String] {
         guard !app.needsWineConfiguration(installing: installing) else { throw WindowsCompatibilityError.pending }
+        guard !browseDisc || (installing && app.installFromDisc == true) else { throw LibraryError.invalidInstaller }
         guard [installing, alternateExecutable != nil, externalProgram != nil, tool != nil].filter({ $0 }).count <= 1 else { throw LibraryError.invalidPath }
         if let externalProgram {
             guard !installing, alternateExecutable == nil else { throw LibraryError.invalidPath }
@@ -608,10 +624,12 @@ struct LaunchRequest: Sendable {
                       "-title", tool.map { $0.title + " · " + app.name } ?? app.name, "-resolution", resolution]
         if app.fullScreen { result.append("-fullscreenAspect") }
         result += ["-shared_folder", try SharedFiles.directory(repository, app: app).path]
-        result += try CdromImages.launchArguments(app.cdromImages ?? [], root: repository.root(for: app))
+        let discs = try CdromImages.launchArguments(app.cdromImages ?? [], root: repository.root(for: app))
+        result += discs
         if let tool { return result + overrides + ["-w", "/home/username", "/bin/wine"] + tool.arguments }
         if installing, app.installFromDisc == true {
-            guard !(app.cdromImages ?? []).isEmpty else { throw CdromImageError.invalid }
+            guard let drive = discs.last else { throw CdromImageError.invalid }
+            if browseDisc { return result + overrides + ["/bin/wine", "explorer", drive + ":\\"] }
             return result + overrides + ["-cdromInstall"]
         }
         if let program = app.wineProgram, !installing && alternateExecutable == nil && externalProgram == nil { return result + overrides + ["/bin/wine", program.command] + app.arguments }

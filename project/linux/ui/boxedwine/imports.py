@@ -15,6 +15,7 @@ import time
 import struct
 import uuid
 import xml.etree.ElementTree as ET
+from .cdrom import is_image, prepare_images
 from .files import MAX_APP_PACKAGE_BYTES, Work, atomic_json, beneath, extract_zip, no_links, read_json, walk
 from .packages import NoRedirect
 
@@ -140,7 +141,15 @@ class PreparedSource:
         self.directory = Path(self.temporary.name).resolve()
         try:
             work.check()
-            if remote:
+            self.disc_images = []
+            multiple = isinstance(source, (list, tuple))
+            if multiple or (not remote and is_image(source) and not Path(source).is_dir()):
+                if remote or collection or (multiple and not all(map(is_image, source))):
+                    raise ValueError('Choose one app or the ISO and CUE images for one app.')
+                self.disc_images = prepare_images(source, work)
+                self.original = self.disc_images[0]
+                self.source = Path(self.original)
+            elif remote:
                 if not valid_url(source):
                     raise ValueError('Use a complete HTTP or HTTPS file link.')
                 filename = Path(urllib.parse.unquote(urllib.parse.urlsplit(source).path)).name
@@ -159,7 +168,7 @@ class PreparedSource:
                 extract_zip(self.source, target, work)
                 self.source = target
             self.programs = []
-            if self.collection is None:
+            if self.collection is None and not self.disc_images:
                 if self.source.is_dir():
                     for path in walk(self.source):
                         work.check()
@@ -170,7 +179,7 @@ class PreparedSource:
                 elif self.source.suffix.lower() in ('.exe', '.msi'):
                     self.programs = [self.source.name]
                 if not self.programs:
-                    raise ValueError('No Windows program was found. Choose an app folder, ZIP, EXE, or MSI.')
+                    raise ValueError('No Windows program was found. Choose an app folder, ZIP, EXE, MSI, ISO, or CUE.')
             work.check()
             self.programs.sort(key=lambda p: (bool(re.match(r'(unins|unwise|update|crash)', Path(p).stem, re.I)), p.lower()))
         except BaseException:

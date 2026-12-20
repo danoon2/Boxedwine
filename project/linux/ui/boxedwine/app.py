@@ -21,7 +21,7 @@ except (ImportError, ValueError) as error:
                      'Debian/Ubuntu/Mint: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1\n' + str(error))
 
 from . import demos, dialogs, desktop
-from .cdrom import has_installer
+from .cdrom import has_installer, is_image
 from .imports import CollectionStore, CollectionIcons, valid_url
 from .files import Work, Cancelled, beneath, no_links, storage_size
 from .library import Library, DRIVE_C, WINDOWS, built_in, now, preference
@@ -275,7 +275,8 @@ class Window(Adw.ApplicationWindow):
         self.add_breakpoint(narrow)
         self.navigation.connect('notify::collapsed', lambda *_: idle(self.restore_navigation_focus))
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
-        drop.set_gtypes([Gio.File, Gdk.FileList])
+        # Prefer the whole selection when the file manager offers both formats.
+        drop.set_gtypes([Gdk.FileList, Gio.File])
         drop.connect('drop', dialogs.guarded(self, self.drop_file)); self.add_controller(drop)
         actions = {'add': lambda: dialogs.add_app(self), 'settings': lambda: dialogs.settings(self), 'restore-backup': self.restore_backup,
                    'search': lambda: self.search.grab_focus(), 'help': self.show_help, 'shortcuts': self.show_shortcuts, 'about': self.about,
@@ -966,7 +967,7 @@ class Window(Adw.ApplicationWindow):
         else:
             self.choose_program(app)
 
-    def launch(self, app, installing=False, alternate=None, external=None, tool=None):
+    def launch(self, app, installing=False, alternate=None, external=None, tool=None, browse_disc=False):
         if not self.can_modify(app):
             return
         # Read fresh metadata after settings or an installer changed the app.
@@ -981,7 +982,7 @@ class Window(Adw.ApplicationWindow):
                 raise ValueError('This app’s saved Wine version differs from its package. Its files were kept.')
             prepared = refresh_configuration(self.emulator, self.library, app, wine, work) if app.get('wineConfigurationRefreshPending') else app
             prepared = apply_configuration(self.emulator, self.library, prepared, wine, work, installing=installing)
-            arguments = build_arguments(self.library, prepared, wine, installing, alternate, external, tool)
+            arguments = build_arguments(self.library, prepared, wine, installing, alternate, external, tool, browse_disc=browse_disc)
             return prepared, wine, arguments
         def ready(result):
             prepared, wine, arguments = result
@@ -1113,7 +1114,7 @@ class Window(Adw.ApplicationWindow):
                     if self.can_modify(app):
                         self.launch(app, external=no_links(path))
                 dialogs.choose_file(self, 'Run a program from Shared Files', selected,
-                                    patterns=['*.exe', '*.EXE', '*.msi', '*.MSI'], initial=directory)
+                                    suffixes=['exe', 'msi'], initial=directory)
         dialog.connect('response', dialogs.guarded(self, response))
         dialog.present(self)
 
@@ -1127,16 +1128,19 @@ class Window(Adw.ApplicationWindow):
         dialogs.confirm(self, 'Run External Program?', 'This program will run in ' + app['name'] + '’s Windows environment. It can read and change files in this host folder:\n\n' + str(path.parent),
                         'Run Program', lambda: self.launch(app, external=path))
 
-    def with_wine(self, callback):
+    def with_wine(self, callback, release=None):
         if not self.can_modify():
             return
-        release = self.resources.wines()[0]
-        ref = release['reference']
+        selected = release or self.resources.wines()[0]
+        ref = selected['reference']
         if self.library.package_path(ref).is_file():
-            self.perform('Checking Windows support', lambda work: ensure_current_wine(self.library, self.resources, work), callback)
+            if release:
+                self.setup_wine(release, callback)
+            else:
+                self.perform('Checking Windows support', lambda work: ensure_current_wine(self.library, self.resources, work), callback)
             return
         dialogs.confirm(self, 'Set Up Windows Support', f"Download Wine {ref['wineVersion']} ({ref['bytes'] / 1024**2:.0f} MB) from boxedwine.org? It will be shared by your apps.",
-                        'Download', lambda: self.setup_wine(release, callback))
+                        'Download', lambda: self.setup_wine(selected, callback))
 
     def setup_wine(self, release, callback=None):
         if not self.can_modify():
@@ -1167,10 +1171,10 @@ class Window(Adw.ApplicationWindow):
         self.with_wine(lambda wine: self.perform('Adding Windows app', lambda work: self.library.add_builtin(program, wine, work),
                                                 lambda app: (self.reveal_app(app), self.launch(app))))
 
-    def app_added(self, app):
+    def app_added(self, app, browse_disc=False):
         self.reveal_app(app)
         if has_installer(app):
-            self.launch(app, installing=True)
+            self.launch(app, installing=True, browse_disc=browse_disc)
         elif not app.get('executable') and not built_in(app):
             self.choose_program(app)
         else:
@@ -1341,16 +1345,17 @@ class Window(Adw.ApplicationWindow):
         self.open_uri(path.as_uri())
 
     def drop_file(self, _, file, x, y):
-        if isinstance(file, Gdk.FileList):
-            files = file.get_files()
-            if len(files) != 1:
-                self.toast('Add one app or backup at a time')
-                return False
-            file = files[0]
-        path = file.get_path()
-        if not path or not self.can_modify():
+        files = file.get_files() if isinstance(file, Gdk.FileList) else [file]
+        paths = [item.get_path() for item in files]
+        if not paths or not all(paths) or not self.can_modify():
             return False
-        path = no_links(path)
+        if len(paths) > 1:
+            if not all(map(is_image, paths)):
+                self.toast('Drop one app, one backup, or the ISO and CUE images for one app')
+                return False
+            dialogs.add_app(self, paths)
+            return True
+        path = no_links(paths[0])
         if path.is_dir() and path.name.endswith('.boxedwinebackup'):
             self.restore_backup(path)
         else:
@@ -1360,6 +1365,7 @@ class Window(Adw.ApplicationWindow):
     def show_help(self):
         dialogs.text_dialog(self, 'Boxedwine Help',
             'Add a Windows app\n\nChoose Add to Library → App or installer, then a file, folder, or direct download URL. ZIP files are unpacked for review. Choose Add App for a ready-to-run program, or Run Installer for setup. Local installers mount their source folder without copying; keep it available to run setup again. Apps, downloads and extracted ZIP contents are copied into the library. Compatibility options are available during review. Nothing runs until you confirm. You can also drop a source onto this window.\n\n'
+            'Install from disc\n\nDrop ISO or CUE images onto empty library space or select them through Add to Library → App or installer → Choose file. Put the installation disc first. Install runs its autorun program or opens Wine Explorer. Browse disc opens Explorer directly. Keep the images and CUE track files in place. Backups save the disc list without copying the images.\n\n'
             'Add or update a collection\n\nChoose Add to Library → Collection, then a JSON file or URL. Review the destination and new, updated, and unchanged counts. Reimporting into the same folder matches stable app IDs without duplicates. Collections remain available after relaunch. URL imports remember their sources: use Refresh to check for changes, then Apply Changes. Local files can be reimported. Delete a custom collection or Reset Demos to restore the defaults; installed apps and saves are kept.\n\n'
             'Shared Files and patches\n\nDrop files or folders onto an installed app’s card to copy them into its Shared Files drive, Y:. Use Shared Files → Show Folder to access the same files from your computer. Copies appear while the app is running. When it is stopped, Shared Files → Run launches a patch EXE or MSI in that app’s environment. Duplicate names get a numbered copy. Drop onto empty library space to add a new app.\n\n'
             'Each app has its own Windows environment\n\nSaved files stay with that app. Use Run Another Program to launch a configuration utility in the same environment. An external program gets access to its containing host folder after confirmation.\n\n'

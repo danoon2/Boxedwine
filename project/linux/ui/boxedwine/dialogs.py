@@ -101,27 +101,27 @@ def text_editor(parent, title, text, description):
     return editor, value
 
 
-def choose_file(owner, title, callback, folder=False, save=False, name=None, patterns=None, initial=None):
+def choose_file(owner, title, callback, folder=False, save=False, name=None, suffixes=None, initial=None, multiple=False):
     chooser = Gtk.FileDialog(title=title, modal=True)
     if initial is not None:
         chooser.set_initial_folder(Gio.File.new_for_path(str(initial)))
     if name:
         chooser.set_initial_name(name)
-    if patterns:
+    if suffixes:
         filters = Gio.ListStore.new(Gtk.FileFilter)
         file_filter = Gtk.FileFilter(name=title)
-        for pattern in patterns:
-            file_filter.add_pattern(pattern)
+        for suffix in suffixes:
+            file_filter.add_suffix(suffix)
         filters.append(file_filter)
         chooser.set_filters(filters)
-    method = 'select_folder' if folder else 'save' if save else 'open'
+    method = 'select_folder' if folder else 'save' if save else 'open_multiple' if multiple else 'open'
     def finished(dialog, result):
         try:
-            file = getattr(dialog, method + '_finish')(result)
-            path = file.get_path()
-            if not path:
+            selected = getattr(dialog, method + '_finish')(result)
+            paths = [file.get_path() for file in selected] if multiple else [selected.get_path()]
+            if not paths or not all(paths):
                 raise ValueError('Choose a local file or folder.')
-            callback(Path(path))
+            callback(Path(paths[0]) if len(paths) == 1 else [Path(path) for path in paths])
         except GLib.Error as error:
             if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
                 owner.error(error)
@@ -192,7 +192,7 @@ def program_picker(owner, app, callback, title='Choose Program', external=False)
         if external:
             def pick_external():
                 dialog.close()
-                choose_file(owner, 'Run a Windows Program', lambda path: owner.run_external(app, path), patterns=['*.exe', '*.EXE', '*.msi', '*.MSI'])
+                choose_file(owner, 'Run a Windows Program', lambda path: owner.run_external(app, path), suffixes=['exe', 'msi'])
             content.append(button(owner, 'Choose External Program…', pick_external))
         toolbar.set_content(content); dialog.set_child(toolbar); dialog.present(owner)
     owner.perform('Finding programs', lambda work: owner.library.programs(app), show)
@@ -250,8 +250,9 @@ def add_app(owner, source=None):
                 return
             show_error(); section.set_sensitive(False); sources.set_can_close(False)
             owner.perform('Checking source', lambda work: PreparedSource(path, work, remote, purpose == 'collection'), prepared, failed=failed)
-        action_row(owner, section, 'Choose file', 'Collection JSON' if purpose == 'collection' else 'ZIP, EXE, or MSI', 'Choose…',
-                   lambda: choose_file(owner, 'Choose File', picked, patterns=['*.json'] if purpose == 'collection' else ['*.zip', '*.exe', '*.msi', '*.json', '*.ZIP', '*.EXE', '*.MSI']))
+        suffixes = ['json'] if purpose == 'collection' else ['zip', 'exe', 'msi', 'json', 'iso', 'cue']
+        action_row(owner, section, 'Choose file', 'Collection JSON' if purpose == 'collection' else 'ZIP, EXE, MSI, ISO, or CUE', 'Choose…',
+                   lambda: choose_file(owner, 'Choose File', picked, suffixes=suffixes, multiple=purpose != 'collection'))
         if purpose != 'collection':
             action_row(owner, section, 'Choose folder', 'An app or setup with supporting files', 'Choose…', lambda: choose_file(owner, 'Choose Folder', picked, folder=True))
         link = Adw.EntryRow(title='File download URL'); section.add(link)
@@ -273,7 +274,68 @@ def add_app(owner, source=None):
     return dialog
 
 
+def review_disc(owner, suggested_name, images):
+    from .app_settings import CdromEditor
+    dialog = Adw.Dialog(title='Install from disc', content_width=620, content_height=650)
+    toolbar = Adw.ToolbarView()
+    toolbar.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
+    content = Adw.PreferencesPage()
+    toolbar.set_content(content)
+    section = group(content, '', 'Install runs the first disc’s autorun program. If none is available, the disc opens in Wine Explorer.')
+    name = Adw.EntryRow(title='App name', text=suggested_name)
+    section.add(name)
+    discs = CdromEditor(owner, images)
+    group(content, 'CD-ROM images', 'Images stay in place. Keep CUE sheets and tracks together.').add(discs)
+    options = Adw.ExpanderRow(title='Compatibility options')
+    group(content, '').add(options)
+    releases = owner.resources.wines()
+    if not releases:
+        raise ValueError('The release Wine list is unavailable.')
+    if len(releases) > 1:
+        versions = Gtk.StringList.new([r['reference']['wineVersion'] for r in releases])
+        wine = Adw.ComboRow(title='Wine version', model=versions)
+        current = owner.library.default_wine()
+        wine.set_selected(next((i for i, r in enumerate(releases) if r['reference'] == current), 0))
+        options.add_row(wine)
+    windows = Adw.ComboRow(title='Windows version', model=Gtk.StringList.new(list(WINDOWS.values())))
+    options.add_row(windows)
+
+    def start(browse):
+        footer.set_sensitive(False)
+        title = name.get_text().strip()
+        paths = list(discs.images)
+        version = list(WINDOWS)[windows.get_selected()]
+        release = releases[wine.get_selected() if len(releases) > 1 else 0]
+        def add(reference):
+            owner.perform('Adding ' + title, lambda work: owner.library.import_app(paths, 'disc', reference, work, version, name=title),
+                          lambda app: owner.app_added(app, browse_disc=browse))
+        dialog.connect('closed', guarded(owner, lambda *_: owner.with_wine(add, release)))
+        dialog.close()
+
+    footer = Gtk.Box(spacing=8, margin_top=12, margin_bottom=12, margin_start=18, margin_end=18)
+    footer.append(button(owner, 'Cancel', dialog.close))
+    footer.append(Gtk.Box(hexpand=True))
+    browse = button(owner, 'Browse disc', lambda: start(True))
+    install = button(owner, 'Install', lambda: start(False), 'suggested-action')
+    footer.append(browse); footer.append(install)
+    toolbar.add_bottom_bar(footer)
+    dialog.set_child(toolbar)
+    def update(*_):
+        enabled = bool(discs.images) and 0 < len(name.get_text().strip()) <= 1024
+        install.set_sensitive(enabled); browse.set_sensitive(enabled)
+    name.connect('notify::text', update)
+    discs.empty.connect('notify::visible', update)
+    update()
+    dialog.present(owner)
+    return dialog
+
+
 def review_import(owner, prepared):
+    if prepared.disc_images:
+        try:
+            return review_disc(owner, prepared.name, prepared.disc_images)
+        finally:
+            prepared.close()  # The review only needs paths to external files.
     dialog = Adw.PreferencesDialog(title='Review Collection' if prepared.collection else 'Review App', content_width=610, content_height=600)
     section = group(page(dialog, 'Review', 'document-open-symbolic'), 'Review before adding', prepared.original)
     retained = {'value': False}
@@ -382,7 +444,7 @@ def settings(owner):
         action_row(owner, support, 'Wine ' + ref['wineVersion'], f"Filesystem {ref['filesystemVersion']} · {ref['bytes'] / 1024**2:.0f} MB · SHA-256 verified",
                    'Check Again' if owner.library.package_path(ref).is_file() else 'Set Up', lambda r=release: (dialog.close(), owner.setup_wine(r)))
     action_row(owner, support, 'Use a downloaded package', 'Import the matching release ZIP for offline setup.', 'Choose ZIP…',
-               lambda: choose_file(owner, 'Choose Wine Package', lambda p: (dialog.close(), owner.import_wine(p)), patterns=['*.zip']))
+               lambda: choose_file(owner, 'Choose Wine Package', lambda p: (dialog.close(), owner.import_wine(p)), suffixes=['zip']))
     dialog.present(owner)
     return dialog
 

@@ -146,12 +146,15 @@ WINE_TOOLS = {
 }
 
 
-def build_arguments(library, app, wine, installing=False, alternate=None, external=None, tool=None):
+def build_arguments(library, app, wine, installing=False, alternate=None, external=None, tool=None, browse_disc=False):
     library.validate_app(app)
     if needs_windows_configuration(app, installing) or any(app.get(f + 'Pending') for f in ('wineRenderer', 'openGLBackend')):
         raise ValueError('Wine settings must be prepared before launching this app.')
     if sum((installing, alternate is not None, external is not None, tool is not None)) > 1:
         raise ValueError('Choose one launch mode.')
+    disc_install = installing and app.get('installFromDisc')
+    if browse_disc and not disc_install:
+        raise ValueError('Choose a disc installation to browse.')
     if tool is not None and tool not in WINE_TOOLS:
         raise ValueError('Unknown Wine tool.')
     size = (app.get('demoSettings') or {}).get('installResolution', '1024x768') if installing else app.get('resolution', '1024x768')
@@ -160,11 +163,15 @@ def build_arguments(library, app, wine, installing=False, alternate=None, extern
     result += ['-shared_folder', str(shared_directory(library, app))]
     if app.get('fullScreen'):
         result.append('-fullscreenAspect')
-    result += launch_options(app.get('cdromImages') or [], library.root(app))
+    discs = launch_options(app.get('cdromImages') or [], library.root(app), installing=disc_install)
+    result += discs
     extra = overrides(app.get('boxedwineArguments') or [])
-    if installing and app.get('installFromDisc'):
-        if not app.get('cdromImages'):
+    if disc_install:
+        if not discs:
             raise ValueError('Add an installation disc in App Settings → General.')
+        if browse_disc:
+            # All -cdrom entries share the same drive letter.
+            return result + extra + ['/bin/wine', 'explorer', discs[-1] + ':\\']
         return result + extra + ['-cdromInstall']
     if tool is not None:
         return result + extra + ['-w', '/home/username', '/bin/wine', *WINE_TOOLS[tool][2]]

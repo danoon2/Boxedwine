@@ -9,6 +9,21 @@ struct CdromImagesEditor: View {
     @State private var problem: String?
     private var paths: [String] { app.cdromImages ?? [] }
 
+    static func select(_ urls: [URL]) throws -> (paths: [String], bookmarks: [String: Data]) {
+        try CdromImages.select(urls) { parent in
+            let folder = NSOpenPanel()
+            folder.title = "Allow Access to Disc Tracks"
+            folder.message = "Choose “\(parent.lastPathComponent)” so Boxedwine can read the CUE sheet and its track files."
+            folder.prompt = "Use Folder"
+            folder.canChooseFiles = false
+            folder.canChooseDirectories = true
+            folder.canCreateDirectories = false
+            folder.directoryURL = parent
+            guard folder.runModal() == .OK, let selected = folder.url else { throw CancellationError() }
+            return selected
+        }
+    }
+
     private func chooseImages(replacing index: Int? = nil) {
         let panel = NSOpenPanel()
         panel.title = "Choose CD-ROM Images"
@@ -18,36 +33,22 @@ struct CdromImagesEditor: View {
         panel.allowsMultipleSelection = index == nil
         guard panel.runModal() == .OK else { return }
         do {
+            let selected = try Self.select(panel.urls)
             var updated = paths
             var bookmarks = app.cdromBookmarks ?? [:]
-            for url in panel.urls {
-                var granted = url
-                // A CUE sheet refers to sibling track files. PowerBox must grant
-                // their folder explicitly; selecting the sheet alone is insufficient.
-                if url.pathExtension.lowercased() == "cue" {
-                    let folder = NSOpenPanel()
-                    folder.title = "Allow Access to Disc Tracks"
-                    folder.message = "Choose the folder containing this CUE image and its track files."
-                    folder.prompt = "Use Folder"
-                    folder.canChooseFiles = false
-                    folder.canChooseDirectories = true
-                    folder.directoryURL = url.deletingLastPathComponent()
-                    guard folder.runModal() == .OK, let selected = folder.url else { return }
-                    guard selected.standardizedFileURL == url.deletingLastPathComponent().standardizedFileURL
-                    else { throw CdromImageError.unavailable(url.path) }
-                    granted = selected
-                }
-                bookmarks[url.path] = try CdromImages.bookmark(for: granted)
+            bookmarks.merge(selected.bookmarks) { _, new in new }
+            for path in selected.paths {
                 if let index {
                     updated.remove(at: index)
-                    if !updated.contains(url.path) { updated.insert(url.path, at: min(index, updated.count)) }
-                } else if !updated.contains(url.path) { updated.append(url.path) }
+                    if !updated.contains(path) { updated.insert(path, at: min(index, updated.count)) }
+                } else if !updated.contains(path) { updated.append(path) }
             }
             try CdromImages.validate(updated)
             app.cdromImages = updated.isEmpty ? nil : updated
             app.cdromBookmarks = bookmarks.filter { updated.contains($0.key) }
             problem = nil
-        } catch { problem = error.localizedDescription }
+        } catch is CancellationError { }
+        catch { problem = error.localizedDescription }
     }
 
     private func remove(_ index: Int) {
@@ -119,6 +120,65 @@ struct CdromImagesEditor: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
         }
+    }
+}
+
+struct DiscInstallView: View {
+    @ObservedObject var store: LibraryStore
+    @State var app: LibraryApp
+    @State private var windowsVersion = WindowsVersion.wineDefault
+    @State private var wineID: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var wine: CatalogWine? { store.wineVersions.first { $0.id == wineID } }
+    private var canInstall: Bool {
+        #if BOXEDWINE_APP_STORE
+        guard let wine, store.wineDownloadStatus(wine) == .available else { return false }
+        #endif
+        return store.canEdit && !store.importing && store.canSelectWine(wineID) &&
+            app.cdromImages?.isEmpty == false && !app.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func install(browse: Bool) {
+        guard let wine else { return }
+        store.importDiscs(app, windows: windowsVersion, wine: wine, browse: browse)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Install from disc").font(.title2.weight(.semibold))
+            Text("Install runs the first disc’s autorun program. If none is available, the disc opens in Wine Explorer.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            LabeledContent("App name") { TextField("App name", text: $app.name).labelsHidden() }
+            ScrollView {
+                CdromImagesEditor(app: $app).padding(2)
+                Text("Images stay in their current location. Keep CUE sheets and their track files together.")
+                    .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                DisclosureGroup("Compatibility options") {
+                    CatalogWinePicker(store: store, selectedID: $wineID)
+                    WindowsVersionPicker(selection: $windowsVersion)
+                }.padding(.top, 8)
+            }
+            if let wine, store.wineDownloadStatus(wine) == .required {
+                #if BOXEDWINE_APP_STORE
+                Text(WineCatalogError.downloadsUnavailable.localizedDescription).foregroundStyle(.red).font(.callout)
+                #else
+                Text(WineDownloadStatus.required.message(for: wine)).foregroundStyle(.secondary).font(.callout)
+                #endif
+            } else if let problem = store.wineCatalogProblem {
+                Text(problem).foregroundStyle(.red).font(.callout)
+            }
+            Divider()
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Browse disc") { install(browse: true) }.disabled(!canInstall)
+                Button("Install") { install(browse: false) }.keyboardShortcut(.defaultAction).disabled(!canInstall)
+            }
+        }
+        .padding(26).frame(width: 580, height: 510)
+        .onAppear { wineID = store.defaultCatalogWine?.id }
     }
 }
 

@@ -38,7 +38,7 @@ struct ImportWineTests {
         }
     }
 
-    @Test(arguments: [0, 1, 2]) func allSourcesPinWineBeforeWindowsConfigurationAndLaunch(kind: Int) throws {
+    @Test(arguments: [0, 1, 2, 3]) func allSourcesPinWineBeforeWindowsConfigurationAndLaunch(kind: Int) throws {
         let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
         let original = try Data(contentsOf: f.wine)
         let wine = WineImportSelection(package: try RuntimePackage.validate(f.wine))
@@ -46,7 +46,12 @@ struct ImportWineTests {
         switch kind {
         case 0: app = try f.repository.importFolder(f.source, name: "Portable", windowsVersion: .win98, wine: wine)
         case 1: app = try f.repository.importInstaller(f.installer, name: "Setup", windowsVersion: .win98, wine: wine)
-        default: app = try f.repository.importInstallerFolder(f.source, installer: f.installer, name: "Media", windowsVersion: .win98, wine: wine)
+        case 2: app = try f.repository.importInstallerFolder(f.source, installer: f.installer, name: "Media", windowsVersion: .win98, wine: wine)
+        default:
+            let disc = f.source.appendingPathComponent("Setup.iso")
+            try Data("image".utf8).write(to: disc)
+            let images = try CdromImages.select([disc]) { _ in throw CancellationError() }
+            app = try f.repository.importDiscs(images.paths, bookmarks: images.bookmarks, name: "CD", windowsVersion: .win98, wine: wine)
         }
         #expect(app.savedWineVersion == "10.0" && app.windowsVersionPending == true)
         let saved = try f.repository.savedRuntimeURL(for: app)
@@ -63,6 +68,7 @@ struct ImportWineTests {
         let args = try LaunchRequest(app: ready, repository: reopened, wineZip: saved, installing: kind != 0).arguments()
         let index = try #require(args.firstIndex(of: "-zip"))
         #expect(args[index + 1] == saved.path)
+        if kind == 3 { #expect(args.last == "-cdromInstall") }
         #expect(try reopened.load() == [ready])
     }
 
