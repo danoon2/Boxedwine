@@ -290,6 +290,27 @@ void testInitialStackLinearAlignment() {
     memory->unmap(mappingStart, MAX_STACK_SIZE);
 }
 
+void testMmapHintPastGuestEnd() {
+    const U32 savedVersion = KSystem::wineMajorVersion;
+    for (U32 version : {0u, 11u}) {
+        KSystem::wineMajorVersion = version;
+        ScopedTestProcess guest;
+        constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE;
+        constexpr U32 hint = 0xfffff000u;
+        constexpr U32 len = 2 * K_PAGE_SIZE;
+        const U32 addr = guest.memory->mmap(guest.thread, hint, len, K_PROT_READ, flags, -1, 0);
+        if (addr >= (U32)-4095 || addr == hint || !guest.memory->canRead(addr, len)) {
+            testFail("wine=%u mmap returned %08x for a non-fixed hint past the guest end", version, addr);
+        }
+        for (U32 fixed : {K_MAP_FIXED, K_MAP_FIXED_NOREPLACE}) {
+            if (guest.memory->mmap(guest.thread, hint, len, K_PROT_READ, flags | fixed, -1, 0) != (U32)-K_EINVAL) {
+                testFail("mmap accepted an overflowing fixed range with flags %x", fixed);
+            }
+        }
+    }
+    KSystem::wineMajorVersion = savedVersion;
+}
+
 void testMremapHighAreaExhausted() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

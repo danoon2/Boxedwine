@@ -645,7 +645,9 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
     const bool fixedReplacement = (flags & K_MAP_FIXED) && !(flags & K_MAP_FIXED_NOREPLACE);
     std::vector<MappedFilePtr> replacementRetirements;
 
-    if (0xFFFFFFFF - addr < len || len == 0) {
+    // A non-fixed hint need not fit. Only a fixed mapping has to use addr.
+    const bool fixed = (flags & (K_MAP_FIXED | K_MAP_FIXED_NOREPLACE)) != 0;
+    if (!len || (fixed && 0xFFFFFFFF - addr < len)) {
         return -K_EINVAL;
     }
     if ((shared && priv) || (!shared && !priv)) {
@@ -760,7 +762,7 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
         }
 
         bool reservedAddress = false;
-        if (flags & (K_MAP_FIXED | K_MAP_FIXED_NOREPLACE)) {
+        if (fixed) {
             if (addr & (K_PAGE_SIZE - 1)) {
                 klog_fmt("tried to call mmap with invalid address: %X", addr);
                 return -K_EINVAL;
