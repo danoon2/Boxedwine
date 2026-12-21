@@ -128,7 +128,8 @@ def build_package(stage, destination, architecture, version):
         shutil.copy2(stage / 'ui/resources/org.boxedwine.Boxedwine.png', icons)
         docs = root / 'usr/share/doc/boxedwine'
         write_documentation(docs, version)
-        shutil.copy2(stage / 'README.md', docs / 'README.md')
+        # The staged README describes launching from an extracted portable ZIP.
+        shutil.copy2(LINUX / 'ui/README.md', docs / 'README.md')
         # Normalize permissions instead of inheriting a CI worker's umask.
         files = sorted(p for p in root.rglob('*') if not p.is_symlink() and p.is_file())
         for path in root.rglob('*'):
