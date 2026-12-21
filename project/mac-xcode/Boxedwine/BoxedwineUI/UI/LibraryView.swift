@@ -55,7 +55,7 @@ struct LibraryView: View {
         VStack(spacing: 15) {
             Image(systemName: "macwindow.on.rectangle").font(.system(size: 42)).foregroundStyle(.secondary)
             Text(store.query.isEmpty ? "Bring your favorite app along." : "No matching apps").font(.title3.weight(.medium))
-            Text(store.query.isEmpty ? "Drop a Windows installer or app folder here." : "Try a different name.")
+            Text(store.query.isEmpty ? "Drop a Windows installer, app folder, or disc image (ISO or CUE) here." : "Try a different name.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             Button("Add to Library…") { store.showAddApp = true }.buttonStyle(.borderedProminent)
                 .disabled(!store.canEdit || store.importing)
@@ -251,7 +251,10 @@ struct LibraryView: View {
         .focusedSceneValue(\.nativeLibraryActions, menuActions)
         .toolbar { ToolbarItem { Button { store.showAddApp = true } label: { Label("Add to Library", systemImage: "plus") }
             .disabled(!store.canEdit || store.importing) } }
-        .sheet(isPresented: $store.showAddApp, onDismiss: store.addAppSheetDismissed) { AddAppView(store: store) }
+        .sheet(isPresented: $store.showAddApp, onDismiss: store.addAppSheetDismissed) {
+            if let disc = store.discSource { DiscInstallView(store: store, app: disc) }
+            else { AddAppView(store: store) }
+        }
         #if !BOXEDWINE_APP_STORE
         .sheet(item: $store.builtInWineDownload, onDismiss: store.presentNextProgramChoice) { download in
             BuiltInDownloadView(store: store, download: download)
@@ -572,7 +575,7 @@ struct AddAppView: View {
             } else {
                 Text(purpose == "collection" ? "A collection is a list of apps you can browse; apps are downloaded only when you choose to install them. To add the extended Boxedwine demo collection, enter https://boxedwine.org/demos.json below." : "Choose where your app or installer files are.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                choice("Choose file…", purpose == "collection" ? "Collection JSON" : "ZIP, EXE, or MSI", "doc") { store.chooseAddSource(folder: false, collectionOnly: purpose == "collection") }
+                choice("Choose file…", purpose == "collection" ? "Collection JSON" : "ZIP, EXE, MSI, ISO, or CUE", "doc") { store.chooseAddSource(folder: false, collectionOnly: purpose == "collection") }
                 if purpose == "app" {
                     choice("Choose folder…", "An app or setup with supporting files.", "folder") { store.chooseAddSource(folder: true, collectionOnly: false) }
                 }
@@ -616,7 +619,11 @@ struct AddAppView: View {
             .interactiveDismissDisabled(store.importing)
             .onAppear {
                 wineID = store.defaultCatalogWine?.id
-                if let dropped = store.droppedAppSource { purpose = "app"; store.prepareAddSource(dropped.url) }
+                if let dropped = store.droppedAppSource {
+                    purpose = "app"
+                    if dropped.isDisc { store.prepareDiscs(dropped.urls) }
+                    else { store.prepareAddSource(dropped.url) }
+                }
             }
             .onChange(of: store.preparedSource?.source) { _, _ in
                 guard let prepared = store.preparedSource else { return }

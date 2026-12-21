@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import uuid
+from .cdrom import prepare_images, validate_images
 from .files import (Work, atomic_json, beneath, canonical_entries, copy_file,
                     copy_tree, delete_tree, inventory, no_links, read_json, walk, within)
 
@@ -137,7 +138,6 @@ class Library:
 
     def validate_app(self, app):
         from .runtime import validate_overrides
-        from .cdrom import validate_images
         identity(app['id'])
         if not isinstance(app['name'], str) or not app['name'].strip() or len(app['name']) > 1024:
             raise ValueError('Enter an app name of at most 1024 characters.')
@@ -332,10 +332,15 @@ class Library:
         self.operation_path(operation).unlink(missing_ok=True)
 
     def import_app(self, source, kind, wine, work, windows='wineDefault', installer=None, name=None, program=None, copy_installer=True):
-        source = no_links(source)
-        if source == self.directory or within(source, self.directory) or within(self.directory, source):
+        if kind == 'disc':
+            images = prepare_images(source, work)
+            sources = [Path(path) for path in images]
+        else:
+            sources = [no_links(source)]
+        if any(path == self.directory or within(path, self.directory) or within(self.directory, path) for path in sources):
             raise ValueError('Choose a source outside the Boxedwine library.')
-        app = new_app(name or (source.stem if kind == 'installer' else source.name), wine)
+        source = sources[0]
+        app = new_app(name or (source.stem if kind in ('installer', 'disc') else source.name), wine)
         if windows != 'wineDefault':
             app.update(windowsVersion=windows, windowsVersionPending=True)
         operation = self.begin(app, kind)
@@ -356,6 +361,8 @@ class Library:
                     app['executable'] = selected
                 elif len(primary) == 1:
                     app['executable'] = primary[0]
+            elif kind == 'disc':
+                app.update(installFromDisc=True, cdromImages=images)
             elif kind == 'installerFolder':
                 installer = check_installer(installer)
                 if not within(installer, source):

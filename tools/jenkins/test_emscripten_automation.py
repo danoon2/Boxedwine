@@ -19,6 +19,18 @@ import run_emscripten_automation as runner
 
 
 class AutomationTests(unittest.TestCase):
+    def test_3dmark2001_selects_the_worker_webgl_references(self):
+        settings = runner.load_manifest(runner.HERE / 'emscripten-automation.json')['app_settings']['3dmark2001']
+        for system, cpu, profile in [('linux', 'aarch64', 'webgl-asahi'),
+                                     ('linux', 'x86_64', 'webgl-linux-x64'),
+                                     ('darwin', 'arm64', 'webgl-metal'),
+                                     ('win32', 'AMD64', 'webgl')]:
+            with self.subTest(system=system, cpu=cpu), \
+                    patch.dict(runner.os.environ, BOXEDWINE_AUTOMATION_GRAPHICS_PROFILE=''), \
+                    patch.object(runner.sys, 'platform', system), \
+                    patch.object(runner.platform, 'machine', return_value=cpu):
+                self.assertEqual(runner.graphics_profile(settings), profile)
+
     def test_target_selection_requires_a_nonempty_unique_known_list(self):
         self.assertEqual(runner.app_targets({}, 'app'), ['st', 'mt', 'jit', 'mtjit'])
         manifest = dict(app_settings={'app': dict(targets=['jit', 'st'])})

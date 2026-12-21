@@ -140,9 +140,13 @@ void KNativeSystem::tick() {
     return;
 #endif
     auto gl = getOpenGL(true);
-    if (gl && gl->getLastUpdateTime() + 100 < screen->getLastUpdateTime()) {
-        gl->hideCurrentWindow();
-    }
+    if (!gl || !screen) return;
+    const U32 lastGL = gl->getLastUpdateTime();
+    if ((S32)(screen->getLastUpdateTime() - lastGL) <= 100) return;
+#ifdef __APPLE__
+    if (KSystem::videoOption == VIDEO_NORMAL && !screen->confirmDesktopSwitch(lastGL, SDL_GetTicks())) return;
+#endif
+    gl->hideCurrentWindow();
 }
 
 void KNativeSystem::showScreen(bool show) {

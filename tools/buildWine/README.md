@@ -15,6 +15,14 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 67 fixes half-speed speech in Spherejongg, F-22 Raptor and F-16
+Multirole Fighter. The [OSS format negotiation fix](#oss-format-negotiation)
+lets Wine convert audio to the sample rate supported by the device.
+Only `wineoss.so`, `version.txt` and `changes.txt` differ from revision 66.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/67/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v67-release`.
+
 Revision 66 backports [Wine's MIDI stream cleanup](https://github.com/wine-mirror/wine/commit/0e7224e8522e8dab5aab43c73b94778891c035c8).
 When the MIDI output cannot open, Wine must remove the stream from its ID
 lookup tree before freeing it. Otherwise F-22 Raptor can crash on a later
@@ -23,8 +31,6 @@ the crash on the second call in revision 65. Run it in a fresh prefix and
 check for `PASS-64-MIDI-OPENS` in both release variants.
 
 Only `winmm.dll.so`, `version.txt` and `changes.txt` differ from revision 65.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/66/`. The `release/26R2` branch uses `/v2/26R2/`.
 Validation records are in `tmp/filesystem-v66-release`.
 
 Revision 65 fixes a hang when skipping the System Shock 2 intro. Both
@@ -1241,6 +1247,24 @@ oss/soundcard.h
 ```
 
 into `tmp_oss/` and sets `OSSLIBDIR` for Wine configure. If `--with-oss` is enabled and the header is missing, the script fails before rebuilding Wine.
+
+### OSS format negotiation
+
+The [Wine 11 OSS patch](patches/wine11_oss_stream_format.patch) preserves
+`S_FALSE` for a format query that finds a closest match. When opening a
+stream, Wine must return `AUDCLNT_E_UNSUPPORTED_FORMAT` in that case so
+WinMM can convert the samples to a supported format.
+
+Build the [waveOut probe](probes/oss-wave-format.c) with the command in its
+header and run it in the web player. With the default 11025 Hz limit, the
+22050 and 44100 Hz rows should report `query=32 direct=32 mapped=0`.
+With `audioFreq=22050`, the 22050 Hz row should report all zeros.
+Both runs should end with `OSS_WAVE_RESULT PASS`.
+
+For a playback check, launch Spherejongg without `audioFreq` in a fresh
+browser profile. The two 22050 Hz voices should play at normal speed on
+the 11025 Hz device. “Please wait” lasts about 0.61 seconds and “Welcome
+to Spherejongg” about 1.08 seconds.
 
 ## Output And Diagnostics
 

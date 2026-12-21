@@ -13,6 +13,9 @@
 
 #include "ksignal.h"
 #include "testCPU.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #ifndef BOXEDWINE_MULTI_THREADED
 #include "kscheduler.h"
 #include "../../emulation/cpu/normal/normalCPU.h"
@@ -310,6 +313,33 @@ void testPushCode32(int value) {
     context.memory->clearPageWriteCounts(startPage);
     context.memory->clearPageWriteCounts((context.codeIp - 1) >> K_PAGE_SHIFT);
 }
+
+#ifdef __EMSCRIPTEN__
+void testBrowserPerformanceCounter() {
+    TestContext& context = testContext();
+    auto readCounter = [&]() -> U64 {
+        // Wine's QueryPerformanceCounter uses Linux CLOCK_BOOTTIME.
+        KSystem::clock_gettime64(context.thread, 7, TEST_HEAP_ADDRESS);
+        return context.memory->readq(TEST_HEAP_ADDRESS) * 1000000 +
+            context.memory->readd(TEST_HEAP_ADDRESS + 8) / 1000;
+    };
+
+    // Bracket both guest reads so a slow worker or a coarse browser clock
+    // cannot make a valid measurement fail. Allow for microsecond rounding.
+    double before = emscripten_get_now();
+    U64 start = readCounter();
+    double after = emscripten_get_now();
+    double next;
+    do {
+        next = emscripten_get_now();
+    } while (next - after < 0.25);
+    U64 elapsed = readCounter() - start;
+    double end = emscripten_get_now();
+    if (elapsed + 2.0 < (next - after) * 1000.0 || elapsed > (end - before) * 1000.0 + 2.0) {
+        testFail("guest performance counter lost browser clock precision");
+    }
+}
+#endif
 
 #ifndef BOXEDWINE_MULTI_THREADED
 #ifdef __EMSCRIPTEN__

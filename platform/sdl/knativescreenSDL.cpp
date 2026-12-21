@@ -295,6 +295,22 @@ U32 KNativeScreenSDL::getLastUpdateTime() {
     return lastUpdateTime;
 }
 
+#ifdef __APPLE__
+bool KNativeScreenSDL::confirmDesktopSwitch(U32 lastGL, U32 now) {
+    // AppKit can stall the event loop while changing windows. Cinebench then
+    // repaints its GDI window just before the next GL swap. Give that swap
+    // time to arrive after the UI thread resumes, even after a long stall.
+    if (!desktopSwitchPending || pendingGLTime != lastGL) {
+        desktopSwitchPending = true;
+        pendingGLTime = lastGL;
+        desktopSwitchStart = now;
+        return false;
+    }
+    // Further GDI repaints must not postpone a real switch indefinitely.
+    return now - desktopSwitchStart >= 100;
+}
+#endif
+
 void KNativeScreenSDL::showWindow(bool show) {
     // Headless runs have no SDL window or UI event loop to handle visibility.
     // X11 map/unmap must still update guest state without dispatching to it.
@@ -313,6 +329,9 @@ void KNativeScreenSDL::showWindow(bool show) {
         DISPATCH_MAIN_THREAD_BLOCK_END
     } else {
         showOnDraw = false;
+#ifdef __APPLE__
+        desktopSwitchPending = false;
+#endif
 #if defined(__EMSCRIPTEN__) && !defined(BOXEDWINE_MULTI_THREADED) && defined(BOXEDWINE_OPENGL_SDL)
         // Single-threaded GL draws directly into #canvas. GDI uses a separate
         // 2D canvas so capability probes cannot corrupt SDL renderer state.
@@ -345,7 +364,13 @@ void KNativeScreenSDL::showWindow(bool show) {
                 BWriteFile file(KSystem::showWindowTimestamp);
                 file.write("Showing Window");
             }
+#ifdef __EMSCRIPTEN__
+            // Emscripten buffers stdout until a newline. Wine can leave a cursor
+            // escape pending, but the web player expects this marker on its own line.
+            klog("\nShowing Window");
+#else
             klog("Showing Window");
+#endif
 #endif
         }
     }

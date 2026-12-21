@@ -110,6 +110,89 @@ class CoreTests(unittest.TestCase):
         (source / 'save.dat').write_bytes(b'saved progress')
         return self.library.import_app(source, 'folder', self.wine, Work())
 
+    def test_local_discs_install_browse_play_and_restore_in_order(self):
+        from boxedwine.imports import PreparedSource
+        iso = self.directory / 'Setup disc.ISO'; iso.write_bytes(b'Install')
+        cue = self.directory / 'Play disc.cue'
+        track = self.directory / 'Tracks/Play disc.bin'
+        track.parent.mkdir(); track.write_bytes(b'Play')
+        cue.write_text('FILE "Tracks\\Play disc.bin" BINARY\n  TRACK 01 MODE1/2048\n')
+        single = PreparedSource(iso, Work())
+        self.assertEqual(single.disc_images, [str(iso)])
+        self.assertEqual(single.name, 'Setup disc')
+        single.close()
+        prepared = PreparedSource([cue, iso, cue], Work())
+        self.assertEqual(prepared.disc_images, [str(cue), str(iso)])
+        self.assertFalse(prepared.requires_copy)
+        prepared.close()
+        images = [str(iso), str(cue)]
+        app = self.library.import_app(images, 'disc', self.wine, Work(), name='My Game')
+        self.assertEqual(self.library.load()['apps'][0], app)
+        self.assertEqual(app['name'], 'My Game')
+        self.assertTrue(app['installFromDisc'])
+        self.assertEqual(app['cdromImages'], images)
+        self.assertFalse((self.library.path(app) / 'Discs').exists())
+        root = self.library.root(app)
+        devices = root / 'home/username/.wine/dosdevices'
+        devices.mkdir(parents=True); (devices / 'e(_colon_).link').write_text('/occupied')
+        wine = self.library.wine_path(app)
+        mounts = ['-cdrom', str(iso), 'f', '-cdrom', str(cue), 'f']
+        args = build_arguments(self.library, app, wine, installing=True)
+        self.assertEqual(args[-7:], mounts + ['-cdromInstall'])
+        args = build_arguments(self.library, app, wine, installing=True, browse_disc=True)
+        self.assertEqual(args[-9:], mounts + ['/bin/wine', 'explorer', 'f:\\'])
+        with self.assertRaises(ValueError):
+            build_arguments(self.library, app, wine, browse_disc=True)
+        app['executable'] = DRIVE_C + '/Game.exe'
+        (root / DRIVE_C).mkdir(); (root / app['executable']).write_bytes(b'MZ')
+        self.library.update(app)
+        args = build_arguments(self.library, app, wine)
+        self.assertIn(str(iso), args)
+        self.assertNotIn('-cdromInstall', args)
+        backup = self.directory / 'Game.boxedwinebackup'
+        self.library.backup(app, backup, Work())
+        self.assertFalse(list(backup.rglob('*.ISO')))
+        restored = self.library.restore_backup(backup, Work())
+        self.assertEqual(restored['cdromImages'], images)
+        self.assertEqual(build_arguments(self.library, restored, wine, installing=True)[-1], '-cdromInstall')
+        self.assertEqual(track.read_bytes(), b'Play')
+        self.assertEqual(iso.read_bytes(), b'Install')
+        track.unlink()
+        with self.assertRaisesRegex(ValueError, 'Play disc.bin'):
+            build_arguments(self.library, restored, wine, installing=True)
+
+    def test_local_discs_validate_all_media_before_creating_an_app(self):
+        from boxedwine.imports import PreparedSource
+        iso = self.directory / 'Game.iso'; iso.touch()
+        folder = self.directory / 'Disc 2'; folder.mkdir()
+        cue = folder / 'Game.CUE'
+        track = folder / 'track.bin'; track.touch()
+        link = folder / 'link.bin'; link.symlink_to(track)
+        for data in ('', 'FILE missing.bin BINARY', 'FILE track.bin MP3', 'FILE link.bin BINARY',
+                     'FILE ../Game.iso BINARY', 'FILE track.bin BINARY\nFILE missing.wav WAVE', 'x' * (1024**2 + 1)):
+            cue.write_text(data)
+            with self.assertRaises(ValueError):
+                PreparedSource([iso, cue], Work())
+        cue.write_text('file track.bin binary')
+        prepared = PreparedSource([iso, cue], Work())
+        prepared.close()
+        track.unlink()
+        with self.assertRaisesRegex(ValueError, 'track.bin'):
+            self.library.import_app(prepared.disc_images, 'disc', self.wine, Work())
+        internal = self.library.directory / 'Private.iso'; internal.touch()
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            self.library.import_app([iso, internal], 'disc', self.wine, Work())
+        with self.assertRaises(ValueError):
+            PreparedSource([iso, self.wine_source], Work())
+        with self.assertRaises(ValueError):
+            PreparedSource(iso, Work(), collection=True)
+        with self.assertRaises(ValueError):
+            self.library.import_app([], 'disc', self.wine, Work())
+        cancelled = Work(); cancelled.cancel.set()
+        with self.assertRaises(Cancelled):
+            self.library.import_app(iso, 'disc', self.wine, cancelled)
+        self.assertFalse(self.library.load()['apps'])
+
     def test_local_installer_sources_are_mounted_and_never_copied_or_deleted(self):
         from boxedwine.imports import PreparedSource
         for extension in ('.exe', '.MSI'):
@@ -526,6 +609,22 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(session.done.is_set()); self.assertTrue(session.stopped)
         self.assertLess(log.stat().st_size, 4 * 1024**2 + 1000)
         self.assertIn(b'truncated', log.read_bytes())
+
+    def test_stop_terminates_an_engine_that_ignores_quit(self):
+        script = self.directory / 'stuck-engine'
+        script.write_text('#!/bin/sh\necho "Showing Window"\nread command\nexec sleep 60\n')
+        script.chmod(0o755)
+        session = Session(script, [], self.wine_source, self.directory / 'Logs/stuck.log')
+        try:
+            self.assertTrue(session.window.wait(10))
+            with patch.object(Session, 'STOP_TIMEOUT_SECONDS', .1):
+                session.stop()
+            self.assertEqual(session.code, -signal.SIGKILL)
+            self.assertTrue(session.stopped)
+        finally:
+            if not session.done.is_set():
+                session.force_stop()
+                session.done.wait()
 
     def test_pruning_keeps_removed_and_default_wine(self):
         app = self.portable(); self.library.remove(app)

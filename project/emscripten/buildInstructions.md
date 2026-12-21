@@ -61,7 +61,13 @@ Browser input regression checks (no build required):
 ```text
 node testBrowserMouseCoordinates.mjs
 node testBrowserMouseButtons.mjs
+node testBrowserKeyboard.mjs
 ```
+
+To check the single-threaded browser keyboard path in Fire Fight, hold Left
+and Up, then hold Ctrl to fire. Release Left while firing. The ship should
+stop turning and keep accelerating. Release Up before Ctrl and check that
+the ship slows down without another key press. Also try pressing Ctrl first.
 
 Browser mouse movement and buttons use Boxedwine's own DOM handlers in both
 absolute and pointer-lock modes. SDL's Emscripten backend unregisters its canvas
@@ -74,6 +80,13 @@ capture, and use its menus. Enter training, then verify horizontal and vertical
 mouse-look, release/reacquire capture, and click through the pause menu. Test
 after the transition to 3D: working menus alone do not cover the GL window
 destruction that previously broke captured input.
+
+For a startup check, launch Motorhead from the Demos page. The player removes
+its loading screen when it sees `Showing Window` on a line by itself. In
+Troubleshooting, check that Wine's cursor control sequence (`ESC[?25h`) does
+not share the first marker's line. The intro should appear with about 20
+seconds left. Press Enter to start a race, then restart and let the countdown
+expire to check that the noninteractive demo still starts.
 
 
 ## Running Multi-Threaded Build

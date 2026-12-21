@@ -686,6 +686,26 @@ static void testCaptureWindowReplacement() {
     puts("Fullscreen window replacement preserves capture and explicit release; hidden host input is ignored");
 }
 
+#ifdef __APPLE__
+static void testDesktopSwitchAfterStall() {
+    auto screen = std::static_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
+    // Cinebench repaints GDI after AppKit stalls for several hundred ms.
+    // The next swap arrives before the switch can be confirmed.
+    assert(!screen->confirmDesktopSwitch(1000, 1350));
+    assert(!screen->confirmDesktopSwitch(1000, 1400));
+    // Another stall follows a new GL frame. Even if no tick ran between
+    // stalls, the old deadline must not hide the new frame.
+    assert(!screen->confirmDesktopSwitch(1420, 1800));
+    assert(!screen->confirmDesktopSwitch(1420, 1899));
+    assert(screen->confirmDesktopSwitch(1420, 1900));
+
+    // A single desktop repaint is enough once GL stops, even across wrap.
+    assert(!screen->confirmDesktopSwitch(2000, 0xffffffce));
+    assert(!screen->confirmDesktopSwitch(2000, 49));
+    assert(screen->confirmDesktopSwitch(2000, 50));
+}
+#endif
+
 static void testWindowPositionHandoff() {
     sdlStatusBarConfigure(true);
     SDL_Window* desktop = SDL_CreateWindow("Position handoff", 180, 140, 640, 480, SDL_WINDOW_HIDDEN);
@@ -764,6 +784,9 @@ int main(int argc, char** argv) {
     KSystem::videoOption = VIDEO_NO_WINDOW;
     KNativeSystem::initWindow(640, 480, 32, 100, 100, B("0"), FULLSCREEN_NOTSET, VSYNC_DISABLED);
     KSystem::videoOption = videoOption;
+#ifdef __APPLE__
+    testDesktopSwitchAfterStall();
+#endif
     const BString root = B("../../tmp/statusbar-native-test-root");
     std::filesystem::create_directories(root.c_str());
     assert(Fs::initFileSystem(root));

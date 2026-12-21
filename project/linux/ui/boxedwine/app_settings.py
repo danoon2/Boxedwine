@@ -43,8 +43,8 @@ class CdromEditor(Gtk.Box):
         picker = Gtk.FileDialog(title='Add CD-ROM images', modal=True)
         filters = Gio.ListStore.new(Gtk.FileFilter)
         images = Gtk.FileFilter(name='Disc images (*.iso, *.cue)')
-        for pattern in ('*.iso', '*.ISO', '*.cue', '*.CUE'):
-            images.add_pattern(pattern)
+        for suffix in ('iso', 'cue'):
+            images.add_suffix(suffix)
         filters.append(images)
         all_files = Gtk.FileFilter(name='All files'); all_files.add_pattern('*'); filters.append(all_files)
         picker.set_filters(filters)

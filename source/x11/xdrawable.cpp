@@ -192,9 +192,6 @@ int XDrawable::copy(KThread* thread, const std::shared_ptr<XGC>& gc, const std::
 	if (srcDrawable->visual->bits_per_rgb != this->visual->bits_per_rgb) {
 		return BadMatch;
 	}
-	if (gc && (gc->clip_rects.size() || gc->values.clip_mask || gc->values.clip_x_origin || gc->values.clip_y_origin)) {
-		//klog("XDrawable::copyImageData clipping not implemented");
-	}
 	if (visual->bits_per_rgb == 1) {
 		// Pixel offsets in a bitmap are bit offsets, not rounded-up byte
 		// offsets. In particular, a 31x31 copy to (1,1) in a 32x32 cursor
@@ -218,14 +215,15 @@ int XDrawable::copy(KThread* thread, const std::shared_ptr<XGC>& gc, const std::
 		srcDrawable->readImage(pixels.data(), pitch, srcX, srcY, width, height, 0, 0);
 		BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
 		if (!data) return Success;
+		// Wine combines the AND and XOR planes of monochrome cursors with
+		// several XCopyArea operations. Preserve the GC function and clipping.
 		for (U32 y = 0; y < height && (U64)dstY + y < h; ++y) {
 			const U8* src = pixels.data() + y * pitch;
 			U8* dst = data + ((U64)dstY + y) * bytes_per_line;
 			for (U32 x = 0; x < width && (U64)dstX + x < w; ++x) {
-				U32 target = dstX + x;
-				U8 mask = (U8)(1 << (target & 7));
-				dst[target / 8] = (dst[target / 8] & ~mask) |
-					(((src[x / 8] >> (x & 7)) & 1) << (target & 7));
+				U32 value = readPixel(src, x, 1);
+				if (gc) drawPixel(*gc, dstX + x, dstY + y, value);
+				else writePixel(dst, dstX + x, 1, value);
 			}
 		}
 		setDirty();

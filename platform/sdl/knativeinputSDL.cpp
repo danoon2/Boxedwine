@@ -135,7 +135,12 @@ static void boxedwineInstallEmscriptenInputHandlers() {
         residualX = residualY = 0;
     }, false);
 
-    window.addEventListener('blur', releaseCapturedMouseButtons, false);
+    window.addEventListener('blur', function() {
+        releaseCapturedMouseButtons();
+#if !defined(BOXEDWINE_MULTI_THREADED)
+        releaseCapturedKeys();
+#endif
+    }, false);
 
     function activeCanvasRect() {
         var presentCanvas = document.getElementById('boxedwine-webgl-canvas-0');
@@ -220,8 +225,26 @@ static void boxedwineInstallEmscriptenInputHandlers() {
         };
     }
 
+    // Keep a physical key on the route that saw its first press. For example,
+    // pressing Ctrl to fire after starting a turn must not send the arrow's
+    // release to SDL, which never saw the press and will discard the release.
+    var capturedKeys = new Map();
+
+    function releaseCapturedKeys() {
+        capturedKeys.forEach(function(key) {
+            _boxedwineEmscriptenKey(key.scanCode, key.key, 0);
+        });
+        capturedKeys.clear();
+    }
+
     window.addEventListener('keydown', function(event) {
-        var key = boxedwineKey(event);
+        var key = capturedKeys.get(event.code);
+        if (!key && !event.repeat) {
+            key = boxedwineKey(event);
+            if (key) {
+                capturedKeys.set(event.code, key);
+            }
+        }
         if (!key) {
             return;
         }
@@ -231,10 +254,11 @@ static void boxedwineInstallEmscriptenInputHandlers() {
     }, true);
 
     window.addEventListener('keyup', function(event) {
-        var key = boxedwineKey(event);
+        var key = capturedKeys.get(event.code);
         if (!key) {
             return;
         }
+        capturedKeys.delete(event.code);
         _boxedwineEmscriptenKey(key.scanCode, key.key, 0);
         event.preventDefault();
         event.stopImmediatePropagation();

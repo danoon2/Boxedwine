@@ -35,6 +35,16 @@
 #define FILE_SYSTEMS_FOLDER "FileSystems2"
 #define CONTAINERS_FOLDER "Containers2"
 #define GL_FOLDER "OpenGL"
+#define WINE_FILESYSTEM_REVISION "67"
+#define DEFAULT_FILE_LIST_URL "https://boxedwine.org/v2/" WINE_FILESYSTEM_REVISION "/filesV2.xml"
+
+static BString fileListCacheName(const BString& url) {
+    // A different revision can still have a fresh filesV2.xml in the same data folder.
+    if (url == B(DEFAULT_FILE_LIST_URL)) {
+        return B("filesV2-" WINE_FILESYSTEM_REVISION ".xml");
+    }
+    return Fs::getFileNameFromPath(url);
+}
 
 BString GlobalSettings::dataFolderLocation;
 std::vector<std::shared_ptr<FileSystemZip>> GlobalSettings::fileSystemVersions;
@@ -111,7 +121,7 @@ void GlobalSettings::init(int argc, const char **argv) {
     GlobalSettings::defaultScale = config.readInt(B("DefaultScale"), 100);
     GlobalSettings::defaultVsync = config.readInt(B("DefaultVsync"), VSYNC_DEFAULT);
     GlobalSettings::fontScale = (float)config.readInt(B("FontScale"), 100) / 100.0f;
-    GlobalSettings::fileUrls.push_back(config.readString(B("FilesURL"), B("http://www.boxedwine.org/v2/" BOXEDWINE_VERSION_STR "/filesV2.xml")));
+    GlobalSettings::fileUrls.push_back(config.readString(B("FilesURL"), B(DEFAULT_FILE_LIST_URL)));
     for (int i = 1; i < 10; i++) {
         BString name = "FilesURL" + BString::valueOf(i + 1);
         BString url = config.readString(name, B(""));
@@ -453,7 +463,7 @@ void GlobalSettings::loadFileLists() {
     GlobalSettings::components.clear();
 
     for (auto& url : GlobalSettings::fileUrls) {
-        BString name = Fs::getFileNameFromPath(url);
+        BString name = fileListCacheName(url);
         BString filesConfigPath = GlobalSettings::dataFolderLocation.stringByApppendingPath(name);
         pugi::xml_document doc;
         pugi::xml_parse_result result = doc.load_file(filesConfigPath.c_str());
@@ -608,7 +618,7 @@ AppFilePtr GlobalSettings::getJavaComponentForVersion(int javaVersion) {
 
 bool GlobalSettings::checkFileListForUpdate() {
     BString filesConfigPath = GlobalSettings::dataFolderLocation + Fs::nativePathSeperator;
-    BString first = GlobalSettings::dataFolderLocation.stringByApppendingPath(Fs::getFileNameFromPath(GlobalSettings::fileUrls[0]));
+    BString first = GlobalSettings::dataFolderLocation.stringByApppendingPath(fileListCacheName(GlobalSettings::fileUrls[0]));
 
     Platform::Stat buf;
     if (Platform::stat(first.c_str(), &buf) == 0) {
@@ -653,7 +663,7 @@ void GlobalSettings::updateFileList(BString fileLocation) {
         GlobalSettings::filesListDownloading = true;
 
         for (auto& url : GlobalSettings::fileUrls) {
-            BString name = Fs::getFileNameFromPath(url);
+            BString name = fileListCacheName(url);
             BString path = fileLocation + name;
             BString tmpPath = fileLocation + "tmp.xml";
             unsigned int oldcrc = crc32File(path);

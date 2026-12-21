@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Run with the same framework and library code as the packaged UI. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Reference Include="Boxedwine.Library" HintPath="$(PackageDirectory)\Boxedwine.Library.dll" />
+  </ItemGroup>
+</Project>

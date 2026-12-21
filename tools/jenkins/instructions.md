@@ -160,16 +160,22 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation102.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation102.zip` from `/automation` on that
+The current app archive is `automation104.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation104.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. On master, native and browser
-automation use the checkout's filesystem 66 pin at
-`https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip`. Revision 66 fixes a
-crash when F-22 Raptor changes music after a failed MIDI stream open.
-The standalone automation102 bundle and the 26R2 branch use `/v2/26R2/`.
-Automation102 leaves all recordings and references unchanged. Artifacts and
-validation are in `tmp/filesystem-v66-release`.
+automation use the checkout's filesystem 67 pin at
+`https://boxedwine.org/v2/67/TinyCore15Wine11.0.zip`. Revision 67 fixes
+half-speed voices when the OSS device requires a lower sample rate.
+The published standalone automation104 bundle retains the release branch's
+URL. Artifacts and validation are in `tmp/filesystem-v67-release`.
+
+Automation104 extends only Tropico's wait for `completed.png` to 600 seconds.
+The MT interpreter on the Linux M1 can spend more than five minutes copying
+files. The subsequent DirectX and launch dialogs use the default 300 seconds.
+On `linux-aarch64`, 3DMark2001 selects `webgl-asahi`. Its four quality images
+come from the M1's `IQ01I_LastI.bmp` through `IQ04I_LastI.bmp` outputs, using
+the original WebGL recording's rectangles. The native Asahi profile is separate.
 
 Automation101 checks the Pause label in the Steel Soldiers Metal browser
 recording, holds P for two seconds to resume and waits for the gameplay HUD
@@ -192,7 +198,7 @@ Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
 are in `tmp/filesystem-v59-release`. Both local and published build site tools
-select the web ZIP under `/v2/66/` on master.
+select the web ZIP under `/v2/67/` on master.
 Automation98 installs System Shock 2's Indeo codec and checks the dialogs that
 the earlier recording skipped. Its clean Windows Win32 and x64 qualification
 includes successful codec installation and registration, all existing gameplay
@@ -1328,7 +1334,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web filesystem comes from `https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
+   - The web filesystem comes from `https://boxedwine.org/v2/67/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1536,7 +1542,7 @@ Revision 60 provides the captured-cursor fix at `/v2/60/` for master. Both ZIPs
 match the original revision 60 hashes. The separate 26R2 publication uploaded
 both ZIPs and `filesV2.xml` to `/v2/26R2/` without changing `/v2/latest`.
 The default manifest verifies the exact release hash. Newly generated build
-pages on master derive `/v2/66/` from the profiles' `publication_directory` field,
+pages on master derive `/v2/67/` from the profiles' `publication_directory` field,
 which is separate from the filesystem revision. Older manifests without that
 field continue to use their filesystem revision as the publication directory.
 Existing published build pages retain their original filesystem pins.
@@ -1573,13 +1579,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the publication directory and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/67/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/66/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/67/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1645,7 +1651,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/67/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -1671,6 +1677,34 @@ shared directory, and newly generated pages use the pinned web filesystem 59.
 Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archives
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.
+
+Keep the interactive F-16 demo on `registry=gl` with Glide enabled. The
+automation recording uses GDI and explicitly disables Glide for software
+rendering. Copying its raw `-env` argument into the web catalog leaves Glide
+enabled because the browser launcher expects a quoted `"NAME:value"` parameter.
+With GDI, psVoodoo cannot create its Direct3D 9 device and crashes in
+`glide2x.dll` when loading the mission. To check a catalog update, select
+Quick Mission, accept Combat Air Patrol and its briefing, then check the
+runway, F1 cockpit and F2 HUD.
+
+The F-16 web overlay includes the [automation workaround](#f16-audio-mixer-race)
+that sets Wine's audio driver to an empty string. Keep that workaround in
+automation only. The interactive launch sets `HKCU\Software\Wine\Drivers\Audio`
+to `oss` before running `web-f16.bat` on every launch, including when the
+browser reuses a saved prefix. Check for menu music and the tower's takeoff
+clearance. The original mixer can still crash intermittently on exit.
+
+The Jenkins examples use `audioFreq=22050` for F-16 and F-22 for compatibility
+with filesystems through revision 66. Starting with revision 67, Wine converts
+the voices to the default web rate of 11025 Hz. To check F-22 without the
+override, start Quick Mission, accept Tophat and its briefing, then listen
+for the tower's takeoff clearance. It should take about 1.5 seconds.
+Spherejongg's two startup voices should last about 0.61 and 1.08 seconds.
+
+Keep `audioFreq=22050` for Motorhead. It writes directly to a 22050 Hz
+DirectSound primary buffer (`DSSCL_WRITEPRIMARY`). With filesystem 67,
+the default 11025 Hz device rejects that format and the race is silent.
+Check the countdown and engine sounds in both the automatic and playable races.
 
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened

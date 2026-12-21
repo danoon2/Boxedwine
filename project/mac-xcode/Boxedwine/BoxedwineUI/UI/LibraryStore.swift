@@ -6,43 +6,52 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Own the Finder grant while Add App is open and until its import finishes.
+/// Hold Finder's file grants until import finishes or the disc bookmarks are saved.
 final class DroppedAppSource {
-    let url: URL
+    let urls: [URL]
+    var url: URL { urls[0] }
     let isDirectory: Bool
-    private let scoped: Bool
+    let isDisc: Bool
+    private let scoped: [URL]
 
     var allowedKinds: [LibraryStore.SourceKind] {
         if isDirectory { return [.appFolder, .installerFolder] }
+        if isDisc { return [] }
         switch url.pathExtension.lowercased() {
         case "exe": return [.installerFile, .appFolder]
         default: return [.installerFile]
         }
     }
 
-    init(url: URL) throws {
-        guard url.isFileURL else {
+    init(urls: [URL]) throws {
+        guard let url = urls.first, urls.allSatisfy(\.isFileURL) else {
             throw NSError(domain: "AppDrop", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                "Drop an app folder or a Windows installer (.exe or .msi) from Finder."])
+                "Drop local files or an app folder from Finder."])
         }
-        let scoped = url.startAccessingSecurityScopedResource()
+        let discs = urls.allSatisfy(CdromImages.isImage)
+        guard urls.count == 1 || discs else {
+            throw NSError(domain: "AppDrop", code: 3, userInfo: [NSLocalizedDescriptionKey:
+                "Add one app at a time. Drop its whole folder or the ISO and CUE images for one app."])
+        }
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
         do {
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isPackageKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true, values.isPackage != true,
-                  values.isDirectory == true || (values.isRegularFile == true && ["exe", "msi", "zip", "json"].contains(url.pathExtension.lowercased())) else {
+                  values.isDirectory == true || (values.isRegularFile == true && (discs || ["exe", "msi", "zip", "json"].contains(url.pathExtension.lowercased()))) else {
                 throw NSError(domain: "AppDrop", code: 2, userInfo: [NSLocalizedDescriptionKey:
-                    "Drop an app folder, ZIP, Windows program, or collection JSON. Use Restore a backup for Boxedwine backups."])
+                    "Drop an app folder, ZIP, Windows program, ISO or CUE image, or collection JSON. Use Restore a backup for Boxedwine backups."])
             }
-            self.url = url
+            self.urls = urls
             self.isDirectory = values.isDirectory == true
+            self.isDisc = discs && !isDirectory
             self.scoped = scoped
         } catch {
-            if scoped { url.stopAccessingSecurityScopedResource() }
+            scoped.forEach { $0.stopAccessingSecurityScopedResource() }
             throw error
         }
     }
 
-    deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
+    deinit { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
 }
 
 @MainActor
@@ -63,6 +72,7 @@ final class LibraryStore: ObservableObject {
     @Published var showingDemos = false
     @Published var selectedDemoID: String?
     @Published var preparedSource: PreparedAppSource?
+    @Published private(set) var discSource: LibraryApp?
     @Published var addAppError: String?
     @Published var collectionNames: [String] = []
     var sidebarCollectionNames: [String] {
@@ -769,13 +779,36 @@ final class LibraryStore: ObservableObject {
     func chooseAddSource(folder: Bool, collectionOnly: Bool) {
         let panel = NSOpenPanel()
         panel.title = collectionOnly ? "Choose Collection" : folder ? "Choose Folder" : "Choose File"
-        panel.canChooseDirectories = folder; panel.canChooseFiles = !folder; panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = folder; panel.canChooseFiles = !folder; panel.allowsMultipleSelection = !folder && !collectionOnly
         if !folder {
-            let extensions = collectionOnly ? ["json"] : ["zip", "exe", "msi", "json"]
+            let extensions = collectionOnly ? ["json"] : ["zip", "exe", "msi", "json", "iso", "cue"]
             panel.allowedContentTypes = extensions.map { UTType(filenameExtension: $0) ?? .data }
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.urls.first else { return }
+        if !folder, !collectionOnly, panel.urls.allSatisfy(CdromImages.isImage) {
+            prepareDiscs(panel.urls)
+            return
+        }
+        guard panel.urls.count == 1 else { reportAddAppError("Select one file or the ISO and CUE images for one app."); return }
         prepareAddSource(url, collectionOnly: collectionOnly)
+    }
+
+    func prepareDiscs(_ urls: [URL]) {
+        guard canEdit, !importing, showAddApp, let first = urls.first else { return }
+        addAppError = nil
+        let control = beginImport(name: "Checking disc images")
+        Task {
+            defer { finishImport() }
+            do {
+                let images = try CdromImagesEditor.select(urls)
+                let app = LibraryApp(name: first.deletingPathExtension().lastPathComponent,
+                                     cdromImages: images.paths, cdromBookmarks: images.bookmarks)
+                try await Task.detached { try CdromImages.validateImport(app) }.value
+                try control.checkCancellation()
+                discSource = app
+            } catch is CancellationError { }
+            catch { reportAddAppError(error.localizedDescription) }
+        }
     }
 
     func prepareAddSource(_ url: URL, collectionOnly: Bool = false) {
@@ -814,12 +847,8 @@ final class LibraryStore: ObservableObject {
 
     func receiveAppDrop(_ urls: [URL]) -> Bool {
         guard canDropApp, !urls.isEmpty else { return false }
-        guard urls.count == 1 else {
-            errorMessage = "Add one app at a time. For an app with supporting files, drop its whole folder."
-            return false
-        }
         do {
-            droppedAppSource = try DroppedAppSource(url: urls[0])
+            droppedAppSource = try DroppedAppSource(urls: urls)
             showAddApp = true
             return true
         } catch {
@@ -831,6 +860,7 @@ final class LibraryStore: ObservableObject {
     func addAppSheetDismissed() {
         addAppError = nil
         preparedSource = nil
+        discSource = nil
         droppedAppSource = nil
         presentNextProgramChoice()
     }
@@ -931,35 +961,51 @@ final class LibraryStore: ObservableObject {
             return
         }
         let name = proposedName ?? (folder ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent)
-        let candidates = catalogWineCandidates(wine)
-        let control = beginImport(name: name)
         // The sheet can close before copying finishes. Keep the original drop's
         // security scope alive through downloads, copying, and cancellation.
         let droppedSource = droppedAppSource
+        addApp(name: name, wine: wine, allowDownload: allowDownload, repository: repository, cleanup: {
+            if scoped { source.stopAccessingSecurityScopedResource() }
+            if installerFolderScope { mountedFolder.stopAccessingSecurityScopedResource() }
+            withExtendedLifetime(droppedSource) {}
+            withExtendedLifetime(prepared) {}
+        }) { selection, control in
+            switch kind {
+            case .appFolder: return try repository.importFolder(source, name: name, windowsVersion: windowsVersion, program: selectedProgram, wine: selection, control: control)
+            case .installerFile:
+                if !copyInstaller { return try repository.importInstallerFolder(mountedFolder, installer: source, name: name, windowsVersion: windowsVersion, wine: selection, control: control, copySource: false) }
+                return try repository.importInstaller(source, name: name, windowsVersion: windowsVersion, wine: selection, control: control)
+            case .installerFolder: return try repository.importInstallerFolder(source, installer: installer!, name: name, windowsVersion: windowsVersion, wine: selection, control: control, copySource: copyInstaller)
+            }
+        }
+    }
+
+    func importDiscs(_ draft: LibraryApp, windows: WindowsVersion, wine: CatalogWine, browse: Bool) {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canEdit, !importing, showAddApp, discSource?.id == draft.id, !name.isEmpty,
+              let paths = draft.cdromImages, !paths.isEmpty, canSelectWine(wine.id), wineVersions.contains(wine), let repository else { return }
+        addApp(name: name, wine: wine, allowDownload: wineDownloadStatus(wine) == .required,
+               repository: repository, browseDisc: browse) { selection, control in
+            try repository.importDiscs(paths, bookmarks: draft.cdromBookmarks ?? [:], name: name,
+                                       windowsVersion: windows, wine: selection, control: control)
+        }
+    }
+
+    private func addApp(name: String, wine: CatalogWine, allowDownload: Bool, repository: LibraryRepository,
+                        browseDisc: Bool = false, cleanup: @escaping () -> Void = {},
+                        create: @escaping @Sendable (WineImportSelection, ImportControl) throws -> LibraryApp) {
+        let candidates = catalogWineCandidates(wine)
+        let control = beginImport(name: name)
         showAddApp = false
         showingRemoved = false
         showingRecovery = false
         showingDemos = false
         Task {
-            defer {
-                if scoped { source.stopAccessingSecurityScopedResource() }
-                if installerFolderScope { mountedFolder.stopAccessingSecurityScopedResource() }
-                withExtendedLifetime(droppedSource) {}
-                withExtendedLifetime(prepared) {}
-            }
+            defer { cleanup() }
             var imported: LibraryApp?
             do {
                 let app = try await CatalogWineProvider.withPackage(wine, candidates: candidates, control: control, allowDownload: allowDownload, validator: repository.wineValidator) { package in
-                    let selection = WineImportSelection(package: package)
-                    return try await Task.detached {
-                        switch kind {
-                        case .appFolder: return try repository.importFolder(source, name: name, windowsVersion: windowsVersion, program: selectedProgram, wine: selection, control: control)
-                        case .installerFile:
-                            if !copyInstaller { return try repository.importInstallerFolder(mountedFolder, installer: source, name: name, windowsVersion: windowsVersion, wine: selection, control: control, copySource: false) }
-                            return try repository.importInstaller(source, name: name, windowsVersion: windowsVersion, wine: selection, control: control)
-                        case .installerFolder: return try repository.importInstallerFolder(source, installer: installer!, name: name, windowsVersion: windowsVersion, wine: selection, control: control, copySource: copyInstaller)
-                        }
-                    }.value
+                    try await Task.detached { try create(WineImportSelection(package: package), control) }.value
                 }
                 imported = app
                 try control.beginFinishing()
@@ -968,8 +1014,8 @@ final class LibraryStore: ObservableObject {
                 imported = nil
                 revealApp(app.id)
                 finishImport()
-                if kind == .appFolder { if app.executable == nil { chooseProgram(app) } }
-                else { launch(app, installing: true) }
+                if app.hasInstaller { launch(app, installing: true, browseDisc: browseDisc) }
+                else if app.executable == nil { chooseProgram(app) }
             } catch {
                 // A completed copy is still private until library.json commits successfully.
                 if let imported {
@@ -1585,7 +1631,7 @@ final class LibraryStore: ObservableObject {
         _ = try? repository.pruneUnusedWine()
     }
 
-    func launch(_ app: LibraryApp, installing: Bool = false, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
+    func launch(_ app: LibraryApp, installing: Bool = false, browseDisc: Bool = false, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
         guard canLaunch(app), apps.contains(app), let repository else { return }
         if !app.isBuiltIn && !installing && alternateExecutable == nil && externalProgram == nil && tool == nil,
            let executable = app.executable, (executable as NSString).pathExtension.lowercased() != "exe" {
@@ -1595,7 +1641,7 @@ final class LibraryStore: ObservableObject {
         if app.savedWineVersion != nil {
             if let url = try? repository.savedRuntimeURL(for: app), let cached = savedPackages[url], cached.isCurrent,
                cached.info.wineVersion == app.savedWineVersion, app.winePackage?.matches(cached) ?? true {
-                launchSession(app, zip: cached.url, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
+                launchSession(app, zip: cached.url, installing: installing, browseDisc: browseDisc, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
                 return
             }
             guard !importing else { return }
@@ -1609,19 +1655,19 @@ final class LibraryStore: ObservableObject {
                     try control.beginFinishing()
                     savedPackages[package.url] = package
                     finishImport()
-                    if canEdit { launchSession(app, zip: package.url, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
+                    if canEdit { launchSession(app, zip: package.url, installing: installing, browseDisc: browseDisc, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
                 } catch {
                     finishImport()
                     if !(error is CancellationError) { reportLaunchFailure(app, error: error) }
                 }
             }
         } else {
-            do { launchSession(app, zip: try wineZip(), installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
+            do { launchSession(app, zip: try wineZip(), installing: installing, browseDisc: browseDisc, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
             catch { reportLaunchFailure(app, error: error) }
         }
     }
 
-    private func launchSession(_ app: LibraryApp, zip: URL, installing: Bool, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
+    private func launchSession(_ app: LibraryApp, zip: URL, installing: Bool, browseDisc: Bool, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
         guard canLaunch(app), apps.contains(app), let repository else { return }
         if app.needsWineConfiguration(installing: installing) {
             guard !importing else { return }
@@ -1637,7 +1683,7 @@ final class LibraryStore: ObservableObject {
                     let ready = try await Task.detached { try repository.applyPendingWineSettings(app, runtime: zip, configuration: configuration, control: control, installing: installing) }.value
                     apps = apps.map { $0.id == app.id ? ready : $0 }
                     finishImport()
-                    if canEdit { launchSession(ready, zip: zip, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
+                    if canEdit { launchSession(ready, zip: zip, installing: installing, browseDisc: browseDisc, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool) }
                 } catch {
                     if let refreshed = try? repository.load() { apps = refreshed }
                     finishImport()
@@ -1664,18 +1710,18 @@ final class LibraryStore: ObservableObject {
                         self.activity[app.id] = "Stopped"
                         return
                     }
-                    self.startRuntimeSession(app, zip: zip, installing: installing, dockIcon: icon, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
+                    self.startRuntimeSession(app, zip: zip, installing: installing, browseDisc: browseDisc, dockIcon: icon, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
                 }
             } catch { /* Stop / shutdown already removed this preparation. */ }
         }
     }
 
-    private func startRuntimeSession(_ app: LibraryApp, zip: URL, installing: Bool, dockIcon: Data?, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
+    private func startRuntimeSession(_ app: LibraryApp, zip: URL, installing: Bool, browseDisc: Bool, dockIcon: Data?, alternateExecutable: String? = nil, externalProgram: ExternalProgram? = nil, tool: WineTool? = nil) {
         guard !importing, canLaunch(app), apps.contains(app), let repository else { return }
         do {
             let cdromAccess = try CdromImageAccess(app: app, appDirectory: repository.appDirectory(app))
             let installerAccess = try installing && app.installerSource != nil ? InstallerSourceAccess(app: app) : nil
-            let request = LaunchRequest(app: app, repository: repository, wineZip: zip, installing: installing, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
+            let request = LaunchRequest(app: app, repository: repository, wineZip: zip, installing: installing, browseDisc: browseDisc, alternateExecutable: alternateExecutable, externalProgram: externalProgram, tool: tool)
             let arguments = try request.arguments()
             let executable = try RuntimeSession.executable()
             try repository.prepare(app)

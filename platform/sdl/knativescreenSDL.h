@@ -83,6 +83,9 @@ public:
     void showWindow(bool show) override;
     void getPos(S32& x, S32& y) override;
     U32 getLastUpdateTime() override;
+#ifdef __APPLE__
+    bool confirmDesktopSwitch(U32 lastGL, U32 now);
+#endif
 
     void clear() override;
     void putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcPitch, S32 dstX, S32 dstY, U32 width, U32 height, U32* palette, bool isDirty) override;
@@ -134,6 +137,11 @@ private:
     U32 defaultScreenHeight;
     U32 defaultScreenBpp;
     U32 lastUpdateTime = 0;
+#ifdef __APPLE__
+    bool desktopSwitchPending = false;
+    U32 pendingGLTime = 0;
+    U32 desktopSwitchStart = 0;
+#endif
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     U32 additionalSDLWindowFlags = 0;

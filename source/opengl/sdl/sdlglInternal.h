@@ -84,7 +84,8 @@ public:
 #endif
 
     std::weak_ptr<SDLGlWindow> currentWindow;
-    U32 lastUpdateTime = 0;
+    // Written by guest flush/swap calls, read by the UI thread in tick().
+    std::atomic<U32> lastUpdateTime{0};
     bool presented = false;
 
     static U32 nextId;
