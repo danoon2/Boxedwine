@@ -165,6 +165,7 @@ void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
+void testMmapAddressSelection();
 void testElfInterpreterHonorsProgramHeaderCount();
 void testMsyncRejectsUnmappedFileRange();
 void testMsyncFlushesRangeAcrossFixedFileOverlay();
@@ -1322,6 +1323,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testArmScalarZeroFaults, "Test ARM scalar zero fault recovery", TEST_ENTRY_SERIAL},
     {testCloneVmCompiledEntryHelpers, "Test CLONE_VM child enters compiled parent code", TEST_ENTRY_SERIAL},
     {testMmapStackEndAlignment, "Test mmap thread stack end alignment", TEST_ENTRY_SERIAL},
+    {testMmapAddressSelection, "Test mmap address hint and area fallback", TEST_ENTRY_SERIAL},
     {testElfInterpreterHonorsProgramHeaderCount, "Test ELF interpreter program header count", TEST_ENTRY_SERIAL},
     {testArmScalarZeroLanePropagation, "Test ARM scalar zero lane propagation", TEST_ENTRY_SERIAL},
     {testArmScalarZeroDirectOps, "Test ARM direct scalar zero-lane operations", TEST_ENTRY_SERIAL},

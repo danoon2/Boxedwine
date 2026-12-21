@@ -421,7 +421,9 @@ bool KMemoryData::reserveAddress(U32 startingPage, U32 pageCount, U32* result,
                     break;
                 }
             }
-            if (success && startingPage < ADDRESS_PROCESS_MMAP_START && i >= ADDRESS_PROCESS_MMAP_START) {
+            // check the end of the range: a range that starts below the boundary
+            // must not run into the space reserved for Boxedwine
+            if (success && startingPage < ADDRESS_PROCESS_MMAP_START && i + pageCount > ADDRESS_PROCESS_MMAP_START) {
                 break; // don't allow user app to allocate in space we reserve for kernel space
             }
             if (success) {
