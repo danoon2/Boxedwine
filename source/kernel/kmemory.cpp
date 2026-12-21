@@ -798,18 +798,26 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 // extent and permissions, but prefer an aligned stack top.
                 alignmentPhase = (0u - pageCount) & (ramPageLinearMemoryPageCount() - 1);
             }
+            auto reserveDefault = [&](bool alignNative) {
+                if (data->reserveAddress(defaultStart, pageCount, &pageStart, false,
+                    alignNative, PAGE_MAPPED, alignmentPhase)) {
+                    return true;
+                }
+                // Plain Linux and older Wine share the high area with Boxedwine.
+                // Only guest allocations may spill into the low area.
+                return !internal && defaultStart == ADDRESS_PROCESS_MMAP_START &&
+                    data->reserveAddress(ADDRESS_PROCESS_MMAP_LOW_START, pageCount, &pageStart, false,
+                        alignNative, PAGE_MAPPED, alignmentPhase);
+            };
             bool reserved = hinted && data->reserveAddress(pageStart, pageCount, &pageStart, false,
                 alignForLinearMemory, PAGE_MAPPED, alignmentPhase);
             if (!reserved) {
-                reserved = data->reserveAddress(defaultStart, pageCount, &pageStart, false,
-                    true, PAGE_MAPPED, alignmentPhase);
+                reserved = reserveDefault(true);
             }
-            if (!reserved && !internal && defaultStart >= ADDRESS_PROCESS_MMAP_START) {
-                // Guests whose default area is the high one (Wine < 7, plain
-                // Linux programs) share it with Boxedwine's own mappings. Once
-                // it is full, use the free user address space below it.
-                reserved = data->reserveAddress(ADDRESS_PROCESS_MMAP_LOW_START, pageCount, &pageStart, false,
-                    true, PAGE_MAPPED, alignmentPhase);
+            // Native alignment speeds up linear memory, but the guest MMU can
+            // still use a page-aligned hole in a fragmented address space.
+            if (!reserved && !internal && (alignForLinearMemory || Platform::getPageAllocationGranularity() > 1)) {
+                reserved = reserveDefault(false);
             }
             if (!reserved) {
                 return -K_ENOMEM;

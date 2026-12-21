@@ -312,6 +312,48 @@ void testMmapHintPastGuestEnd() {
     KSystem::wineMajorVersion = savedVersion;
 }
 
+void testMmapFragmentedAddressSpace() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KMemoryData* data = getMemData(memory);
+    constexpr U32 flags = K_MAP_PRIVATE | K_MAP_ANONYMOUS;
+    constexpr U32 low = ADDRESS_PROCESS_MMAP_LOW_START;
+    constexpr U32 high = ADDRESS_PROCESS_MMAP_START;
+    constexpr U32 callback = CALL_BACK_ADDRESS >> K_PAGE_SHIFT;
+    constexpr U32 hole = (low + 1) << K_PAGE_SHIFT;
+    auto reserve = [&](U32 start, U32 end) {
+        U32 page = 0;
+        return data->reserveAddress(start, end - start, &page, false, false, PAGE_MAPPED) && page == start;
+    };
+    // Leave just one guest page, one page beyond a native allocation boundary.
+    if (!reserve(low, low + 1) || !reserve(low + 2, high) ||
+        !reserve(high, callback) || !reserve(callback + 1, K_NUMBER_OF_PAGES)) {
+        testFail("cannot prepare fragmented mmap address space");
+        return;
+    }
+    const U32 savedVersion = KSystem::wineMajorVersion;
+    for (U32 version : {0u, 11u}) {
+        KSystem::wineMajorVersion = version;
+        for (U32 hint : {0u, 1u, high << K_PAGE_SHIFT}) {
+            const U32 addr = memory->mmap(guest.thread, hint, K_PAGE_SIZE,
+                K_PROT_READ | K_PROT_WRITE, flags, -1, 0);
+            if (addr != hole) {
+                testFail("wine=%u hint=%08x mmap missed the only guest page (returned %08x)", version, hint, addr);
+                continue;
+            }
+            memory->writed(addr, 0x1234abcd);
+            if (memory->readd(addr) != 0x1234abcd || memory->unmap(addr, K_PAGE_SIZE)) {
+                testFail("cannot use or release the unaligned mmap fallback");
+            }
+        }
+    }
+    KSystem::wineMajorVersion = savedVersion;
+    if (memory->mmap(guest.thread, 0, K_PAGE_SIZE, K_PROT_READ,
+        flags | K_MAP_BOXEDWINE, -1, 0) != (U32)-K_ENOMEM) {
+        testFail("internal mmap used the guest fallback");
+    }
+}
+
 void testMremapRangeValidation() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

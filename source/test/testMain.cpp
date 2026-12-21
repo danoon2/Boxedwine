@@ -164,6 +164,7 @@ void testEventWriteAcceptsReadOnlySource();
 void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
+void testMmapFragmentedAddressSpace();
 void testMremapRangeValidation();
 void testMremapAfterFutexWake();
 void testMremapNativeMemory();
@@ -1324,6 +1325,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testEventReadPreservesPrivateClone, "Test eventfd read preserves private clone", TEST_ENTRY_SERIAL},
     {testMemoryCompareAcceptsReadOnlyPages, "Test memory comparison accepts read-only pages", TEST_ENTRY_SERIAL},
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
+    {testMmapFragmentedAddressSpace, "Test mmap uses the last guest-aligned hole", TEST_ENTRY_SERIAL},
     {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
     {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
     {testMremapNativeMemory, "Test mremap preserves native buffer ownership", TEST_ENTRY_SERIAL},
