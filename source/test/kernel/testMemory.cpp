@@ -388,6 +388,36 @@ void testMremapRangeValidation() {
     }
 }
 
+void testMremapAreaBoundary() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 boundary = (U32)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT;
+    constexpr U32 size = 2 * K_PAGE_SIZE;
+    constexpr U32 old = boundary - size;
+    constexpr U32 grow = size + K_PAGE_SIZE;
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    if (memory->mmap(thread, old, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, flags, -1, 0) != old ||
+        memory->mremap(thread, old, K_PAGE_SIZE, size, 0) != old) {
+        testFail("mremap could not grow exactly to the internal boundary");
+        return;
+    }
+    memory->writed(old + K_PAGE_SIZE, 0x1234abcd);
+    if (memory->mremap(thread, old, size, grow, 0) != (U32)-K_ENOMEM ||
+        memory->isPageMapped(ADDRESS_PROCESS_MMAP_START) ||
+        !memory->canRead(old, size) || memory->readd(old + K_PAGE_SIZE) != 0x1234abcd) {
+        testFail("in-place mremap crossed the internal boundary or damaged the source");
+        return;
+    }
+    const U32 moved = memory->mremap(thread, old, size, grow, 1);
+    if (moved >= (U32)-4095 || (moved < boundary && moved + grow > boundary) ||
+        memory->isPageMapped(old >> K_PAGE_SHIFT) || memory->isPageMapped(ADDRESS_PROCESS_MMAP_START - 1) ||
+        !memory->canRead(moved, grow) || memory->readd(moved + K_PAGE_SIZE) != 0x1234abcd ||
+        memory->readd(moved + size) != 0) {
+        testFail("mremap did not relocate the mapping intact at the internal boundary");
+    }
+}
+
 void testMremapAfterFutexWake() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

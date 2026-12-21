@@ -166,6 +166,7 @@ void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
 void testMmapFragmentedAddressSpace();
 void testMremapRangeValidation();
+void testMremapAreaBoundary();
 void testMremapAfterFutexWake();
 void testMremapNativeMemory();
 void testMremapShmAttachment();
@@ -1327,6 +1328,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
     {testMmapFragmentedAddressSpace, "Test mmap uses the last guest-aligned hole", TEST_ENTRY_SERIAL},
     {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
+    {testMremapAreaBoundary, "Test mremap stays within its allocation area", TEST_ENTRY_SERIAL},
     {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
     {testMremapNativeMemory, "Test mremap preserves native buffer ownership", TEST_ENTRY_SERIAL},
     {testMremapShmAttachment, "Test mremap preserves System V attachments", TEST_ENTRY_SERIAL},

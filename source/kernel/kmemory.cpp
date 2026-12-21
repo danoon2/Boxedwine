@@ -991,8 +991,11 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
             const U32 prot = GET_PAGE_PERMISSIONS(pageFlags);
             const U32 mapFlags = K_MAP_ANONYMOUS | ((pageFlags & PAGE_SHARED) ? K_MAP_SHARED : K_MAP_PRIVATE);
             const U32 growth = (U32)(roundedNewSize - roundedOldSize);
-            // Only in-place growth has to fit above the original mapping.
-            if (oldRangeEnd + growth <= ADDRESS_SPACE_SIZE &&
+            // In-place growth must stay in the original allocation area.
+            // A move can search either area using the normal mmap policy.
+            const U64 growthLimit = oldPageStart < ADDRESS_PROCESS_MMAP_START ?
+                (U64)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT : ADDRESS_SPACE_SIZE;
+            if (oldRangeEnd + growth <= growthLimit &&
                 mmap(thread, (U32)oldRangeEnd, growth, prot, mapFlags | K_MAP_FIXED_NOREPLACE, -1, 0, true) == oldRangeEnd) {
                 return oldaddress;
             }
