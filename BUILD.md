@@ -36,6 +36,13 @@ workers need access to Microsoft's .NET downloads and NuGet.org for publishing. 
 a target's packaging locally. See the UI README's Jenkins release section for
 the folder layout and the separate command-line executable used by automation.
 
+The [26R2 Windows installer](project/msvc/installer/README.md) is a separate
+local release step. From the repository root, run
+`./project/msvc/installer/build.ps1 -BuildZip C:\releases\build-28.zip` to package
+both native Windows targets and the full Wine filesystem. Setup downloads
+the matching .NET 10 Desktop Runtime from Microsoft only if needed.
+Jenkins keeps its ZIP.
+
 ## Mac
 
 The native Mac UI needs Xcode with Swift 6 and a macOS 15 or newer SDK (validated with Xcode 26.5). The current native app targets Apple Silicon and macOS 15 or later.
