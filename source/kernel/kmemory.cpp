@@ -951,12 +951,13 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
     }
     const U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
     const U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
-    const U32 pageFlags = getPageFlags(oldPageStart);
+    // PAGE_FUTEX records use of one page, not a mapping boundary.
+    const U32 pageFlags = getPageFlags(oldPageStart) & ~PAGE_FUTEX;
     if (!(pageFlags & PAGE_MAPPED)) {
         return -K_EFAULT;
     }
     for (U32 i = 0; i < oldPageCount; i++) {
-        if (getPageFlags(oldPageStart + i) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
+        if ((getPageFlags(oldPageStart + i) & ~PAGE_FUTEX) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
             return -K_EFAULT;
         }
     }

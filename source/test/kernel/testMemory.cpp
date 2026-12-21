@@ -345,6 +345,38 @@ void testMremapRangeValidation() {
     }
 }
 
+void testMremapAfterFutexWake() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 old = 0x08000000;
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    constexpr U32 wake = 1; // FUTEX_WAKE
+    constexpr U32 size = 2 * K_PAGE_SIZE;
+    if (memory->mmap(thread, old, size, rw, flags, -1, 0) != old ||
+        memory->mmap(thread, old + size, K_PAGE_SIZE, K_PROT_NONE, flags, -1, 0) != old + size ||
+        thread->futex(old, wake, 1, 0, 0, 0, false)) {
+        testFail("cannot prepare mremap after FUTEX_WAKE");
+        return;
+    }
+
+    // Only the first page was used for a futex. Both pages still belong to
+    // the same mapping and must be resizable together, even after a move.
+    const U32 moved = memory->mremap(thread, old, size, 3 * K_PAGE_SIZE, 1);
+    if (moved >= (U32)-4095 || moved == old || memory->isPageMapped(old >> K_PAGE_SHIFT)) {
+        testFail("mremap rejected a mapping containing a futex");
+        return;
+    }
+    if (memory->mremap(thread, moved, 3 * K_PAGE_SIZE, 4 * K_PAGE_SIZE, 0) != moved) {
+        testFail("mremap could not grow the moved futex mapping");
+    }
+    if (memory->mprotect(thread, moved, K_PAGE_SIZE, K_PROT_READ) ||
+        memory->mremap(thread, moved, 2 * K_PAGE_SIZE, K_PAGE_SIZE, 0) != (U32)-K_EFAULT) {
+        testFail("mremap did not distinguish different page permissions");
+    }
+}
+
 void testMremapHighAreaExhausted() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
