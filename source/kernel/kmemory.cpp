@@ -960,6 +960,11 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
             return -K_EFAULT;
         }
         for (U32 i = 0; i < oldPageCount; i++) {
+            // External owners release these mappings by their original address
+            // and length. Even shrinking would let another mapping reuse the tail.
+            if (roundedOldSize != roundedNewSize && data->mmu[oldPageStart + i].addressBound) {
+                return -K_ENOMEM;
+            }
             if ((getPageFlags(oldPageStart + i) & ~PAGE_FUTEX) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
                 return -K_EFAULT;
             }
@@ -1006,8 +1011,8 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
                 MMU& target = data->mmu[page];
                 target.setFlags(source.flags);
                 if (ramPageIsNative(ram)) {
-                    // The host owner can release its buffer at the original
-                    // address. Keep an independent copy of the requested bytes.
+                    // For unguarded native backing, the host can release the original
+                    // buffer. Keep an independent copy of the requested bytes.
                     RamPage copy;
                     try {
                         copy = ramPageAlloc();
@@ -2019,6 +2024,7 @@ U32 KMemory::mapNativeMemory(void* hostAddress, U32 size) {
         mmu.setFlags(PAGE_MAPPED | PAGE_READ | PAGE_WRITE);
         RamPage ramPage = ramPageAllocNative((U8*)hostAddress + K_PAGE_SIZE * i);
         mmu.setPage(this, result + i, PageType::Ram, ramPage);
+        mmu.addressBound = 1; // unmapNativeMemory releases this exact range and its guards.
         data->onPageChanged(result + i);
         ramPageRelease(ramPage); // setPage retains
     }

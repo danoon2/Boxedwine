@@ -383,12 +383,11 @@ void testMremapAfterFutexWake() {
 }
 
 void testMremapNativeMemory() {
-    // The host owner will release the original address, even after a move.
-    std::vector<U8> storage(3 * K_PAGE_SIZE);
+    constexpr U32 size = 16 * K_PAGE_SIZE;
+    std::vector<U8> storage(size + K_PAGE_SIZE);
     U8* base = (U8*)(((uintptr_t)storage.data() + K_PAGE_MASK) & ~(uintptr_t)K_PAGE_MASK);
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
-    constexpr U32 size = 2 * K_PAGE_SIZE;
     const U32 old = memory->mapNativeMemory(base, size);
     if (!old) {
         testFail("cannot prepare native mremap");
@@ -396,20 +395,36 @@ void testMremapNativeMemory() {
     }
     base[0] = 0x12;
     base[size - 1] = 0xab;
-    const U32 moved = memory->mremap(guest.thread, old, size, size + K_PAGE_SIZE, 1);
-    memory->unmapNativeMemory(old, size);
-    if (moved >= (U32)-4095 || moved == old || !memory->canRead(moved, size + K_PAGE_SIZE)) {
-        testFail("mremap could not move the guarded native mapping");
+    const U32 page = old >> K_PAGE_SHIFT;
+    if (memory->mremap(guest.thread, old, size, size - 1, 1) != old ||
+        memory->mremap(guest.thread, old, size, size + K_PAGE_SIZE, 1) != (U32)-K_ENOMEM ||
+        memory->mremap(guest.thread, old, size, K_PAGE_SIZE, 0) != (U32)-K_ENOMEM ||
+        !memory->isPageMapped(page - 1) || !memory->isPageMapped(page + size / K_PAGE_SIZE) ||
+        !memory->canRead(old, size) || memory->readb(old) != 0x12 || memory->readb(old + size - 1) != 0xab) {
+        testFail("mremap changed a native buffer or its guards before owner cleanup");
         return;
     }
+
+    // The last native page is aligned for an independent allocation if freed early.
+    const U32 other = memory->mmap(guest.thread, 0, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+        K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0);
+    if (other >= (U32)-4095) {
+        testFail("cannot allocate alongside native buffer");
+        return;
+    }
+    memory->writed(other, 0x1234abcd);
+    memory->unmapNativeMemory(old, size);
+    if (!memory->canRead(other, K_PAGE_SIZE) || memory->readd(other) != 0x1234abcd) {
+        testFail("native owner cleanup removed an unrelated allocation");
+    }
     const RamPage first{(RAM_TYPE)base >> K_PAGE_SHIFT};
-    if (ramPageUseCount(first) || ramPageUseCount(RamPage{first.value + 1})) {
+    if (ramPageUseCount(first) || ramPageUseCount(RamPage{first.value + size / K_PAGE_SIZE - 1})) {
         testFail("mremap retained native storage after owner cleanup");
     }
-    base[0] = base[size - 1] = 0;
-    if (memory->readb(moved) != 0x12 || memory->readb(moved + size - 1) != 0xab ||
-        memory->readd(moved + size) != 0) {
-        testFail("mremap did not preserve an independent copy of native data");
+    for (U32 i = 0; i < size / K_PAGE_SIZE + 2; ++i) {
+        if (memory->isPageMapped(page - 1 + i)) {
+            testFail("native owner cleanup left page %u mapped", i);
+        }
     }
 }
 
