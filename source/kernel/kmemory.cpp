@@ -1212,6 +1212,13 @@ U32 KMemory::mapPages(KThread* thread, U32 startPage, const std::vector<RamPage>
         return 0;        
     }
     this->data->allocPages(thread, startPage, (U32)pages.size(), permissions | PAGE_MAPPED, 0, 0, nullptr, pages.data());
+    // shmat supplies shared pages here and records the initial address for
+    // shmdt. Anonymous MAP_SHARED mappings go through mmap and remain movable.
+    if (permissions & PAGE_SHARED) {
+        for (U32 i = 0; i < pages.size(); ++i) {
+            data->mmu[startPage + i].addressBound = 1;
+        }
+    }
     return startPage << K_PAGE_SHIFT;
 }
 

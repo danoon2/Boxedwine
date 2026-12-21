@@ -428,6 +428,53 @@ void testMremapNativeMemory() {
     }
 }
 
+void testMremapShmAttachment() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 size = 2 * K_PAGE_SIZE;
+    constexpr U32 grow = size + K_PAGE_SIZE;
+    const U32 id = KSystem::shmget(thread, 0, size, 0600);
+    U32 old = 0, alias = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &old) ||
+        KSystem::shmat(thread, id, old + size, 0, 0, &alias)) {
+        testFail("cannot prepare adjacent System V attachments");
+        return;
+    }
+    memory->writed(old + K_PAGE_SIZE, 0x1234abcd);
+    // The second attachment blocks growth of the first but can grow in place.
+    if (memory->mremap(thread, old, size, size, 1) != old ||
+        memory->mremap(thread, old, size, grow, 1) != (U32)-K_ENOMEM ||
+        memory->mremap(thread, alias, size, grow, 0) != (U32)-K_ENOMEM ||
+        memory->mremap(thread, alias, size, K_PAGE_SIZE, 1) != (U32)-K_ENOMEM ||
+        memory->isPageMapped((alias + size) >> K_PAGE_SHIFT) ||
+        !memory->canRead(old, size) || !memory->canRead(alias, size) ||
+        memory->readd(old + K_PAGE_SIZE) != 0x1234abcd || memory->readd(alias + K_PAGE_SIZE) != 0x1234abcd) {
+        testFail("mremap changed a System V attachment");
+        return;
+    }
+    if (KSystem::shmdt(thread, old) || memory->isPageMapped(old >> K_PAGE_SHIFT) ||
+        memory->isPageMapped((old >> K_PAGE_SHIFT) + 1) || !memory->canRead(alias, size) ||
+        memory->readd(alias + K_PAGE_SIZE) != 0x1234abcd) {
+        testFail("shmdt did not remove exactly the original attachment");
+        return;
+    }
+
+    // Reusing those pages for anonymous shared memory must clear the restriction.
+    if (memory->mmap(thread, old, size, K_PROT_READ | K_PROT_WRITE,
+        K_MAP_SHARED | K_MAP_ANONYMOUS | K_MAP_FIXED, -1, 0) != old) {
+        testFail("cannot reuse the detached range");
+        return;
+    }
+    memory->writed(old, 0xabcdef01);
+    const U32 moved = memory->mremap(thread, old, size, grow, 1);
+    if (moved >= (U32)-4095 || moved == old || KSystem::shmdt(thread, alias) ||
+        !memory->canRead(moved, grow) || memory->readd(moved) != 0xabcdef01 ||
+        !(memory->getPageFlags(moved >> K_PAGE_SHIFT) & PAGE_SHARED)) {
+        testFail("mremap failed to move anonymous shared memory after shmdt");
+    }
+}
+
 static void checkMremapFallback(U32 firstFree, U32 prot) {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
