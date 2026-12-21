@@ -171,6 +171,8 @@ void testMremapAreaBoundary();
 void testMremapAfterFutexWake();
 void testMremapNativeMemory();
 void testMremapShmAttachment();
+void testShmdtPreservesReplacements();
+void testMremapPreservesCallback();
 void testMremapHighAreaExhausted();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
@@ -1334,6 +1336,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
     {testMremapNativeMemory, "Test mremap preserves native buffer ownership", TEST_ENTRY_SERIAL},
     {testMremapShmAttachment, "Test mremap preserves System V attachments", TEST_ENTRY_SERIAL},
+    {testShmdtPreservesReplacements, "Test shmdt preserves replacement mappings", TEST_ENTRY_SERIAL},
+    {testMremapPreservesCallback, "Test mremap preserves the callback page", TEST_ENTRY_SERIAL},
     {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},

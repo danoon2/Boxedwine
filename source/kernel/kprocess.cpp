@@ -3829,7 +3829,7 @@ U32 KProcess::shmdt(U32 shmaddr) {
 
     std::shared_ptr<AttachedSHM> attached = this->attachedShm[shmaddr];
     if (attached) {
-        U32 result = memory->unmap(shmaddr, attached->shm->len);
+        U32 result = memory->unmapShm(shmaddr, attached->shm->pages);
         if (result) {
             return result;
         }

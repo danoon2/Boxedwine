@@ -773,7 +773,9 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                     return -K_ENOMEM;
                 }
                 for (U32 page = pageStart; page < pageStart + pageCount; page++) {
-                    if (isPageMapped(page)) {
+                    // As in reserveAddress, any flags mark occupied space.
+                    // Internal pages such as the signal callback lack PAGE_MAPPED.
+                    if (getPageFlags(page) != 0) {
                         return -K_EEXIST;
                     }
                 }
@@ -1212,6 +1214,38 @@ U32 KMemory::unmap(U32 address, U32 len) {
             if (!mapping->lease->isRetired()) {
                 process->queuePendingMappedFileRetirement(mapping, (S32)retireResult);
             }
+        }
+    }
+    return 0;
+}
+
+U32 KMemory::unmapShm(U32 address, const std::vector<RamPage>& pages) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+    const U32 startPage = address >> K_PAGE_SHIFT;
+    if (pages.size() > K_NUMBER_OF_PAGES - startPage) {
+        return -K_EINVAL;
+    }
+
+    // MAP_FIXED or munmap can split an attachment. Check the original backing
+    // under the same lock as the unmap, since even another System V attachment
+    // can now occupy a hole.
+    auto belongsToAttachment = [&](U32 i) {
+        MMU& mmu = data->mmu[startPage + i];
+        return mmu.addressBound && mmu.getRamPageIndex().value == pages[i].value;
+    };
+    std::vector<MappedFilePtr> retirements; // System V pages have no file leases.
+    for (U32 i = 0; i < pages.size();) {
+        if (!belongsToAttachment(i)) {
+            ++i;
+            continue;
+        }
+        const U32 first = i++;
+        while (i < pages.size() && belongsToAttachment(i)) {
+            ++i;
+        }
+        U32 result = unmapLocked((startPage + first) << K_PAGE_SHIFT, (i - first) << K_PAGE_SHIFT, retirements);
+        if (result) {
+            return result;
         }
     }
     return 0;

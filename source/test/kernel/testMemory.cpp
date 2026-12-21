@@ -583,6 +583,82 @@ void testMremapShmAttachment() {
     }
 }
 
+void testShmdtPreservesReplacements() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    const U32 id = KSystem::shmget(thread, 0, 5 * K_PAGE_SIZE - 1, 0600);
+    U32 base = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &base)) {
+        testFail("cannot prepare System V attachment for partial replacement");
+        return;
+    }
+
+    // Replace one page directly and reuse another hole for a different
+    // attachment. Both replacements have the same permissions as the original.
+    const U32 anon = base + K_PAGE_SIZE;
+    const U32 other = base + 3 * K_PAGE_SIZE;
+    const U32 otherId = KSystem::shmget(thread, 0, K_PAGE_SIZE, 0600);
+    U32 attached = 0;
+    if (memory->mmap(thread, anon, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+            K_MAP_SHARED | K_MAP_ANONYMOUS | K_MAP_FIXED, -1, 0) != anon ||
+        memory->unmap(other, K_PAGE_SIZE) ||
+        KSystem::shmat(thread, otherId, other, 0, 0, &attached) || attached != other) {
+        testFail("cannot replace pages of a System V attachment");
+        return;
+    }
+    memory->writed(anon, 0x1234abcd);
+    memory->writed(other, 0xabcdef01);
+    if (KSystem::shmdt(thread, base) || KSystem::shmdt(thread, base) != (U32)-K_EINVAL) {
+        testFail("shmdt did not retire the original attachment exactly once");
+        return;
+    }
+    const U32 page = base >> K_PAGE_SHIFT;
+    if (memory->isPageMapped(page) || memory->isPageMapped(page + 2) || memory->isPageMapped(page + 4)) {
+        testFail("shmdt left part of the original attachment mapped");
+    }
+    if (!memory->canRead(anon, K_PAGE_SIZE) || memory->readd(anon) != 0x1234abcd ||
+        !memory->canRead(other, K_PAGE_SIZE) || memory->readd(other) != 0xabcdef01) {
+        testFail("shmdt removed or changed a replacement mapping");
+    }
+    if (KSystem::shmdt(thread, other) || memory->isPageMapped(page + 3)) {
+        testFail("cannot detach the replacement System V mapping independently");
+    }
+}
+
+void testMremapPreservesCallback() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 old = CALL_BACK_ADDRESS - 2 * K_PAGE_SIZE;
+    constexpr U32 grow = 3 * K_PAGE_SIZE;
+    constexpr U32 callbackPage = CALL_BACK_ADDRESS >> K_PAGE_SHIFT;
+    const U32 callbackFlags = memory->getPageFlags(callbackPage);
+    const U32 callbackData = memory->readd(CALL_BACK_ADDRESS);
+    auto callbackIntact = [&]() {
+        return memory->getPageFlags(callbackPage) == callbackFlags && memory->readd(CALL_BACK_ADDRESS) == callbackData;
+    };
+    if (memory->mmap(thread, old, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+            K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED, -1, 0) != old) {
+        testFail("cannot prepare mremap below the callback page");
+        return;
+    }
+    memory->writed(old, 0x1234abcd);
+    // The first page of the extension is free, but the second holds the callback.
+    if (memory->mremap(thread, old, K_PAGE_SIZE, grow, 0) != (U32)-K_ENOMEM ||
+        memory->isPageMapped(callbackPage - 1) || !callbackIntact() ||
+        !memory->canRead(old, K_PAGE_SIZE) || memory->readd(old) != 0x1234abcd) {
+        testFail("in-place mremap grew over the callback or damaged the source");
+        return;
+    }
+    const U32 moved = memory->mremap(thread, old, K_PAGE_SIZE, grow, 1 /* MREMAP_MAYMOVE */);
+    if (moved >= (U32)-4095 || memory->isPageMapped(old >> K_PAGE_SHIFT) ||
+        !callbackIntact() || !memory->canRead(moved, grow) || memory->readd(moved) != 0x1234abcd ||
+        memory->readd(moved + 2 * K_PAGE_SIZE) != 0) {
+        testFail("mremap did not move the mapping intact around the callback");
+    }
+}
+
 static void checkMremapFallback(U32 firstFree, U32 prot) {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
