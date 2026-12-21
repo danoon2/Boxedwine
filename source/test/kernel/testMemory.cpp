@@ -290,6 +290,46 @@ void testInitialStackLinearAlignment() {
     memory->unmap(mappingStart, MAX_STACK_SIZE);
 }
 
+void testMremapHighAreaExhausted() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 old = 0x08000000;
+    constexpr U32 high = (U32)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT;
+    constexpr U32 low = (U32)ADDRESS_PROCESS_MMAP_LOW_START << K_PAGE_SHIFT;
+    constexpr U32 firstFree = 0x80000000u;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    constexpr U32 word = 0x1234abcd;
+    auto map = [&](U32 address, U32 len, U32 permissions) {
+        return memory->mmap(thread, address, len, permissions,
+            K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED, -1, 0) == address;
+    };
+
+    // Block in-place growth and leave fewer than 16 pages above the callback.
+    // Force the fallback to return the first address with bit 31 set.
+    if (!map(old, K_PAGE_SIZE, rw) || !map(old + K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_NONE) ||
+        !map(high, CALL_BACK_ADDRESS - high, K_PROT_NONE) ||
+        !map(low, firstFree - low, K_PROT_NONE)) {
+        testFail("cannot prepare mremap fallback");
+        return;
+    }
+
+    memory->writed(old, word);
+    const U32 savedVersion = KSystem::wineMajorVersion;
+    KSystem::wineMajorVersion = 0;
+    const U32 moved = memory->mremap(thread, old, K_PAGE_SIZE, 16 * K_PAGE_SIZE, 1 /* MREMAP_MAYMOVE */);
+    KSystem::wineMajorVersion = savedVersion;
+    if (moved != firstFree || !memory->isPageMapped(moved >> K_PAGE_SHIFT)) {
+        testFail("expected mremap to map %08x, returned %08x", firstFree, moved);
+        return;
+    }
+    const bool oldMapped = memory->isPageMapped(old >> K_PAGE_SHIFT);
+    const U32 actual = memory->readd(moved);
+    if (oldMapped || actual != word) {
+        testFail("mremap returned %08x, oldMapped=%d data=%08x expected=%08x", moved, oldMapped, actual, word);
+    }
+}
+
 void testMmapStackEndAlignment() {
     auto& context = testContext();
     KMemory* memory = context.memory;

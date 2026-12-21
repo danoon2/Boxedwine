@@ -1004,7 +1004,8 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
         }
         if ((flags & 1) != 0) { // MREMAP_MAYMOVE
             result = this->mmap(thread, 0, newsize, prot, f | K_MAP_ANONYMOUS, -1, 0);
-            if ((S32)result < 0) {
+            // Valid guest addresses can have bit 31 set. Only -4095 through -1 are errors.
+            if (result >= (U32)-4095) {
                 return result;
             }
             this->memcpy(result, oldaddress, oldsize);
