@@ -164,6 +164,7 @@ void testEventWriteAcceptsReadOnlySource();
 void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
+void testMmapFinalGuestPage();
 void testMmapFragmentedAddressSpace();
 void testMremapRangeValidation();
 void testMremapAreaBoundary();
@@ -1326,6 +1327,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testEventReadPreservesPrivateClone, "Test eventfd read preserves private clone", TEST_ENTRY_SERIAL},
     {testMemoryCompareAcceptsReadOnlyPages, "Test memory comparison accepts read-only pages", TEST_ENTRY_SERIAL},
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
+    {testMmapFinalGuestPage, "Test mmap and mremap through the final guest page", TEST_ENTRY_SERIAL},
     {testMmapFragmentedAddressSpace, "Test mmap uses the last guest-aligned hole", TEST_ENTRY_SERIAL},
     {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
     {testMremapAreaBoundary, "Test mremap stays within its allocation area", TEST_ENTRY_SERIAL},

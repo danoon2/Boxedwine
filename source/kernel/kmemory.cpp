@@ -648,7 +648,7 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
 
     // A non-fixed hint need not fit. Only a fixed mapping has to use addr.
     const bool fixed = (flags & (K_MAP_FIXED | K_MAP_FIXED_NOREPLACE)) != 0;
-    if (!len || (fixed && 0xFFFFFFFF - addr < len)) {
+    if (!len || (fixed && (U64)addr + len > 0x100000000ULL)) {
         return -K_EINVAL;
     }
     if ((shared && priv) || (!shared && !priv)) {

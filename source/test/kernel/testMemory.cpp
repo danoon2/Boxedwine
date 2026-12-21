@@ -312,6 +312,42 @@ void testMmapHintPastGuestEnd() {
     KSystem::wineMajorVersion = savedVersion;
 }
 
+void testMmapFinalGuestPage() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 last = 0xfffff000u;
+    constexpr U32 old = last - K_PAGE_SIZE;
+    constexpr U32 flags = K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+
+    if (memory->mmap(thread, last, K_PAGE_SIZE, rw, flags, -1, 0) != last) {
+        testFail("MAP_FIXED rejected a full page ending exactly at 4 GiB");
+    } else {
+        memory->writed(0xfffffffcu, 0x1234abcd);
+        if (memory->mmap(thread, last, 0, rw, flags, -1, 0) != (U32)-K_EINVAL ||
+            memory->mmap(thread, last, K_PAGE_SIZE + 1, rw, flags, -1, 0) != (U32)-K_EINVAL ||
+            memory->readd(0xfffffffcu) != 0x1234abcd) {
+            testFail("invalid MAP_FIXED request replaced the last guest page");
+        }
+        if (memory->unmap(last, K_PAGE_SIZE)) {
+            testFail("cannot unmap the last guest page");
+            return;
+        }
+    }
+
+    if (memory->mmap(thread, old, K_PAGE_SIZE, rw, flags, -1, 0) != old) {
+        testFail("cannot prepare mremap into the last guest page");
+        return;
+    }
+    memory->writed(old, 0xabcdef01);
+    if (memory->mremap(thread, old, K_PAGE_SIZE, 2 * K_PAGE_SIZE, 0) != old ||
+        !memory->isPageMapped(last >> K_PAGE_SHIFT) || memory->readd(old) != 0xabcdef01 ||
+        memory->readd(0xfffffffcu) != 0) {
+        testFail("mremap could not grow in place through the last guest page");
+    }
+}
+
 void testMmapFragmentedAddressSpace() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
