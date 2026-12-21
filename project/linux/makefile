@@ -186,7 +186,7 @@ CPPFLAGS ?= -std=c++20 -O2 $(EXTRA_CPP_FLAGS) $(GCC_EXTRA_FLAGS) -Werror=switch 
 CFLAGS ?= -O2 $(INCLUDES)
 $(filter %/lib/libudfread/src/udfread.c.o,$(OBJS)): CFLAGS += -DUDFREAD_BLOCK_INPUT_ONLY
 $(filter %/lib/libudfread/src/udfread.c.o %/lib/libudfread/src/ecma167.c.o,$(OBJS)): CFLAGS += -MMD -MP
-LDFLAGS = -L./linux_build/lib -lcurl -lssl -lcrypto -lpthread -lm -lz -lGL -lstdc++ -lstdc++fs $(SDL_LIBS)
+LDFLAGS = -L./linux_build/lib -lcurl -lssl -lcrypto -lpthread -lm -lz -lGL -lstdc++ $(SDL_LIBS)
 # Unit tests compile out the status bar and do not need Wayland development
 # libraries. Keep the dependency on release/native builds that use the surface.
 ifneq ($(BUILD_DIR),Build/Test$(AUTOMATION_SUFFIX))

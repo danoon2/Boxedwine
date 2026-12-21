@@ -67,7 +67,16 @@ def write_documentation(destination, version):
         'The complete GPL version 2 text is in /usr/share/common-licenses/GPL-2.\n'
         'Third-party notices are included in the licenses directory.\n'
         'Wine icon notices are also included under /usr/lib/boxedwine/ui/resources/AppIcons.\n')
-    licenses = destination / 'licenses'; licenses.mkdir()
+    write_licenses(destination / 'licenses')
+    date = formatdate(int(os.environ.get('SOURCE_DATE_EPOCH', time.time())), localtime=False)
+    changelog = (f'boxedwine ({version}) unstable; urgency=medium\n\n'
+                 '  * Package the native Linux UI, private runtime and standalone command.\n\n'
+                 f' -- {MAINTAINER}  {date}\n')
+    (destination / 'changelog.Debian.gz').write_bytes(gzip.compress(changelog.encode(), mtime=0))
+
+
+def write_licenses(licenses):
+    licenses.mkdir(parents=True)
     for component, filename in (
             ('asmjit', 'LICENSE.md'), ('softfloat', 'COPYING.txt'), ('glew', 'LICENSE.txt'),
             ('imgui', 'LICENSE.txt'), ('pugixml', 'LICENSE.md'), ('simde', 'COPYING'),
@@ -79,11 +88,6 @@ def write_documentation(destination, version):
                                 ('tinyfiledialogs', 'lib/imgui/addon/imguitinyfiledialogs.cpp')):
         source = (REPO / filename).read_text()
         (licenses / (component + '.txt')).write_text(source[:source.index('*/') + 2] + '\n')
-    date = formatdate(int(os.environ.get('SOURCE_DATE_EPOCH', time.time())), localtime=False)
-    changelog = (f'boxedwine ({version}) unstable; urgency=medium\n\n'
-                 '  * Package the native Linux UI, private runtime and standalone command.\n\n'
-                 f' -- {MAINTAINER}  {date}\n')
-    (destination / 'changelog.Debian.gz').write_bytes(gzip.compress(changelog.encode(), mtime=0))
 
 
 def build_package(stage, destination, architecture, version):

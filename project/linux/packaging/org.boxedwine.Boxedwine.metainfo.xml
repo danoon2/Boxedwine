@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.boxedwine.Boxedwine</id>
+  <name>Boxedwine</name>
+  <summary>Run 16-bit and 32-bit Windows games and apps</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <developer id="org.boxedwine">
+    <name>The Boxedwine Team</name>
+  </developer>
+  <description>
+    <p>Boxedwine runs Windows games and applications using Wine and an emulated
+    x86 processor. Try a demo or add a Windows installer to your library.</p>
+    <p>Boxedwine downloads Windows support the first time you need it. Games
+    and applications that require 64-bit Windows are unsupported.</p>
+  </description>
+  <launchable type="desktop-id">org.boxedwine.Boxedwine.desktop</launchable>
+  <url type="homepage">https://boxedwine.org/</url>
+  <url type="bugtracker">https://github.com/danoon2/Boxedwine/issues</url>
+  <url type="vcs-browser">https://github.com/danoon2/Boxedwine</url>
+</component>

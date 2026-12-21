@@ -11,8 +11,8 @@ Native packages: Debian 13+, Ubuntu 24.04+, Linux Mint 22+, or Fedora 40+ with
 GTK 4.14 and libadwaita 1.5. Use a currently maintained Fedora release. The source
 supports x86-64 and AArch64; compile the engine on the target architecture.
 Python 3.12+ is the tested baseline (the backend uses Python 3.10-compatible syntax).
-Debian 12's normal packages do not meet the GTK/libadwaita baseline. A newer
-isolated runtime, such as a future Flatpak package, is needed there.
+Debian 12's normal packages do not meet the GTK/libadwaita baseline. The
+[Flatpak](#flatpak) uses its own GNOME runtime.
 
 Install the UI dependencies on Debian/Ubuntu/Mint:
 
@@ -202,6 +202,50 @@ The same helper supports `--architecture amd64` on an x64 host. It requires a
 matching CPU; it does not cross-compile. Runtime validation on target machines
 is still required, especially for the M1's 16 KiB page-size environment.
 
+## Flatpak
+
+### Install and run
+
+Use the x64 bundle on x86_64 and the arm64 bundle on aarch64. From the directory
+containing the downloaded file, run the following commands. Substitute
+`Boxedwine-linux-arm64.flatpak` on Arm64.
+
+```sh
+flatpak install --user ./Boxedwine-linux-x64.flatpak
+flatpak run org.boxedwine.Boxedwine
+```
+
+Flatpak can fetch the GNOME runtime from Flathub. Boxedwine offers to
+download Windows support the first time you need it. The Flatpak keeps its
+library in `~/.var/app/org.boxedwine.Boxedwine/data/boxedwine`, separate from
+the native Linux library. Use the file chooser to grant access to files.
+For installers with several files, select the folder that contains them.
+
+### Build a local bundle
+
+On each target architecture, start in `project/linux` with Python 3 and
+Flatpak installed. The following commands configure Flathub and install
+the build tools for your user account.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50
+python3 build_flatpak.py --jobs 6
+```
+
+The script verifies the Zenity source archive and compiles the disc picker
+and Boxedwine inside the GNOME SDK. It writes a standalone bundle to
+`Build/Deploy/Linux/x64/` or `Build/Deploy/Linux/arm64/`. It does not install
+the app or publish it to a repository. These local bundles are unsigned.
+
+After installing the bundle, run this test in a graphical session with the
+pinned full Wine filesystem. Add `--catalog /path/to/catalog.zip` to include
+the Demos screen. The test uses temporary libraries inside the sandbox.
+
+```sh
+python3 ui/tests/flatpak_smoke.py --wine /path/to/TinyCore15Wine11.0.zip
+```
+
 ## Manual staging and installation
 
 To include the standalone build when staging locally:
@@ -230,7 +274,7 @@ python3 ui/build.py --prefix /usr --destdir /tmp/boxedwine-package
 Put the prefix's `bin` directory on PATH for desktop launchers. A package should
 declare its GTK, libadwaita, Python GObject, SDL2, OpenGL, curl, OpenSSL and zlib
 runtime dependencies. For Debian-family systems, prefer the `.deb` package.
-RPM, Flatpak, and a signed APT update repository are not provided yet.
+RPM and a signed APT update repository are not provided yet.
 
 ## Behavior and data
 
