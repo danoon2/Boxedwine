@@ -120,10 +120,11 @@ SNAPSHOT_ARGS=()
 # Jenkins unstashes the web build into project/linux/Deploy/Web before this
 # script runs. The Emscripten build stage populates these dirs from the
 # release, multiThreaded, jit, and multiThreadedJit targets.
-SINGLE_THREADED_DIR="${BUILD_SITE_SINGLE_THREADED_DIR:-$ROOT_DIR/project/linux/Deploy/Web/SingleThreaded}"
-MULTI_THREADED_DIR="${BUILD_SITE_MULTI_THREADED_DIR:-$ROOT_DIR/project/linux/Deploy/Web/MultiThreaded}"
-SINGLE_THREADED_JIT_DIR="${BUILD_SITE_SINGLE_THREADED_JIT_DIR:-$ROOT_DIR/project/linux/Deploy/Web/SingleThreadedJit}"
-MULTI_THREADED_JIT_DIR="${BUILD_SITE_MULTI_THREADED_JIT_DIR:-$ROOT_DIR/project/linux/Deploy/Web/MultiThreadedJit}"
+WEB_DIR="$ROOT_DIR/project/linux/Deploy/Web/www"
+SINGLE_THREADED_DIR="${BUILD_SITE_SINGLE_THREADED_DIR:-$WEB_DIR/st}"
+MULTI_THREADED_DIR="${BUILD_SITE_MULTI_THREADED_DIR:-$WEB_DIR/mt}"
+SINGLE_THREADED_JIT_DIR="${BUILD_SITE_SINGLE_THREADED_JIT_DIR:-$WEB_DIR/st-jit}"
+MULTI_THREADED_JIT_DIR="${BUILD_SITE_MULTI_THREADED_JIT_DIR:-$WEB_DIR/mt-jit}"
 if [ "$PRUNE_ONLY" = 1 ]; then
     : # Retention maintenance needs only the metadata snapshot.
 elif [ "$BUILD_RESULT" != SUCCESS ]; then

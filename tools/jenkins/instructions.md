@@ -1321,6 +1321,28 @@ visible to the browser when its package isolates `/tmp`). Jenkins runs the
 JavaScript checks before each unit-test build and the Firefox checks once in
 the ST build.
 
+# Web package in the Jenkins build
+
+The Emscripten stage runs `tools/jenkins/package-web.sh` from
+`project/emscripten` after the four normal builds. It creates `Deploy/Web`
+for the `web` stash. The main build ZIP includes that folder directly.
+The publisher reads only the players in `Web/www/{st,st-jit,mt,mt-jit}`
+for the hosted demo pages and continues to reference shared demo assets.
+
+The Linux x64 worker uses Go 1.24+ if available. Otherwise the helper
+downloads a checksum-pinned Go SDK to the worker's user cache under
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/web`. Pinball is cached there
+after verification. Set `BOXEDWINE_PINBALL_ZIP` to use an existing local
+copy. Go is only needed to build the launchers.
+
+The build records the engine commit's web filesystem version, filename,
+size and SHA-256 in `Web/launchers/filesystem.json`. The first local launch
+downloads the numbered ZIP into `Web/www/data/`. If the download fails,
+the launcher prints the URL and exact destination. The same instructions
+are in `Web/README.txt` and `Web/www/guide.html` for manual hosting.
+The [offline release](../../project/emscripten/buildInstructions.md#package-the-offline-web-demo)
+continues to include the verified filesystem.
+
 # Local Build Site
 
 `local-build-site.sh` builds a local copy of the Boxedwine web demo site so Emscripten builds can be tested in a browser before publishing anything.

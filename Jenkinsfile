@@ -564,6 +564,8 @@ portable/CommandLine/boxedwine in each Linux architecture folder is the standalo
 The command-line app does not require Python, GTK, or libadwaita.
 See each portable folder's README.md for full dependencies and installation options.
 Mac builds are included under Mac/.
+For the browser demo, open Web/README.txt and run the launcher for your platform.
+The first launch downloads the Wine filesystem pinned to this build.
 README
             zip -r build-$BUILD_NUMBER.zip *
             '''
@@ -761,7 +763,6 @@ pipeline {
             parallel {
                 stage ('Build Emscripten') {
                     agent {
-                        // Packaging uses /var/www/buildfiles on the Linux x64 worker.
                         label "emscripten && linux64"
                     }
                     steps {
@@ -776,32 +777,10 @@ pipeline {
                                 rm -rf Deploy
                                 make clean
 
-                                build_web_target() {
-                                    local make_target="$1"
-                                    local build_dir="$2"
-                                    local deploy_name="$3"
-                                    local deploy_dir="Deploy/Web/${deploy_name}"
-
-                                    make "${make_target}"
-                                    if [ ! -f "${build_dir}/boxedwine.wasm" ]
-                                    then
-                                        echo "${build_dir}/boxedwine.wasm DOES NOT exist."
-                                        exit 999
-                                    fi
-
-                                    mkdir -p "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.html" "${deploy_dir}"
-                                    cp boxedwine.css "${deploy_dir}"
-                                    cp boxedwine-shell.js "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.js" "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.wasm" "${deploy_dir}"
-                                }
-
-                                build_web_target release Build/Release SingleThreaded
-                                build_web_target multiThreaded Build/MultiThreaded MultiThreaded
-                                build_web_target jit Build/Jit SingleThreadedJit
-                                build_web_target multiThreadedJit Build/MultiThreadedJit MultiThreadedJit
-                                cp /var/www/buildfiles/* "Deploy/Web/"
+                                for target in release multiThreaded jit multiThreadedJit; do
+                                    make "$target"
+                                done
+                                bash ../../tools/jenkins/package-web.sh
                             ''' 
                         }
                         dir("project/emscripten") {

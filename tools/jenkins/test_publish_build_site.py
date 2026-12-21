@@ -128,8 +128,8 @@ class PublishWorkflowTests(unittest.TestCase):
         artifact = self.root / "build.zip"
         artifact.write_bytes(b"stale or partial build")
         self.environment["BUILD_SITE_ARTIFACT"] = str(artifact)
-        for mode in ("SingleThreaded", "MultiThreaded", "SingleThreadedJit", "MultiThreadedJit"):
-            (self.root / "project/linux/Deploy/Web" / mode).mkdir(parents=True)
+        for mode in ("st", "mt", "st-jit", "mt-jit"):
+            (self.root / "project/linux/Deploy/Web/www" / mode).mkdir(parents=True)
         apps = self.remote / 'demos/apps'
         apps.mkdir(parents=True, exist_ok=True)
         (apps / 'demos.json').write_text('{"demos": {}}')
@@ -265,9 +265,9 @@ class PublishWorkflowTests(unittest.TestCase):
                 (demo / 'old.zip').write_bytes(b'historical archive')
                 (demo / 'boxedwine.wasm').write_bytes(b'historical runtime')
                 (demo / 'index.html').write_text('historical demo links')
-        for mode in ('SingleThreaded', 'MultiThreaded', 'SingleThreadedJit', 'MultiThreadedJit'):
-            runtime = self.root / 'project/linux/Deploy/Web' / mode
-            for name in ('boxedwine.html', 'boxedwine.js', 'boxedwine-shell.js', 'boxedwine.css', 'boxedwine.wasm'):
+        for mode in ('st', 'mt', 'st-jit', 'mt-jit'):
+            runtime = self.root / 'project/linux/Deploy/Web/www' / mode
+            for name in ('boxedwine.html', 'boxedwine.js', 'boxedwine-shell.js', 'boxedwine.css', 'boxedwine.wasm', 'fsfs.js'):
                 (runtime / name).write_bytes((mode + '/' + name).encode())
             (runtime / 'stale.zip').write_bytes(b'must not be published')
 
@@ -290,6 +290,8 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertFalse(list(build.rglob('*.zip')))
         self.assertFalse(list(build.rglob('*.png')))
         self.assertEqual(4, len(list(build.rglob('boxedwine.wasm'))))
+        for mode in ('st', 'mt', 'st-jit', 'mt-jit'):
+            self.assertEqual((build / mode / 'fsfs.js').read_text(), mode + '/fsfs.js')
         for page in (build / 'index.html', self.remote / 'demos/index.html'):
             contents = page.read_text()
             queries = [parse_qs(urlsplit(unescape(link)).query) for link in re.findall(r'href="([^"]+boxedwine.html\?[^"]+)"', contents)]
