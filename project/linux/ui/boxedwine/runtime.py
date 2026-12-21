@@ -250,6 +250,10 @@ def default_emulator(directory=None):
 
 
 class Session:
+    # Wine can take longer than five seconds to exit during startup.
+    # Match the Windows launcher and reserve SIGKILL for a stalled shutdown.
+    STOP_TIMEOUT_SECONDS = 30
+
     def __init__(self, emulator, arguments, wine, log, installing=False, rotate=True, on_window=None, on_exit=None, environment=None):
         emulator = Path(emulator).absolute()
         if not emulator.is_file() or not os.access(emulator, os.X_OK):
@@ -351,7 +355,7 @@ class Session:
             self.process.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             pass
-        if not self.done.wait(5):
+        if not self.done.wait(self.STOP_TIMEOUT_SECONDS):
             self.force_stop()
         self.done.wait()
 

@@ -610,6 +610,22 @@ class CoreTests(unittest.TestCase):
         self.assertLess(log.stat().st_size, 4 * 1024**2 + 1000)
         self.assertIn(b'truncated', log.read_bytes())
 
+    def test_stop_terminates_an_engine_that_ignores_quit(self):
+        script = self.directory / 'stuck-engine'
+        script.write_text('#!/bin/sh\necho "Showing Window"\nread command\nexec sleep 60\n')
+        script.chmod(0o755)
+        session = Session(script, [], self.wine_source, self.directory / 'Logs/stuck.log')
+        try:
+            self.assertTrue(session.window.wait(10))
+            with patch.object(Session, 'STOP_TIMEOUT_SECONDS', .1):
+                session.stop()
+            self.assertEqual(session.code, -signal.SIGKILL)
+            self.assertTrue(session.stopped)
+        finally:
+            if not session.done.is_set():
+                session.force_stop()
+                session.done.wait()
+
     def test_pruning_keeps_removed_and_default_wine(self):
         app = self.portable(); self.library.remove(app)
         unused = self.library.directory / 'WinePackages' / ('1' * 64 + '.zip'); unused.write_bytes(b'unused')
