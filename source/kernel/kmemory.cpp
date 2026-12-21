@@ -776,17 +776,13 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 }
             }
         } else {
-            if (pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
-                return -K_ENOMEM;
-            }
-            if (pageStart == 0) {
-                // :TODO: this seems like a hack, there must be something wrong with how I implemented mmap
-                if (KSystem::wineMajorVersion >= 7 && (flags & K_MAP_BOXEDWINE) == 0) {
-                    pageStart = 0x10000;
-                } else {
-                    pageStart = ADDRESS_PROCESS_MMAP_START;
-                }
-            }
+            bool internal = (flags & K_MAP_BOXEDWINE) != 0;
+            // Like Linux, an address hint is only advisory. A hint that would
+            // reach the internal area, or that has no room above it, falls
+            // back to the default search instead of failing.
+            bool hinted = pageStart != 0 && pageStart + pageCount <= ADDRESS_PROCESS_MMAP_START;
+            // :TODO: this seems like a hack, there must be something wrong with how I implemented mmap
+            U32 defaultStart = (KSystem::wineMajorVersion >= 7 && !internal) ? ADDRESS_PROCESS_MMAP_LOW_START : ADDRESS_PROCESS_MMAP_START;
             bool alignForLinearMemory = data->useLinearMemoryJit() && ramPageLinearMemoryPageCount() > 1;
             U32 alignmentPhase = 0;
             if (mappedFile && ramPageUseLinearMemoryFileCacheBlock()) {
@@ -799,8 +795,20 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 // extent and permissions, but prefer an aligned stack top.
                 alignmentPhase = (0u - pageCount) & (ramPageLinearMemoryPageCount() - 1);
             }
-            if (!data->reserveAddress(pageStart, pageCount, &pageStart, false,
-                addr == 0 || alignForLinearMemory, PAGE_MAPPED, alignmentPhase)) {
+            bool reserved = hinted && data->reserveAddress(pageStart, pageCount, &pageStart, false,
+                alignForLinearMemory, PAGE_MAPPED, alignmentPhase);
+            if (!reserved) {
+                reserved = data->reserveAddress(defaultStart, pageCount, &pageStart, false,
+                    true, PAGE_MAPPED, alignmentPhase);
+            }
+            if (!reserved && !internal && defaultStart >= ADDRESS_PROCESS_MMAP_START) {
+                // Guests whose default area is the high one (Wine < 7, plain
+                // Linux programs) share it with Boxedwine's own mappings. Once
+                // it is full, use the free user address space below it.
+                reserved = data->reserveAddress(ADDRESS_PROCESS_MMAP_LOW_START, pageCount, &pageStart, false,
+                    true, PAGE_MAPPED, alignmentPhase);
+            }
+            if (!reserved) {
                 return -K_ENOMEM;
             }
             addr = pageStart << K_PAGE_SHIFT;

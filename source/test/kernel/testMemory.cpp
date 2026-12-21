@@ -359,4 +359,85 @@ void testMmapStackEndAlignment() {
     if (ordinary < (U32)-4095) memory->unmap(ordinary, fixedBytes);
 }
 
+
+void testMmapAddressSelection() {
+    auto& context = testContext();
+    KMemory* memory = context.memory;
+    KThread* thread = context.thread;
+    KMemoryData* data = getMemData(memory);
+    constexpr U32 flags = K_MAP_PRIVATE | K_MAP_ANONYMOUS;
+    constexpr U32 boundary = (U32)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT;
+    const U32 savedWineVersion = KSystem::wineMajorVersion;
+    auto failed = [](U32 address) { return address >= (U32)-4095; };
+
+    for (U32 wineVersion : {0u, 11u}) {
+        KSystem::wineMajorVersion = wineVersion;
+
+        // A hint that would run into the internal area is ignored, not ENOMEM.
+        const U32 crossing = memory->mmap(thread, boundary - K_PAGE_SIZE, 2 * K_PAGE_SIZE, K_PROT_READ, flags, -1, 0);
+        if (failed(crossing)) {
+            testFail("mmap hint crossing the internal boundary failed instead of falling back");
+        } else {
+            if (crossing < boundary && crossing + 2 * K_PAGE_SIZE > boundary) {
+                testFail("mmap hint fallback crossed the internal boundary");
+            }
+            memory->unmap(crossing, 2 * K_PAGE_SIZE);
+        }
+
+        // An occupied hint with no room above it below the boundary falls
+        // back to the default search and leaves the existing mapping alone.
+        const U32 fixed = boundary - 4 * K_PAGE_SIZE;
+        if (memory->mmap(thread, fixed, 4 * K_PAGE_SIZE, K_PROT_READ, flags | K_MAP_FIXED, -1, 0) != fixed) {
+            testFail("fixed mmap below the internal boundary failed");
+            continue;
+        }
+        const U32 hinted = memory->mmap(thread, fixed, 4 * K_PAGE_SIZE, K_PROT_READ, flags, -1, 0);
+        if (failed(hinted)) {
+            testFail("occupied mmap hint failed instead of falling back");
+        } else {
+            if (hinted < fixed + 4 * K_PAGE_SIZE && hinted + 4 * K_PAGE_SIZE > fixed) {
+                testFail("occupied mmap hint overlapped the existing mapping");
+            }
+            memory->unmap(hinted, 4 * K_PAGE_SIZE);
+        }
+        if (!memory->isPageMapped(fixed >> K_PAGE_SHIFT)) {
+            testFail("occupied mmap hint removed the existing mapping");
+        }
+        memory->unmap(fixed, 4 * K_PAGE_SIZE);
+    }
+
+    // A range found below the boundary must also end below it.
+    U32 result = 0;
+    if (data->reserveAddress(ADDRESS_PROCESS_MMAP_START - 1, 2, &result, false, false, PAGE_MAPPED)) {
+        testFail("reserveAddress returned a range crossing the internal boundary");
+        data->setPagesInvalid(result, 2);
+    }
+
+    // When the high area is the default and it is full, guest mappings use
+    // the free user address space below it. Boxedwine's own mappings do not.
+    KSystem::wineMajorVersion = 0;
+    std::vector<U32> filled;
+    for (U32 page = ADDRESS_PROCESS_MMAP_START; page < K_NUMBER_OF_PAGES; page++) {
+        if (data->mmu[page].flags == 0 && data->reserveAddress(page, 1, &result, false, false, PAGE_MAPPED) && result == page) {
+            filled.push_back(page);
+        }
+    }
+    const U32 low = memory->mmap(thread, 0, 16 * K_PAGE_SIZE, K_PROT_READ, flags, -1, 0);
+    if (failed(low) || low >= boundary) {
+        testFail("mmap did not fall back below a full high area");
+    }
+    if (!failed(low)) {
+        memory->unmap(low, 16 * K_PAGE_SIZE);
+    }
+    const U32 internal = memory->mmap(thread, 0, K_PAGE_SIZE, K_PROT_READ, flags | K_MAP_BOXEDWINE, -1, 0);
+    if (!failed(internal)) {
+        testFail("internal mmap fell back into guest address space");
+        memory->unmap(internal, K_PAGE_SIZE);
+    }
+    for (U32 page : filled) {
+        data->setPagesInvalid(page, 1);
+    }
+    KSystem::wineMajorVersion = savedWineVersion;
+}
+
 #endif
