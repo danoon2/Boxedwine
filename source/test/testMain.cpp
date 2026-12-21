@@ -166,6 +166,7 @@ void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
 void testMremapRangeValidation();
 void testMremapAfterFutexWake();
+void testMremapNativeMemory();
 void testMremapHighAreaExhausted();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
@@ -1324,6 +1325,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
     {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
     {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
+    {testMremapNativeMemory, "Test mremap detaches native buffers", TEST_ENTRY_SERIAL},
     {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},

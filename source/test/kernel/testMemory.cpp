@@ -13,6 +13,7 @@
 
 #include "../cpu/testCPU.h"
 #include "kevent.h"
+#include "ksignal.h"
 #include "../../emulation/softmmu/kmemory_soft.h"
 #include <cstdlib>
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -368,6 +369,10 @@ void testMremapAfterFutexWake() {
         testFail("mremap rejected a mapping containing a futex");
         return;
     }
+    const U32 page = moved >> K_PAGE_SHIFT;
+    if (!(memory->getPageFlags(page) & PAGE_FUTEX) || (memory->getPageFlags(page + 1) & PAGE_FUTEX)) {
+        testFail("mremap did not preserve per-page futex tracking");
+    }
     if (memory->mremap(thread, moved, 3 * K_PAGE_SIZE, 4 * K_PAGE_SIZE, 0) != moved) {
         testFail("mremap could not grow the moved futex mapping");
     }
@@ -377,14 +382,47 @@ void testMremapAfterFutexWake() {
     }
 }
 
-void testMremapHighAreaExhausted() {
+void testMremapNativeMemory() {
+    // The host owner will release the original address, even after a move.
+    std::vector<U8> storage(3 * K_PAGE_SIZE);
+    U8* base = (U8*)(((uintptr_t)storage.data() + K_PAGE_MASK) & ~(uintptr_t)K_PAGE_MASK);
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    constexpr U32 size = 2 * K_PAGE_SIZE;
+    const U32 old = memory->mapNativeMemory(base, size);
+    if (!old) {
+        testFail("cannot prepare native mremap");
+        return;
+    }
+    base[0] = 0x12;
+    base[size - 1] = 0xab;
+    const U32 moved = memory->mremap(guest.thread, old, size, size + K_PAGE_SIZE, 1);
+    memory->unmapNativeMemory(old, size);
+    if (moved >= (U32)-4095 || moved == old || !memory->canRead(moved, size + K_PAGE_SIZE)) {
+        testFail("mremap could not move the guarded native mapping");
+        return;
+    }
+    const RamPage first{(RAM_TYPE)base >> K_PAGE_SHIFT};
+    if (ramPageUseCount(first) || ramPageUseCount(RamPage{first.value + 1})) {
+        testFail("mremap retained native storage after owner cleanup");
+    }
+    base[0] = base[size - 1] = 0;
+    if (memory->readb(moved) != 0x12 || memory->readb(moved + size - 1) != 0xab ||
+        memory->readd(moved + size) != 0) {
+        testFail("mremap did not preserve an independent copy of native data");
+    }
+}
+
+static void checkMremapFallback(U32 firstFree, U32 prot) {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
     KThread* thread = guest.thread;
     constexpr U32 old = 0x08000000;
+    constexpr U32 oldSize = 2 * K_PAGE_SIZE;
+    constexpr U32 newSize = 16 * K_PAGE_SIZE;
+    constexpr U32 stack = 0x07000000;
     constexpr U32 high = (U32)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT;
     constexpr U32 low = (U32)ADDRESS_PROCESS_MMAP_LOW_START << K_PAGE_SHIFT;
-    constexpr U32 firstFree = 0x80000000u;
     constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
     constexpr U32 word = 0x1234abcd;
     auto map = [&](U32 address, U32 len, U32 permissions) {
@@ -393,28 +431,65 @@ void testMremapHighAreaExhausted() {
     };
 
     // Block in-place growth and leave fewer than 16 pages above the callback.
-    // Force the fallback to return the first address with bit 31 set.
-    if (!map(old, K_PAGE_SIZE, rw) || !map(old + K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_NONE) ||
+    if (!map(old, oldSize, rw) || !map(old + oldSize, K_PAGE_SIZE, K_PROT_NONE) ||
         !map(high, CALL_BACK_ADDRESS - high, K_PROT_NONE) ||
-        !map(low, firstFree - low, K_PROT_NONE)) {
+        (firstFree > low && !map(low, firstFree - low, K_PROT_NONE)) ||
+        !map(stack, 0x10000, rw)) {
         testFail("cannot prepare mremap fallback");
         return;
     }
 
+    // Leave the second page untouched to exercise lazy backing.
     memory->writed(old, word);
-    const U32 savedVersion = KSystem::wineMajorVersion;
-    KSystem::wineMajorVersion = 0;
-    const U32 moved = memory->mremap(thread, old, K_PAGE_SIZE, 16 * K_PAGE_SIZE, 1 /* MREMAP_MAYMOVE */);
-    KSystem::wineMajorVersion = savedVersion;
-    if (moved != firstFree || !memory->isPageMapped(moved >> K_PAGE_SHIFT)) {
-        testFail("expected mremap to map %08x, returned %08x", firstFree, moved);
+    if (memory->mprotect(thread, old, oldSize, prot)) {
+        testFail("cannot protect mremap source");
         return;
     }
-    const bool oldMapped = memory->isPageMapped(old >> K_PAGE_SHIFT);
-    const U32 actual = memory->readd(moved);
-    if (oldMapped || actual != word) {
-        testFail("mremap returned %08x, oldMapped=%d data=%08x expected=%08x", moved, oldMapped, actual, word);
+    // Catch guest faults if moving protected pages uses guest reads or writes.
+    thread->cpu->reg[4].u32 = stack + 0x10000;
+    thread->cpu->stackMask = 0xffffffffu;
+    guest.process->sigActions[K_SIGSEGV].handlerAndSigAction = stack;
+    U32 moved;
+    try {
+        moved = memory->mremap(thread, old, oldSize, newSize, 1 /* MREMAP_MAYMOVE */);
+    } catch (int) {
+        testFail("prot=%u mremap raised SIGSEGV at %08x", prot, thread->lastPageFaultAddress);
+        return;
     }
+    if (moved != firstFree || memory->isPageMapped(old >> K_PAGE_SHIFT) ||
+        memory->isPageMapped((old >> K_PAGE_SHIFT) + 1)) {
+        testFail("prot=%u mremap failed to move from %08x to %08x (returned %08x)", prot, old, firstFree, moved);
+        return;
+    }
+    // Check touched, untouched and newly added pages before growing again.
+    for (U32 offset = 0; offset < newSize; offset += K_PAGE_SIZE) {
+        const U32 flags = memory->getPageFlags((moved + offset) >> K_PAGE_SHIFT);
+        if (!(flags & PAGE_MAPPED) || GET_PAGE_PERMISSIONS(flags) != prot) {
+            testFail("mremap changed permissions at offset %x from %x to %x", offset, prot, GET_PAGE_PERMISSIONS(flags));
+            return;
+        }
+    }
+    if (memory->mremap(thread, moved, newSize, newSize + K_PAGE_SIZE, 0) != moved ||
+        GET_PAGE_PERMISSIONS(memory->getPageFlags((moved + newSize) >> K_PAGE_SHIFT)) != prot) {
+        testFail("prot=%u cannot grow the moved mapping with the original permissions", prot);
+        return;
+    }
+    if (memory->mprotect(thread, moved, newSize + K_PAGE_SIZE, K_PROT_READ) ||
+        memory->readd(moved) != word || memory->readd(moved + K_PAGE_SIZE) ||
+        memory->readd(moved + oldSize) || memory->readd(moved + newSize)) {
+        testFail("prot=%u mremap failed to preserve data or zero-fill growth", prot);
+    }
+}
+
+void testMremapHighAreaExhausted() {
+    const U32 savedVersion = KSystem::wineMajorVersion;
+    KSystem::wineMajorVersion = 0;
+    checkMremapFallback(0x10000000, K_PROT_READ | K_PROT_WRITE);
+    checkMremapFallback(0x80000000, K_PROT_READ | K_PROT_WRITE);
+    checkMremapFallback(0x10000000, K_PROT_READ);
+    checkMremapFallback(0x80000000, K_PROT_WRITE);
+    checkMremapFallback(0x10000000, K_PROT_NONE);
+    KSystem::wineMajorVersion = savedVersion;
 }
 
 void testMmapStackEndAlignment() {

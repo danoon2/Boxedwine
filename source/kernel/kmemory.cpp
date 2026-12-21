@@ -632,7 +632,8 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
     bool write = (prot & K_PROT_WRITE) != 0;
     // from https://man7.org/linux/man-pages/man2/mprotect.2.html
     // On some hardware architectures(e.g., i386), PROT_WRITE implies PROT_READ.
-    bool read = (prot & K_PROT_READ) != 0 || write;
+    // mremap restores the exact permissions, including write-only after mprotect.
+    bool read = (prot & K_PROT_READ) != 0 || (write && !remap);
     bool exec = (prot & K_PROT_EXEC) != 0;
     U32 pageStart = addr >> K_PAGE_SHIFT;
     U32 pageCount = (U32)(((U64)len + K_PAGE_SIZE - 1) >> K_PAGE_SHIFT); // U64 to avoid overflow
@@ -951,76 +952,101 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
     }
     const U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
     const U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
-    // PAGE_FUTEX records use of one page, not a mapping boundary.
-    const U32 pageFlags = getPageFlags(oldPageStart) & ~PAGE_FUTEX;
-    if (!(pageFlags & PAGE_MAPPED)) {
-        return -K_EFAULT;
-    }
-    for (U32 i = 0; i < oldPageCount; i++) {
-        if ((getPageFlags(oldPageStart + i) & ~PAGE_FUTEX) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+        // PAGE_FUTEX records use of one page, not a mapping boundary.
+        const U32 pageFlags = getPageFlags(oldPageStart) & ~PAGE_FUTEX;
+        if (!(pageFlags & PAGE_MAPPED)) {
             return -K_EFAULT;
         }
-    }
-    if (roundedNewSize < roundedOldSize) {
-        U32 result = this->unmap((U32)((U64)oldaddress + roundedNewSize), (U32)(roundedOldSize - roundedNewSize));
-        if (result) {
-            return result;
-        }
-        return oldaddress;
-    } else if (roundedNewSize > roundedOldSize) {
-        const U64 oldRangeStart = oldaddress;
-        {
-            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->mappedFilesMutex);
-            for (const auto& entry : process->mappedFiles) {
-                const MappedFilePtr& mapping = entry.value;
-                const U64 mappingStart = mapping->address;
-                const U64 mappingEnd = mappingStart + mapping->len;
-                if (mappingStart < oldRangeEnd && mappingEnd > oldRangeStart) {
-                    // Growing or moving a file-backed mapping must retain its
-                    // cache, file offset, and lease. The generic mmap paths
-                    // below cannot do that without the original descriptor,
-                    // which may already be closed.
-                    return -K_ENOMEM;
-                }
+        for (U32 i = 0; i < oldPageCount; i++) {
+            if ((getPageFlags(oldPageStart + i) & ~PAGE_FUTEX) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
+                return -K_EFAULT;
             }
         }
-        U32 prot = 0;
-        U32 f = 0;
-        if (pageFlags & PAGE_READ) {
-            prot |= K_PROT_READ;
-        }
-        if (pageFlags & PAGE_WRITE) {
-            prot |= K_PROT_WRITE;
-        }
-        if (pageFlags & PAGE_EXEC) {
-            prot |= K_PROT_EXEC;
-        }
-        if (pageFlags & PAGE_SHARED) {
-            f |= K_MAP_SHARED;
-        } else {
-            f |= K_MAP_PRIVATE;
-        }        
-        const U32 growth = (U32)(roundedNewSize - roundedOldSize);
-        // Only in-place growth has to fit above the original mapping.
-        if (oldRangeEnd + growth <= ADDRESS_SPACE_SIZE &&
-            mmap(thread, (U32)oldRangeEnd, growth, prot, f | K_MAP_FIXED_NOREPLACE, -1, 0, true) == oldRangeEnd) {
-            return oldaddress;
-        }
-        if ((flags & 1) != 0) { // MREMAP_MAYMOVE
-            const U32 result = this->mmap(thread, 0, newsize, prot, f | K_MAP_ANONYMOUS, -1, 0);
+        if (roundedNewSize > roundedOldSize) {
+            {
+                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->mappedFilesMutex);
+                for (const auto& entry : process->mappedFiles) {
+                    const MappedFilePtr& mapping = entry.value;
+                    if (mapping->address < oldRangeEnd && (U64)mapping->address + mapping->len > oldaddress) {
+                        // Growing a file mapping requires its cache, offset and lease.
+                        return -K_ENOMEM;
+                    }
+                }
+            }
+            const U32 prot = GET_PAGE_PERMISSIONS(pageFlags);
+            const U32 mapFlags = K_MAP_ANONYMOUS | ((pageFlags & PAGE_SHARED) ? K_MAP_SHARED : K_MAP_PRIVATE);
+            const U32 growth = (U32)(roundedNewSize - roundedOldSize);
+            // Only in-place growth has to fit above the original mapping.
+            if (oldRangeEnd + growth <= ADDRESS_SPACE_SIZE &&
+                mmap(thread, (U32)oldRangeEnd, growth, prot, mapFlags | K_MAP_FIXED_NOREPLACE, -1, 0, true) == oldRangeEnd) {
+                return oldaddress;
+            }
+            if (!(flags & 1)) { // MREMAP_MAYMOVE
+                return -K_ENOMEM;
+            }
+
+            const U32 result = mmap(thread, 0, newsize, prot, mapFlags, -1, 0, true);
             // Valid guest addresses can have bit 31 set. Only -4095 through -1 are errors.
             if (result >= (U32)-4095) {
                 return result;
             }
-            this->memcpy(result, oldaddress, oldsize);
-            U32 unmapResult = this->unmap(oldaddress, (U32)roundedOldSize);
+            // Retain backed pages without guest reads or writes. Untouched
+            // anonymous pages can stay lazy at the new address.
+            const U32 newPageStart = result >> K_PAGE_SHIFT;
+            const U32 newPageCount = (U32)(roundedNewSize >> K_PAGE_SHIFT);
+            for (U32 i = 0; i < oldPageCount; ++i) {
+                MMU& source = data->mmu[oldPageStart + i];
+                RamPage ram = source.getRamPageIndex();
+                if (!ram.value) {
+                    continue;
+                }
+                const U32 page = newPageStart + i;
+                MMU& target = data->mmu[page];
+                target.setFlags(source.flags);
+                if (ramPageIsNative(ram)) {
+                    // The host owner can release its buffer at the original
+                    // address. Keep an independent copy of the requested bytes.
+                    RamPage copy;
+                    try {
+                        copy = ramPageAlloc();
+                    } catch (const std::bad_alloc&) {
+                        data->setPagesInvalid(newPageStart, newPageCount);
+                        return -K_ENOMEM;
+                    }
+                    const U32 bytes = std::min<U32>(K_PAGE_SIZE, oldsize - i * K_PAGE_SIZE);
+                    ::memcpy(ramPageGet(copy), ramPageGet(ram), bytes);
+                    target.setPage(this, page, PageType::Ram, copy);
+                    ramPageRelease(copy);
+                } else {
+                    // Code is cached by address. Preserve copy-on-write if a
+                    // fork still shares the underlying page.
+                    PageType type = source.getPageType();
+                    if (type == PageType::Code) {
+                        type = PageType::CopyOnWrite;
+                    }
+                    target.setPage(this, page, type, ram);
+                }
+                data->onPageChanged(page);
+            }
+            // No file leases are involved. If code invalidation fails, drop
+            // the new references without allocating again.
+            std::vector<MappedFilePtr> retirements;
+            U32 unmapResult = unmapLocked(oldaddress, (U32)roundedOldSize, retirements);
             if (unmapResult) {
-                this->unmap(result, (U32)roundedNewSize);
+                data->setPagesInvalid(newPageStart, newPageCount);
                 return unmapResult;
             }
             return result;
         }
-        return -K_ENOMEM;
+    }
+    if (roundedNewSize < roundedOldSize) {
+        // File-backed shrink can retire leases outside the memory lock.
+        U32 result = unmap((U32)((U64)oldaddress + roundedNewSize), (U32)(roundedOldSize - roundedNewSize));
+        if (result) {
+            return result;
+        }
     }
     return oldaddress;
 }
