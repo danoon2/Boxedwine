@@ -311,6 +311,40 @@ void testMmapHintPastGuestEnd() {
     KSystem::wineMajorVersion = savedVersion;
 }
 
+void testMremapRangeValidation() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 old = 0x08000000;
+    constexpr U32 nearEnd = 0xfffe0000u;
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    constexpr U32 grow = 64 * K_PAGE_SIZE;
+
+    if (memory->mremap(thread, old, K_PAGE_SIZE, 2 * K_PAGE_SIZE, 1) != (U32)-K_EFAULT ||
+        memory->isPageMapped((old >> K_PAGE_SHIFT) + 1)) {
+        testFail("mremap grew an unmapped source");
+    }
+    if (memory->mremap(thread, nearEnd, grow, K_PAGE_SIZE, 1) != (U32)-K_EINVAL) {
+        testFail("mremap accepted a source past the end of guest memory");
+    }
+    if (memory->mmap(thread, nearEnd, K_PAGE_SIZE, rw, flags, -1, 0) != nearEnd) {
+        testFail("cannot prepare mremap near guest end");
+        return;
+    }
+    memory->writed(nearEnd, 0x1234abcd);
+    if (memory->mremap(thread, nearEnd, K_PAGE_SIZE, grow, 0) != (U32)-K_ENOMEM ||
+        !memory->isPageMapped(nearEnd >> K_PAGE_SHIFT) || memory->readd(nearEnd) != 0x1234abcd) {
+        testFail("mremap should fail in-place growth past the guest end and preserve the source");
+        return;
+    }
+    const U32 moved = memory->mremap(thread, nearEnd, K_PAGE_SIZE, grow, 1 /* MREMAP_MAYMOVE */);
+    if (moved >= (U32)-4095 || memory->isPageMapped(nearEnd >> K_PAGE_SHIFT) ||
+        !memory->canRead(moved, grow) || memory->readd(moved) != 0x1234abcd) {
+        testFail("mremap could not relocate a mapping near the guest end");
+    }
+}
+
 void testMremapHighAreaExhausted() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

@@ -945,16 +945,18 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
     U64 roundedOldSize = ((U64)oldsize + K_PAGE_MASK) & ~(U64)K_PAGE_MASK;
     U64 roundedNewSize = ((U64)newsize + K_PAGE_MASK) & ~(U64)K_PAGE_MASK;
     constexpr U64 ADDRESS_SPACE_SIZE = 0x100000000ULL;
-    if ((U64)oldaddress + roundedOldSize > ADDRESS_SPACE_SIZE ||
-        (U64)oldaddress + roundedNewSize > ADDRESS_SPACE_SIZE) {
+    const U64 oldRangeEnd = (U64)oldaddress + roundedOldSize;
+    if (oldRangeEnd > ADDRESS_SPACE_SIZE) {
         return -K_EINVAL;
     }
-    U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
-    U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
-    U32 pageFlags = getPageFlags(oldPageStart);
-
+    const U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
+    const U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
+    const U32 pageFlags = getPageFlags(oldPageStart);
+    if (!(pageFlags & PAGE_MAPPED)) {
+        return -K_EFAULT;
+    }
     for (U32 i = 0; i < oldPageCount; i++) {
-        if (getPageFlags(oldPageStart + i) != pageFlags) {
+        if (getPageFlags(oldPageStart + i) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
             return -K_EFAULT;
         }
     }
@@ -966,7 +968,6 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
         return oldaddress;
     } else if (roundedNewSize > roundedOldSize) {
         const U64 oldRangeStart = oldaddress;
-        const U64 oldRangeEnd = oldRangeStart + roundedOldSize;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->mappedFilesMutex);
             for (const auto& entry : process->mappedFiles) {
@@ -998,14 +999,14 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
         } else {
             f |= K_MAP_PRIVATE;
         }        
-        U32 oldEnd = (U32)((U64)oldaddress + roundedOldSize);
-        U32 growth = (U32)(roundedNewSize - roundedOldSize);
-        U32 result = this->mmap(thread, oldEnd, growth, prot, f | K_MAP_FIXED_NOREPLACE, -1, 0, true);
-        if (result == oldEnd) {
+        const U32 growth = (U32)(roundedNewSize - roundedOldSize);
+        // Only in-place growth has to fit above the original mapping.
+        if (oldRangeEnd + growth <= ADDRESS_SPACE_SIZE &&
+            mmap(thread, (U32)oldRangeEnd, growth, prot, f | K_MAP_FIXED_NOREPLACE, -1, 0, true) == oldRangeEnd) {
             return oldaddress;
         }
         if ((flags & 1) != 0) { // MREMAP_MAYMOVE
-            result = this->mmap(thread, 0, newsize, prot, f | K_MAP_ANONYMOUS, -1, 0);
+            const U32 result = this->mmap(thread, 0, newsize, prot, f | K_MAP_ANONYMOUS, -1, 0);
             // Valid guest addresses can have bit 31 set. Only -4095 through -1 are errors.
             if (result >= (U32)-4095) {
                 return result;
