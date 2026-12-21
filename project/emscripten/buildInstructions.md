@@ -50,6 +50,67 @@ From `project/emscripten`:
 
 type make and the name of the target. See contents of ./Build/<Target> folder for output
 
+## Package the offline web demo
+
+Run the following from `project/emscripten` in a clean checkout with the
+Emscripten SDK active, Python 3.10+ and Go 1.24+ on Linux or macOS.
+For local builds, use the same checkout for the engine and packaging.
+The packager reads the version, Pinball settings and filesystem manifest
+from the engine commit. It checks both data ZIPs against their SHA-256
+hashes and never publishes or fetches assets.
+
+```sh
+set -e
+export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+for target in jit multiThreadedJit release multiThreaded; do
+    make "$target"
+done
+sh web-release/runner/build.sh ../../tmp/web-release/launchers
+python3 web-release/package.py \
+    --launchers ../../tmp/web-release/launchers \
+    --emscripten-license "$EMSDK/upstream/emscripten/LICENSE" \
+    --filesystem /path/to/TinyCore15Wine11.0-web.zip \
+    --pinball ../linux/Deploy/LocalBuildSite/demos/apps/pinball.zip
+```
+
+The ZIP lands under `tmp/web-release/dist` in the repository. Use
+`--build DIR` to package a separate Emscripten `Build` tree. The four
+directories Jit, MultiThreadedJit, Release and MultiThreaded become
+`st-jit`, `mt-jit`, `st` and `mt` respectively. Only the six player files
+from each build are copied. Game data and the Wine ZIP live in `www/data`.
+
+To package a published Jenkins build, skip the four `make` commands and add
+`--jenkins-build /path/to/build-directory` to the packaging command. Place
+the build site's `build.json` and the corresponding `build-N.zip` together
+in that directory. For example, 26R2 build 28 uses `build.json` and
+`build-28.zip` from `branches/release__26R2/builds/28/` and its `artifacts/`
+subdirectory. The commit in the metadata must be available in local Git.
+The packager copies all four players from the archive. If Jenkins omitted
+`fsfs.js`, the packager supplies it from the recorded commit.
+
+Extract the ZIP to a new folder and start the launcher for your platform.
+Use `-no-browser -port 0` for automated checks. Confirm all four links start
+Pinball, click inside the table, press F2 and hold and release Space.
+Check `window.crossOriginIsolated` and `Module.boxedwineAudio.snapshot()`
+on the running player. The guide in `www/guide.html` includes the same
+Apache directives as the packaged `.htaccess`.
+
+## Package the Jenkins Web folder
+
+Jenkins runs `bash ../../tools/jenkins/package-web.sh` from
+`project/emscripten` after compiling all four players. For a local test,
+use a clean `Deploy/Web` destination and set `BUILD_NUMBER`. The script
+uses the active Emscripten SDK and builds standalone launchers with Go.
+See [Jenkins packaging](../../tools/jenkins/instructions.md#web-package-in-the-jenkins-build)
+for cache and toolchain details.
+
+The script passes `--jenkins-output Deploy/Web` to the same packager.
+The build ZIP contains the demo, launchers and guide under `Web/`.
+The first launch fetches the exact numbered web filesystem from the
+engine commit's manifest. The launcher checks its size and SHA-256
+before saving it in `Web/www/data/`. All four players reuse that ZIP.
+For manual installation, follow the link and destination in `Web/README.txt`.
+
 
 ## Running Single Threaded Build
 - runs in main browser thread
