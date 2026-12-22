@@ -97,7 +97,7 @@ public:
     bool isPageAllocated(U32 page);
     bool isPageNative(U32 page);
 #ifdef __TEST
-    inline static thread_local std::function<void()> testBeforeMremapShrink;
+    static thread_local std::function<void()> testBeforeMremapShrink;
     void setTestFailMappedFileRecordAllocation(bool fail) { testFailMappedFileRecordAllocation = fail; }
     void setTestFailCodeInvalidationPreparation(bool fail) {
         testFailCodeInvalidationPreparation = fail;

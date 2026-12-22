@@ -539,6 +539,10 @@ U32 MappedFileCache::retireMapping(bool& accountingCommitted) {
     return result.bytesWritten == context.preparedBytes ? 0 : (U32)-K_EIO;
 }
 
+#ifdef __TEST
+thread_local std::function<void()> KMemory::testBeforeMremapShrink;
+#endif
+
 void KMemory::shutdown() {
     KMemoryData::shutdown();
 }
