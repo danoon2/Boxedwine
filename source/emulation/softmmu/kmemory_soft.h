@@ -76,6 +76,7 @@ public:
     void removeDebugExecutionBreakpoints(U32 threadId);
     bool allocLinearMemoryBlock(U32 page);
     bool materializeLinearMemoryCopyOnWriteBlock(U32 page);
+    void rebuildMovedLinearMemory(U32 page, U32 pageCount);
     bool getLinearMemoryGuestAddress(U64 hostAddress, U32& guestAddress);
     bool useLinearMemoryJit() const;
 

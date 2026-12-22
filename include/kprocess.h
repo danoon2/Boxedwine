@@ -451,7 +451,9 @@ private:
     BHashTable<U32, std::shared_ptr<SHM>> privateShm; // key is shmid
     BOXEDWINE_MUTEX privateShmMutex;
 
-    BHashTable<U32, std::shared_ptr<AttachedSHM>> attachedShm; // key is attached address
+    // Key is the attached address. If the guest unmaps the start of an attachment,
+    // another one can be attached there, so each address keeps its records oldest first.
+    BHashTable<U32, std::vector<std::shared_ptr<AttachedSHM>>> attachedShm;
     BOXEDWINE_MUTEX attachedShmMutex;
 
     friend class KMemory;

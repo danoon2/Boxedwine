@@ -721,8 +721,11 @@ void KProcess::cloneFromPrepared(const KProcessPtr& from,
     this->privateShm = from->privateShm;
 
     for (auto& n : from->attachedShm) {
-        std::shared_ptr<AttachedSHM> attached = std::make_shared<AttachedSHM>(n.value->shm, n.key, this->id);
-        this->attachedShm.set(n.key, attached);
+        std::vector<std::shared_ptr<AttachedSHM>> attachments;
+        for (const auto& attached : n.value) {
+            attachments.push_back(std::make_shared<AttachedSHM>(attached->shm, n.key, this->id));
+        }
+        this->attachedShm.set(n.key, attachments);
     }
 
     for (U32 i=0;i<LDT_ENTRIES;i++) {
@@ -3820,23 +3823,40 @@ std::shared_ptr<SHM> KProcess::getSHM(U32 key) {
 
 void KProcess::attachSHM(U32 address, const std::shared_ptr<SHM>& shm) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(attachedShmMutex);
-    std::shared_ptr<AttachedSHM> attached = std::make_shared<AttachedSHM>(shm, address, this->id);
-    this->attachedShm.set(address, attached);
+    std::vector<std::shared_ptr<AttachedSHM>> attachments;
+    this->attachedShm.get(address, attachments);
+    // Drop records with no pages left. An older attachment of the same segment
+    // cannot have any, since the new one needed the whole range to be free.
+    std::erase_if(attachments, [&](const std::shared_ptr<AttachedSHM>& previous) {
+        return previous->shm == shm || !memory->hasShmPages(address, previous->shm->pages);
+    });
+    attachments.push_back(std::make_shared<AttachedSHM>(shm, address, this->id));
+    this->attachedShm.set(address, attachments);
 }
 
 U32 KProcess::shmdt(U32 shmaddr) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(attachedShmMutex);
 
-    std::shared_ptr<AttachedSHM> attached = this->attachedShm[shmaddr];
-    if (attached) {
-        U32 result = memory->unmapShm(shmaddr, attached->shm->pages);
-        if (result) {
-            return result;
-        }
-        this->attachedShm.remove(shmaddr);
-        return 0;
+    std::vector<std::shared_ptr<AttachedSHM>> attachments;
+    if (!this->attachedShm.get(shmaddr, attachments)) {
+        return -K_EINVAL;
     }
-    return -K_EINVAL;
+    // Like Linux, detach the attachment with the lowest remaining page. That is
+    // the newest one, since older ones had already lost the pages it covers.
+    while (attachments.size() > 1 && !memory->hasShmPages(shmaddr, attachments.back()->shm->pages)) {
+        attachments.pop_back(); // the guest already unmapped all of it
+    }
+    U32 result = memory->unmapShm(shmaddr, attachments.back()->shm->pages);
+    if (result) {
+        return result;
+    }
+    attachments.pop_back();
+    if (attachments.empty()) {
+        this->attachedShm.remove(shmaddr);
+    } else {
+        this->attachedShm.set(shmaddr, attachments);
+    }
+    return 0;
 }
 
 void KProcess::iterateThreadIds(std::function<bool(U32)> callback) {

@@ -721,6 +721,153 @@ void testMremapBoxedwineAllocation() {
     }
 }
 
+void testMremapKeepsLinearMemory() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    KMemoryData* data = getMemData(memory);
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    constexpr U32 pages = 32; // two of the largest host page groups
+    constexpr U32 size = pages * K_PAGE_SIZE;
+    constexpr U32 old = 0x08000000;
+    auto linear = [&](U32 address) {
+        for (U32 i = 0; data->useLinearMemoryJit() && i < pages; ++i) {
+            if (!data->linearMemoryMappings[(address >> K_PAGE_SHIFT) + i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto intact = [&](KMemory* from, U32 address, U32 value) {
+        for (U32 i = 0; i < pages; ++i) {
+            if (from->readd(address + i * K_PAGE_SIZE) != value + i) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto fill = [&](U32 address, U32 value) {
+        for (U32 i = 0; i < pages; ++i) {
+            memory->writed(address + i * K_PAGE_SIZE, value + i);
+        }
+    };
+    // The page after the source blocks growth in place and forces a move.
+    if (memory->mmap(thread, old, size, rw, flags, -1, 0) != old ||
+        memory->mmap(thread, old + size, K_PAGE_SIZE, K_PROT_NONE, flags, -1, 0) != old + size) {
+        testFail("cannot prepare linear mremap");
+        return;
+    }
+    fill(old, 0x1000);
+    if (!linear(old)) {
+        testFail("mremap source is not mapped directly");
+    }
+    const U32 moved = memory->mremap(thread, old, size, 2 * size, 1 /* MREMAP_MAYMOVE */);
+    if (moved >= (U32)-4095 || moved == old || !intact(memory, moved, 0x1000) || memory->readd(moved + size)) {
+        testFail("mremap lost data while moving");
+        return;
+    }
+    if (!linear(moved)) {
+        testFail("mremap lost direct access to the moved pages");
+        return;
+    }
+    // Reuse the old address, which must not alias the moved pages.
+    if (memory->mmap(thread, old, size, rw, flags, -1, 0) != old) {
+        testFail("cannot reuse the mremap source");
+        return;
+    }
+    fill(old, 0x2000);
+    if (!linear(old) || !intact(memory, moved, 0x1000)) {
+        testFail("reusing the mremap source changed the moved pages");
+    }
+
+    // Moving pages shared with a fork must leave the other process unchanged.
+    KMemory* child = KMemory::create(guest.process.get());
+    child->clone(memory, false);
+    const U32 again = memory->mremap(thread, old, size, 2 * size, 1);
+    if (again >= (U32)-4095 || again == old || !intact(memory, again, 0x2000)) {
+        testFail("mremap lost copy-on-write data while moving");
+    } else {
+        fill(again, 0x3000);
+        if (!linear(again) || !intact(memory, again, 0x3000)) {
+            testFail("moved copy-on-write pages are not mapped directly after a write");
+        }
+    }
+    for (U32 i = 0; i < pages; ++i) {
+        const RamPage ram = getMemData(child)->mmu[(old >> K_PAGE_SHIFT) + i].getRamPageIndex();
+        if (!ram.value || *(U32*)ramPageGet(ram) != 0x2000 + i) {
+            testFail("mremap changed page %u of a forked process", i);
+            break;
+        }
+    }
+    delete child;
+}
+
+void testMunmapPreservesCallback() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 before = CALL_BACK_ADDRESS - K_PAGE_SIZE;
+    constexpr U32 after = CALL_BACK_ADDRESS + K_PAGE_SIZE;
+    constexpr U32 callbackPage = CALL_BACK_ADDRESS >> K_PAGE_SHIFT;
+    constexpr U32 fixed = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    const U32 callbackFlags = memory->getPageFlags(callbackPage);
+    const U32 callbackData = memory->readd(CALL_BACK_ADDRESS);
+    // Cover the callback alone, in a wider range, and after it ran as code.
+    for (bool code : {false, true}) {
+        if (code) {
+            getMemData(memory)->getOrCreateCodePage(CALL_BACK_ADDRESS);
+        }
+        if (memory->mmap(thread, before, K_PAGE_SIZE, rw, fixed, -1, 0) != before ||
+            memory->mmap(thread, after, K_PAGE_SIZE, rw, fixed, -1, 0) != after) {
+            testFail("cannot map the pages around the callback");
+            return;
+        }
+        if (memory->unmap(CALL_BACK_ADDRESS, K_PAGE_SIZE) || !memory->isPageMapped(callbackPage - 1) ||
+            !memory->isPageMapped(callbackPage + 1) || memory->unmap(before, 3 * K_PAGE_SIZE) ||
+            memory->isPageMapped(callbackPage - 1) || memory->isPageMapped(callbackPage + 1)) {
+            testFail("munmap around the callback did not remove exactly the guest pages");
+        }
+        if (memory->getPageFlags(callbackPage) != callbackFlags || memory->readd(CALL_BACK_ADDRESS) != callbackData) {
+            testFail("munmap removed the callback page");
+            return;
+        }
+    }
+}
+
+void testShmdtReusedAddress() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    const U32 id = KSystem::shmget(thread, 0, 3 * K_PAGE_SIZE, 0600);
+    const U32 otherId = KSystem::shmget(thread, 0, K_PAGE_SIZE, 0600);
+    // The second attachment is removed by shmdt, then by munmap.
+    for (bool detachOther : {true, false}) {
+        U32 base = 0, other = 0;
+        if (KSystem::shmat(thread, id, 0, 0, 0, &base) || memory->unmap(base, K_PAGE_SIZE) ||
+            KSystem::shmat(thread, otherId, base, 0, 0, &other) || other != base) {
+            testFail("cannot attach at the start of a split attachment");
+            return;
+        }
+        const U32 page = base >> K_PAGE_SHIFT;
+        memory->writed(base + K_PAGE_SIZE, 0x1234abcd);
+        if (detachOther ? KSystem::shmdt(thread, base) : memory->unmap(base, K_PAGE_SIZE)) {
+            testFail("cannot remove the newer attachment");
+        }
+        if (memory->isPageMapped(page) || !memory->canRead(base + K_PAGE_SIZE, 2 * K_PAGE_SIZE) ||
+            memory->readd(base + K_PAGE_SIZE) != 0x1234abcd) {
+            testFail("removing the newer attachment changed the older one");
+        }
+        if (KSystem::shmdt(thread, base) || memory->isPageMapped(page + 1) || memory->isPageMapped(page + 2)) {
+            testFail("shmdt left the older attachment mapped");
+        }
+        if (KSystem::shmdt(thread, base) != (U32)-K_EINVAL) {
+            testFail("shmdt kept a record of a detached segment");
+        }
+    }
+}
+
 void testShmdtPreparationFailure() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

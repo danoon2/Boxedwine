@@ -178,6 +178,9 @@ void testMmapFixedPreservesCallback();
 void testMremapBoxedwineAllocation();
 void testShmdtPreparationFailure();
 void testMremapHighAreaExhausted();
+void testMremapKeepsLinearMemory();
+void testMunmapPreservesCallback();
+void testShmdtReusedAddress();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
 void testMmapAddressSelection();
@@ -1347,6 +1350,9 @@ const TestEntry TEST_ENTRIES[] = {
     {testMremapBoxedwineAllocation, "Test mremap keeps Boxedwine allocations in place", TEST_ENTRY_SERIAL},
     {testShmdtPreparationFailure, "Test shmdt preserves every fragment on preparation failure", TEST_ENTRY_SERIAL},
     {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
+    {testMremapKeepsLinearMemory, "Test mremap keeps direct access to moved pages", TEST_ENTRY_SERIAL},
+    {testMunmapPreservesCallback, "Test munmap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testShmdtReusedAddress, "Test shmdt detaches every attachment at a reused address", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},
     {testArmScalarZeroLanes, "Test ARM scalar zero lanes", TEST_ENTRY_SERIAL},

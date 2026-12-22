@@ -216,6 +216,7 @@ private:
     U32 unmapLocked(U32 address, U32 len,
         std::vector<std::shared_ptr<MappedFile>>& retirements);
     U32 unmapShm(U32 address, const std::vector<RamPage>& pages);
+    bool hasShmPages(U32 address, const std::vector<RamPage>& pages);
 
     KMemoryData* data;    
     KProcess* process;

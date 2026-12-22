@@ -1065,6 +1065,7 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
                 data->setPagesInvalid(newPageStart, newPageCount);
                 return unmapResult;
             }
+            data->rebuildMovedLinearMemory(newPageStart, newPageCount);
             return result;
         }
     }
@@ -1156,7 +1157,21 @@ U32 KMemory::unmapLocked(U32 address, U32 len, std::vector<MappedFilePtr>& retir
     if (preparedCodeInvalidation) {
         commitPreparedCodeInvalidation();
     }
-    this->data->setPagesInvalid(pageStart, pageCount, preparedCodeInvalidation);
+    // Reserved emulator pages (the signal callback) lack PAGE_MAPPED. Like any
+    // address the guest never mapped, munmap ignores them instead of failing.
+    const U32 pageEnd = pageStart + pageCount;
+    for (U32 page = pageStart; page < pageEnd;) {
+        const U32 runStart = page;
+        while (page < pageEnd && (!getPageFlags(page) || isPageMapped(page))) {
+            ++page;
+        }
+        if (page > runStart) {
+            this->data->setPagesInvalid(runStart, page - runStart, preparedCodeInvalidation);
+        }
+        while (page < pageEnd && getPageFlags(page) && !isPageMapped(page)) {
+            ++page;
+        }
+    }
     for (const MappedFilePtr& mapping : mappings) {
         U64 mappingStart = mapping->address;
         U64 mappingEnd = mappingStart + mapping->len;
@@ -1282,6 +1297,18 @@ U32 KMemory::unmapShm(U32 address, const std::vector<RamPage>& pages) {
         data->setPagesInvalid(range.first >> K_PAGE_SHIFT, range.second >> K_PAGE_SHIFT, hasCode);
     }
     return 0;
+}
+
+bool KMemory::hasShmPages(U32 address, const std::vector<RamPage>& pages) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+    const U32 startPage = address >> K_PAGE_SHIFT;
+    for (U32 i = 0; i < pages.size() && startPage + i < K_NUMBER_OF_PAGES; ++i) {
+        MMU& mmu = data->mmu[startPage + i];
+        if (mmu.addressBound && mmu.getRamPageIndex().value == pages[i].value) {
+            return true;
+        }
+    }
+    return false;
 }
 
 U32 KMemory::mapPages(KThread* thread, U32 startPage, const std::vector<RamPage>& pages, U32 permissions) {
