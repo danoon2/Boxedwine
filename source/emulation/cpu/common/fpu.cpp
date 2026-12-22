@@ -118,16 +118,50 @@ static void prepareSoftFloatArithmetic(FPU* fpu) {
     }
 }
 
+// Round a double arithmetic result to single precision (PC=24) in the current
+// rounding mode. The host's f64->f32 conversion rounds to nearest-even, which is
+// already the answer for RC=nearest. For directed modes the correct result is
+// either that one or its neighbour one ulp away, so check which side of the exact
+// value it fell on and step once if it is on the wrong side. The conversion keeps
+// the sign, so the step is +-1 on the bit pattern (this also handles overflow to
+// infinity and underflow to zero). NaNs keep the SoftFloat path so their payload
+// handling does not depend on the host.
 static double roundCachedArithmeticResult(FPU* fpu, double value) {
     if ((fpu->cw & 0x0300) == 0) {
-        long2Double source;
-        float64_sf sourceBits;
-        FPU_Float result;
+        if (value != value) {
+            long2Double source;
+            float64_sf sourceBits;
+            FPU_Float result;
 
-        source.d = value;
-        sourceBits.v = source.l;
-        softfloat_roundingMode = fpu->getSoftRounding();
-        result.i = extF80_to_f32(f64_to_extF80(sourceBits)).v;
+            source.d = value;
+            sourceBits.v = source.l;
+            softfloat_roundingMode = fpu->getSoftRounding();
+            result.i = extF80_to_f32(f64_to_extF80(sourceBits)).v;
+            return result.f;
+        }
+        FPU_Float result;
+        result.f = (float)value;
+        if (fpu->round != ROUND_Nearest && (double)result.f != value) {
+            bool wrongSide;
+            switch (fpu->round) {
+            case ROUND_Down:
+                wrongSide = (double)result.f > value;
+                break;
+            case ROUND_Up:
+                wrongSide = (double)result.f < value;
+                break;
+            default: // ROUND_Chop
+                wrongSide = fabs((double)result.f) > fabs(value);
+                break;
+            }
+            if (wrongSide) {
+                if (fabs((double)result.f) > fabs(value)) {
+                    result.i--;
+                } else {
+                    result.i++;
+                }
+            }
+        }
         return result.f;
     }
     return value;
