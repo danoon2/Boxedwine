@@ -768,16 +768,19 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 klog_fmt("tried to call mmap with invalid address: %X", addr);
                 return -K_EINVAL;
             }
-            if (flags & K_MAP_FIXED_NOREPLACE) {
-                if (!remap && addr != 0 && pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
-                    return -K_ENOMEM;
+            const bool noReplace = (flags & K_MAP_FIXED_NOREPLACE) != 0;
+            if (noReplace && !remap && addr != 0 && pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
+                return -K_ENOMEM;
+            }
+            // MAP_FIXED may replace guest mappings, but reserved emulator
+            // pages (including the signal callback) lack PAGE_MAPPED.
+            for (U32 page = pageStart; page < pageStart + pageCount; ++page) {
+                const U32 existing = getPageFlags(page);
+                if (existing && noReplace) {
+                    return -K_EEXIST;
                 }
-                for (U32 page = pageStart; page < pageStart + pageCount; page++) {
-                    // As in reserveAddress, any flags mark occupied space.
-                    // Internal pages such as the signal callback lack PAGE_MAPPED.
-                    if (getPageFlags(page) != 0) {
-                        return -K_EEXIST;
-                    }
+                if (existing && !(existing & PAGE_MAPPED)) {
+                    return -K_EINVAL;
                 }
             }
         } else {
@@ -865,6 +868,12 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 }
             }
             this->data->allocPages(thread, pageStart, pageCount, permissions, 0, 0, nullptr);
+        }
+        if (flags & K_MAP_BOXEDWINE) {
+            // Internal owners keep guest addresses until they explicitly unmap.
+            for (U32 i = 0; i < pageCount; ++i) {
+                data->mmu[pageStart + i].addressBound = 1;
+            }
         }
         mappingCommitted = true;
         return addr;
@@ -1144,6 +1153,9 @@ U32 KMemory::unmapLocked(U32 address, U32 len, std::vector<MappedFilePtr>& retir
         return -K_ENOMEM;
     }
 
+    if (preparedCodeInvalidation) {
+        commitPreparedCodeInvalidation();
+    }
     this->data->setPagesInvalid(pageStart, pageCount, preparedCodeInvalidation);
     for (const MappedFilePtr& mapping : mappings) {
         U64 mappingStart = mapping->address;
@@ -1233,28 +1245,62 @@ U32 KMemory::unmapShm(U32 address, const std::vector<RamPage>& pages) {
         MMU& mmu = data->mmu[startPage + i];
         return mmu.addressBound && mmu.getRamPageIndex().value == pages[i].value;
     };
-    std::vector<MappedFilePtr> retirements; // System V pages have no file leases.
-    for (U32 i = 0; i < pages.size();) {
-        if (!belongsToAttachment(i)) {
-            ++i;
-            continue;
+    // shmat requires a free range. Any file mapping installed later is a
+    // replacement and must keep its pages, mapping record and lease intact.
+    std::vector<std::pair<U32, U32>> ranges;
+    bool hasCode = false;
+    try {
+        for (U32 i = 0; i < pages.size();) {
+            if (!belongsToAttachment(i)) {
+                ++i;
+                continue;
+            }
+            const U32 first = i;
+            do {
+                if (data->mmu[startPage + i].getPageType() == PageType::Code) {
+                    hasCode = true;
+                }
+                ++i;
+            } while (i < pages.size() && belongsToAttachment(i));
+            ranges.emplace_back((startPage + first) << K_PAGE_SHIFT, (i - first) << K_PAGE_SHIFT);
         }
-        const U32 first = i++;
-        while (i < pages.size() && belongsToAttachment(i)) {
-            ++i;
+        // Prepare every fragment before changing any page. Code blocks may
+        // overlap multiple fragments and must be retired only once.
+        if (hasCode) {
+            prepareCodeInvalidationRanges(ranges.data(), ranges.size());
         }
-        U32 result = unmapLocked((startPage + first) << K_PAGE_SHIFT, (i - first) << K_PAGE_SHIFT, retirements);
-        if (result) {
-            return result;
-        }
+    } catch (const std::bad_alloc&) {
+        return -K_ENOMEM;
+    } catch (const std::length_error&) {
+        return -K_ENOMEM;
+    }
+
+    if (hasCode) {
+        commitPreparedCodeInvalidation();
+    }
+    for (const auto& range : ranges) {
+        data->setPagesInvalid(range.first >> K_PAGE_SHIFT, range.second >> K_PAGE_SHIFT, hasCode);
     }
     return 0;
 }
 
 U32 KMemory::mapPages(KThread* thread, U32 startPage, const std::vector<RamPage>& pages, U32 permissions) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
-    if (startPage == 0 && !data->reserveAddress(ADDRESS_PROCESS_MMAP_START, (U32)pages.size(), &startPage, false, false, PAGE_MAPPED)) {
-        return 0;        
+    if (pages.empty() || startPage >= K_NUMBER_OF_PAGES || pages.size() > K_NUMBER_OF_PAGES - startPage) {
+        return 0;
+    }
+    if (!startPage) {
+        if (!data->reserveAddress(ADDRESS_PROCESS_MMAP_START, (U32)pages.size(), &startPage, false, false, PAGE_MAPPED)) {
+            return 0;
+        }
+    } else if (permissions & PAGE_SHARED) {
+        // An ordinary shmat at an explicit address cannot replace any part
+        // of an existing mapping. Check the whole range under the memory lock.
+        for (U32 i = 0; i < pages.size(); ++i) {
+            if (getPageFlags(startPage + i)) {
+                return 0;
+            }
+        }
     }
     this->data->allocPages(thread, startPage, (U32)pages.size(), permissions | PAGE_MAPPED, 0, 0, nullptr, pages.data());
     // shmat supplies shared pages here and records the initial address for
@@ -1534,6 +1580,11 @@ static bool getCodeBlockOffset(DecodedOp* blockStart, DecodedOp* op, U32& offset
 #endif
 
 void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
+    const std::pair<U32, U32> range(address, len);
+    prepareCodeInvalidationRanges(&range, 1);
+}
+
+void KMemory::prepareCodeInvalidationRanges(const std::pair<U32, U32>* ranges, size_t count) {
     if (codeInvalidationPrepared) {
         kpanic("nested code invalidation preparation");
     }
@@ -1558,24 +1609,26 @@ void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
         struct CollectContext {
             std::vector<PreparedCodeInvalidationBlock>* blocks;
         } context = {&preparedCodeBlocks};
-        data->opCache.iterateOps(address, len,
-            [](U32 opAddress, DecodedOp* op, void* opaque) {
-                if (!op->blockStart) {
+        auto collectBlock = [](U32 opAddress, DecodedOp* op, void* opaque) {
+            if (!op->blockStart) {
+                return;
+            }
+            CollectContext& context = *static_cast<CollectContext*>(opaque);
+            DecodedOp* blockStart = op->blockStart;
+            for (const PreparedCodeInvalidationBlock& block : *context.blocks) {
+                if (block.blockStart == blockStart) {
                     return;
                 }
-                CollectContext& context = *static_cast<CollectContext*>(opaque);
-                DecodedOp* blockStart = op->blockStart;
-                for (const PreparedCodeInvalidationBlock& block : *context.blocks) {
-                    if (block.blockStart == blockStart) {
-                        return;
-                    }
-                }
-                U32 prefixLen = 0;
-                if (!getCodeBlockOffset(blockStart, op, prefixLen)) {
-                    return;
-                }
-                context.blocks->push_back({opAddress - prefixLen, blockStart, {}, {}, nullptr});
-            }, &context);
+            }
+            U32 prefixLen = 0;
+            if (!getCodeBlockOffset(blockStart, op, prefixLen)) {
+                return;
+            }
+            context.blocks->push_back({opAddress - prefixLen, blockStart, {}, {}, nullptr});
+        };
+        for (size_t i = 0; i < count; ++i) {
+            data->opCache.iterateOps(ranges[i].first, ranges[i].second, collectBlock, &context);
+        }
 
         // Wasm JIT blocks can overlap. Removing one block's range removes ops
         // the others still run, so invalidate them together. Each op's owner
@@ -1645,8 +1698,9 @@ void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
             }
         }
 #endif
-        // The requested range goes last; commit counts only it as a write.
-        preparedCodeRemovalRanges.push_back({address, len});
+        // Write invalidations have one requested range, which goes last.
+        // Unmaps can remove multiple ranges and never count as writes.
+        preparedCodeRemovalRanges.insert(preparedCodeRemovalRanges.end(), ranges, ranges + count);
         data->opCache.prepareRemoveRanges(preparedCodeRemovalRanges);
         if (codeMemoryFreeCount >
             pendingCodeMemoryFrees.max_size() - pendingCodeMemoryFrees.size()) {

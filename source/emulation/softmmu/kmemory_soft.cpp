@@ -464,11 +464,8 @@ bool KMemoryData::isPageNative(U32 page) {
     return mmu[page].getPageType() == PageType::Ram && ramPageIsNative(mmu[page].getRamPageIndex());
 }
 
-void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepared) {
+void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyRemoved) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(memory->mutex);
-    if (codeAlreadyPrepared) {
-        memory->commitPreparedCodeInvalidation();
-    }
     bool resetLinearMemory = linearMemoryBase && page == 0 && pageCount == K_NUMBER_OF_PAGES;
     if (resetLinearMemory) {
         ramPageResetLinearMemory(linearMemoryBase);
@@ -503,11 +500,11 @@ void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepa
         resettingLinearMemory = true;
     }
     for (U32 i = page; i < page + pageCount; i++) {
-        if (codeAlreadyPrepared && mmu[i].getPageType() == PageType::Code) {
+        if (codeAlreadyRemoved && mmu[i].getPageType() == PageType::Code) {
             opCache.clearPageWriteCounts(i);
         }
         mmu[i].flags = 0;
-        mmu[i].setPage(memory, i, PageType::None, (RamPage)0, codeAlreadyPrepared);
+        mmu[i].setPage(memory, i, PageType::None, (RamPage)0, codeAlreadyRemoved);
         onPageChanged(i);
     }
     resettingLinearMemory = false;

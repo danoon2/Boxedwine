@@ -173,6 +173,10 @@ void testMremapNativeMemory();
 void testMremapShmAttachment();
 void testShmdtPreservesReplacements();
 void testMremapPreservesCallback();
+void testShmatPreservesFileMapping();
+void testMmapFixedPreservesCallback();
+void testMremapBoxedwineAllocation();
+void testShmdtPreparationFailure();
 void testMremapHighAreaExhausted();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
@@ -1338,6 +1342,10 @@ const TestEntry TEST_ENTRIES[] = {
     {testMremapShmAttachment, "Test mremap preserves System V attachments", TEST_ENTRY_SERIAL},
     {testShmdtPreservesReplacements, "Test shmdt preserves replacement mappings", TEST_ENTRY_SERIAL},
     {testMremapPreservesCallback, "Test mremap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testShmatPreservesFileMapping, "Test shmat preserves dirty file mappings", TEST_ENTRY_SERIAL},
+    {testMmapFixedPreservesCallback, "Test fixed mmap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testMremapBoxedwineAllocation, "Test mremap keeps Boxedwine allocations in place", TEST_ENTRY_SERIAL},
+    {testShmdtPreparationFailure, "Test shmdt preserves every fragment on preparation failure", TEST_ENTRY_SERIAL},
     {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},

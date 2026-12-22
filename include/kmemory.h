@@ -208,6 +208,7 @@ private:
     };
 
     void prepareCodeInvalidation(U32 address, U32 len);
+    void prepareCodeInvalidationRanges(const std::pair<U32, U32>* ranges, size_t count);
     void commitPreparedCodeInvalidation(bool becauseOfWrite = false);
     void discardPreparedCodeInvalidation();
     void retryPendingCodeMemoryFrees();

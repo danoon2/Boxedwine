@@ -3424,6 +3424,55 @@ done:
 #endif
 }
 
+void testShmatPreservesFileMapping() {
+    constexpr U32 address = 0x04e00000;
+    constexpr U32 value = 0x1234abcd;
+    const BString root = B("tmp/test-shmat-file-root");
+    cleanupRoot(root);
+    initTestFileSystem(root);
+    Fs::makeLocalDirs(B("/tmp"));
+    Fs::makeLocalDirs(B("/proc"));
+    setTestProcNode();
+    {
+        ScopedTestProcess guest;
+        KMemory* memory = guest.memory;
+        KThread* thread = guest.thread;
+        U32 fd = guest.process->open(B("/tmp/shmat-file"), K_O_CREAT | K_O_TRUNC | K_O_RDWR, 0666);
+        if ((S32)fd < 0 || guest.process->ftruncate64(fd, K_PAGE_SIZE) ||
+            memory->mmap(thread, address, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+                K_MAP_SHARED | K_MAP_FIXED, fd, 0) != address) {
+            testFail("cannot set up shared file for shmat");
+        } else {
+            memory->writed(address, value);
+            MappedFilePtr mapping = guest.process->getMappedFileForRange(address, K_PAGE_SIZE);
+            // The requested first page is free. The second page is dirty.
+            const U32 id = KSystem::shmget(thread, 0, 2 * K_PAGE_SIZE, 0600);
+            U32 attached = 0;
+            U32 result = KSystem::shmat(thread, id, address - K_PAGE_SIZE, 0, 0, &attached);
+            expectU32("shmat rejects partial overlap", result, -K_EINVAL);
+            if (!result) {
+                KSystem::shmdt(thread, attached);
+            }
+            MappedFilePtr after = guest.process->getMappedFileForRange(address, K_PAGE_SIZE);
+            if (memory->isPageMapped((address >> K_PAGE_SHIFT) - 1) ||
+                !memory->canRead(address, K_PAGE_SIZE) || memory->readd(address) != value ||
+                !mapping || !after || after->key != mapping->key || after->lease != mapping->lease) {
+                testFail("rejected shmat changed the requested range");
+            }
+            expectZero("unmap original dirty file", memory->unmap(address, K_PAGE_SIZE));
+            if (mapping) {
+                expectZero("file leases after unmap", mapping->systemCacheEntry->getMappingLeaseCountForTest());
+                U32 actual = 0;
+                expectU32("read file after rejected shmat",
+                    mapping->file->preadNativeUncached((U8*)&actual, 0, sizeof(actual)), sizeof(actual));
+                expectU32("file contents after rejected shmat", actual, value);
+            }
+        }
+        if ((S32)fd >= 0) guest.process->close(fd);
+    }
+    cleanupRoot(root);
+}
+
 void testMremapRoundsNonAlignedShrink() {
     TestContext& context = testContext();
     constexpr U32 MAP_ADDRESS = 0x04e00000;

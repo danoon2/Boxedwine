@@ -659,6 +659,109 @@ void testMremapPreservesCallback() {
     }
 }
 
+void testMmapFixedPreservesCallback() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    constexpr U32 before = CALL_BACK_ADDRESS - K_PAGE_SIZE;
+    constexpr U32 callbackPage = CALL_BACK_ADDRESS >> K_PAGE_SHIFT;
+    constexpr U32 fixed = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    const U32 callbackFlags = memory->getPageFlags(callbackPage);
+    const U32 callbackData = memory->readd(CALL_BACK_ADDRESS);
+    if (memory->mmap(guest.thread, before, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE, fixed, -1, 0) != before) {
+        testFail("cannot map the page before the callback");
+        return;
+    }
+    memory->writed(before, 0x1234abcd);
+    // Check the callback at the start and in the middle of a fixed range.
+    for (U32 start : {CALL_BACK_ADDRESS, before}) {
+        const U32 len = (U32)(0x100000000ULL - start);
+        if (memory->mmap(guest.thread, start, len, K_PROT_NONE, fixed, -1, 0) != (U32)-K_EINVAL ||
+            memory->getPageFlags(callbackPage) != callbackFlags || memory->readd(CALL_BACK_ADDRESS) != callbackData ||
+            !memory->canRead(before, K_PAGE_SIZE) || memory->readd(before) != 0x1234abcd ||
+            memory->isPageMapped(K_NUMBER_OF_PAGES - 1)) {
+            testFail("fixed mmap at %08x replaced the callback or a neighboring page", start);
+        }
+    }
+}
+
+void testMremapBoxedwineAllocation() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE;
+    constexpr U32 size = 2 * K_PAGE_SIZE;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    const U32 base = memory->mmap(thread, 0, size, rw, flags | K_MAP_BOXEDWINE, -1, 0);
+    if (base >= CALL_BACK_ADDRESS - size) {
+        testFail("cannot prepare Boxedwine allocation");
+        return;
+    }
+    memory->writed(base, 0x1234abcd);
+    // Fill the high area so that a guest mapping would move below 3 GiB.
+    const U32 block = base + size;
+    const U32 len = CALL_BACK_ADDRESS - block;
+    if (memory->mmap(thread, block, len, K_PROT_NONE, flags | K_MAP_FIXED, -1, 0) != block) {
+        testFail("cannot block growth of Boxedwine allocation");
+        return;
+    }
+    if (memory->mremap(thread, base, size, 16 * K_PAGE_SIZE, 1) != (U32)-K_ENOMEM ||
+        !memory->canRead(base, size) || memory->readd(base) != 0x1234abcd) {
+        testFail("mremap relocated a Boxedwine allocation");
+        return;
+    }
+    if (memory->unmap(block, len) ||
+        memory->mremap(thread, base, size, size + K_PAGE_SIZE, 0) != (U32)-K_ENOMEM ||
+        memory->mremap(thread, base, size, K_PAGE_SIZE, 1) != (U32)-K_ENOMEM ||
+        !memory->canRead(base, size) || memory->isPageMapped(block >> K_PAGE_SHIFT)) {
+        testFail("mremap resized a Boxedwine allocation in place");
+    }
+    if (memory->unmap(base, size) || memory->mmap(thread, base, size, rw, flags | K_MAP_FIXED, -1, 0) != base ||
+        memory->mremap(thread, base, size, K_PAGE_SIZE, 0) != base) {
+        testFail("guest allocation inherited a Boxedwine address restriction");
+    }
+}
+
+void testShmdtPreparationFailure() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    const U32 id = KSystem::shmget(thread, 0, 3 * K_PAGE_SIZE, 0600);
+    U32 base = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &base)) {
+        testFail("cannot prepare split attachment");
+        return;
+    }
+    const U32 middle = base + K_PAGE_SIZE;
+    const U32 last = middle + K_PAGE_SIZE;
+    if (memory->mmap(thread, middle, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+            K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED, -1, 0) != middle) {
+        testFail("cannot split attachment");
+        return;
+    }
+    memory->writed(base, 0x11);
+    memory->writed(middle, 0x22);
+    memory->writed(last, 0x33);
+    // Only the final fragment needs code invalidation. Failure there must
+    // leave the first fragment and the replacement available for retry.
+    if (memory->mprotect(thread, last, K_PAGE_SIZE, K_PROT_READ | K_PROT_EXEC)) {
+        testFail("cannot protect executable attachment fragment");
+        return;
+    }
+    getMemData(memory)->getOrCreateCodePage(last);
+    memory->setTestFailCodeInvalidationPreparation(true);
+    U32 result = KSystem::shmdt(thread, base);
+    memory->setTestFailCodeInvalidationPreparation(false);
+    if (result != (U32)-K_ENOMEM || !memory->canRead(base, 3 * K_PAGE_SIZE) ||
+        memory->readd(base) != 0x11 || memory->readd(middle) != 0x22 || memory->readd(last) != 0x33) {
+        testFail("failed shmdt changed a fragment or its replacement");
+    }
+    if (KSystem::shmdt(thread, base) || memory->isPageMapped(base >> K_PAGE_SHIFT) ||
+        memory->isPageMapped(last >> K_PAGE_SHIFT) || !memory->canRead(middle, K_PAGE_SIZE) ||
+        memory->readd(middle) != 0x22) {
+        testFail("shmdt retry did not remove exactly the original fragments");
+    }
+}
+
 static void checkMremapFallback(U32 firstFree, U32 prot) {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
