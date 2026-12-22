@@ -1160,9 +1160,11 @@ U32 KMemory::unmapLocked(U32 address, U32 len, std::vector<MappedFilePtr>& retir
     // Reserved emulator pages (the signal callback) lack PAGE_MAPPED. Like any
     // address the guest never mapped, munmap ignores them instead of failing.
     const U32 pageEnd = pageStart + pageCount;
+    bool removedShm = false;
     for (U32 page = pageStart; page < pageEnd;) {
         const U32 runStart = page;
         while (page < pageEnd && (!getPageFlags(page) || isPageMapped(page))) {
+            removedShm = removedShm || (data->mmu[page].addressBound && mapShared(page));
             ++page;
         }
         if (page > runStart) {
@@ -1170,6 +1172,25 @@ U32 KMemory::unmapLocked(U32 address, U32 len, std::vector<MappedFilePtr>& retir
         }
         while (page < pageEnd && getPageFlags(page) && !isPageMapped(page)) {
             ++page;
+        }
+    }
+    if (removedShm) {
+        // Both munmap and MAP_FIXED can remove the last fragment. Retire it
+        // now so IPC_STAT sees the updated count even if shmdt is never called.
+        auto& table = process->attachedShm;
+        for (auto it = table.begin(); it != table.end();) {
+            auto current = it++;
+            const U32 base = current->key >> K_PAGE_SHIFT;
+            if (base >= pageEnd) {
+                continue;
+            }
+            std::erase_if(current->value, [&](const auto& attached) {
+                const auto& pages = attached->shm->pages;
+                return base + pages.size() > pageStart && !hasShmPages(current->key, pages);
+            });
+            if (current->value.empty()) {
+                table.erase(current);
+            }
         }
     }
     for (const MappedFilePtr& mapping : mappings) {

@@ -868,6 +868,101 @@ void testShmdtReusedAddress() {
     }
 }
 
+void testShmdtUnmappedOlderAttachment() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    const U32 id = KSystem::shmget(thread, 0, 3 * K_PAGE_SIZE, 0600);
+    const U32 otherId = KSystem::shmget(thread, 0, K_PAGE_SIZE, 0600);
+    U32 base = 0, other = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &base) || memory->unmap(base, K_PAGE_SIZE) ||
+        KSystem::shmat(thread, otherId, base, 0, 0, &other) || other != base) {
+        testFail("cannot reuse the start of a split attachment");
+        return;
+    }
+    const auto original = guest.process->getSHM(id);
+    const auto replacement = guest.process->getSHM(otherId);
+    if (original->nattch != 1 || replacement->nattch != 1) {
+        testFail("reusing the base lost a live attachment");
+    }
+    if (memory->unmap(base + K_PAGE_SIZE, 2 * K_PAGE_SIZE)) {
+        testFail("cannot unmap the remaining pages of the older attachment");
+        return;
+    }
+    if (original->nattch || replacement->nattch != 1) {
+        testFail("munmap did not retire exactly the older attachment");
+    }
+    if (KSystem::shmdt(thread, base) || memory->isPageMapped(base >> K_PAGE_SHIFT) ||
+        original->nattch || replacement->nattch) {
+        testFail("detaching the replacement left a mapping or attachment record");
+    }
+    if (KSystem::shmdt(thread, base) != (U32)-K_EINVAL) {
+        testFail("shmdt succeeded for a fully unmapped older attachment");
+    }
+}
+
+void testShmdtFullyUnmapped() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    const U32 id = KSystem::shmget(thread, 0, K_PAGE_SIZE, 0600);
+    for (bool replace : {false, true}) {
+        U32 base = 0;
+        if (KSystem::shmat(thread, id, 0, 0, 0, &base)) {
+            testFail("cannot attach shared page");
+            return;
+        }
+        if (replace) {
+            if (memory->mmap(thread, base, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+                    K_MAP_FIXED | K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0) != base) {
+                testFail("cannot replace shared page");
+                return;
+            }
+            memory->writed(base, 0x1234abcd);
+        } else if (memory->unmap(base, K_PAGE_SIZE)) {
+            testFail("cannot unmap shared page");
+            return;
+        }
+        if (guest.process->getSHM(id)->nattch) {
+            testFail("removing the last shared page left an attachment (replace=%d)", replace);
+        }
+        if (KSystem::shmdt(thread, base) != (U32)-K_EINVAL) {
+            testFail("shmdt succeeded without a matching page (replace=%d)", replace);
+        }
+        if (replace && (!memory->canRead(base, K_PAGE_SIZE) || memory->readd(base) != 0x1234abcd)) {
+            testFail("shmdt changed the anonymous replacement");
+        }
+    }
+}
+
+void testShmdtCloneSnapshot() {
+    ScopedTestProcess parent;
+    const U32 id = KSystem::shmget(parent.thread, 0, K_PAGE_SIZE, 0600);
+    U32 base = 0;
+    if (KSystem::shmat(parent.thread, id, 0, 0, 0, &base)) {
+        testFail("cannot attach shared page before clone");
+        return;
+    }
+    const auto shm = parent.process->getSHM(id);
+    auto child = std::make_shared<KProcess>(KSystem::getNextThreadId());
+    child->memory = KMemory::create(child.get());
+    // Unmap in the parent after the page snapshot but before clone returns.
+    parent.process->setTestAfterCloneSnapshotLocksReleasedHook([&]() {
+        if (parent.memory->unmap(base, K_PAGE_SIZE)) {
+            testFail("cannot unmap shared page in parent");
+        }
+    });
+    child->cloneMemoryAndProcessForTest(parent.process, false);
+    parent.process->setTestAfterCloneSnapshotLocksReleasedHook(nullptr);
+    const U32 page = base >> K_PAGE_SHIFT;
+    if (parent.memory->isPageMapped(page) || !child->memory->isPageMapped(page) || shm->nattch != 1) {
+        testFail("parent munmap did not leave exactly the child's attachment");
+    }
+    if (child->shmdt(base) || child->memory->isPageMapped(page) || shm->nattch) {
+        testFail("child could not detach the inherited shared page");
+    }
+}
+
 void testShmdtPreparationFailure() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;

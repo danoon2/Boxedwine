@@ -926,7 +926,7 @@ U32 KSystem::shmat(KThread* thread, U32 shmid, U32 shmaddr, U32 shmflg, U32 rtnA
     } else {
         permissions = K_PROT_READ | K_PROT_WRITE;
     }
-    U32 result = thread->process->memory->mapPages(thread, shmaddr >> K_PAGE_SHIFT, shm->pages, permissions | PAGE_SHARED);
+    U32 result = thread->process->attachSHM(thread, shmaddr, shm, permissions);
     if (result == 0) {
         return -K_EINVAL;
     }
@@ -936,7 +936,6 @@ U32 KSystem::shmat(KThread* thread, U32 shmid, U32 shmaddr, U32 shmflg, U32 rtnA
     if (nativeRtnAddr) {
         *nativeRtnAddr = result;
     }
-    thread->process->attachSHM(result, shm);
     return 0;
 }
 

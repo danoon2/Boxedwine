@@ -345,7 +345,7 @@ public:
     user_desc* getLDT(U32 index);
     std::shared_ptr<SHM> allocSHM(U32 key, U32 afterIndex);
     std::shared_ptr<SHM> getSHM(U32 key);
-    void attachSHM(U32 address, const std::shared_ptr<SHM>& shm);
+    U32 attachSHM(KThread* thread, U32 address, const std::shared_ptr<SHM>& shm, U32 permissions);
     void printMappedFiles();
     void cleanupProcess();
     MappedFilePtr getMappedFile(U32 key);
@@ -451,10 +451,10 @@ private:
     BHashTable<U32, std::shared_ptr<SHM>> privateShm; // key is shmid
     BOXEDWINE_MUTEX privateShmMutex;
 
-    // Key is the attached address. If the guest unmaps the start of an attachment,
-    // another one can be attached there, so each address keeps its records oldest first.
+    // Protected by memory->mutex so a mapping and its attachment change together.
+    // A reused base can have multiple live attachments, oldest first.
     BHashTable<U32, std::vector<std::shared_ptr<AttachedSHM>>> attachedShm;
-    BOXEDWINE_MUTEX attachedShmMutex;
+    void cloneShmAttachmentsLocked(const KProcessPtr& from);
 
     friend class KMemory;
     friend class KSystem;

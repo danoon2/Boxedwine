@@ -181,6 +181,9 @@ void testMremapHighAreaExhausted();
 void testMremapKeepsLinearMemory();
 void testMunmapPreservesCallback();
 void testShmdtReusedAddress();
+void testShmdtUnmappedOlderAttachment();
+void testShmdtFullyUnmapped();
+void testShmdtCloneSnapshot();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
 void testMmapAddressSelection();
@@ -1353,6 +1356,9 @@ const TestEntry TEST_ENTRIES[] = {
     {testMremapKeepsLinearMemory, "Test mremap keeps direct access to moved pages", TEST_ENTRY_SERIAL},
     {testMunmapPreservesCallback, "Test munmap preserves the callback page", TEST_ENTRY_SERIAL},
     {testShmdtReusedAddress, "Test shmdt detaches every attachment at a reused address", TEST_ENTRY_SERIAL},
+    {testShmdtUnmappedOlderAttachment, "Test shmdt after munmap removes the older attachment", TEST_ENTRY_SERIAL},
+    {testShmdtFullyUnmapped, "Test shmdt after munmap or MAP_FIXED removes the last shared page", TEST_ENTRY_SERIAL},
+    {testShmdtCloneSnapshot, "Test child shmdt after parent munmap during clone", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},
     {testArmScalarZeroLanes, "Test ARM scalar zero lanes", TEST_ENTRY_SERIAL},
