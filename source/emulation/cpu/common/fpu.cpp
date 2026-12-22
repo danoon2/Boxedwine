@@ -136,6 +136,12 @@ static double roundCachedArithmeticResult(FPU* fpu, double value) {
     constexpr U64 minNormal = 0x3810000000000000ULL; // 2^-126
     constexpr U64 maxFinite = 0x47efffffe0000000ULL; // (2 - 2^-23) * 2^127
     if (magnitude >= minNormal && magnitude <= maxFinite) {
+#ifdef __wasm__
+        // Wasm f32.demote_f64 always rounds to nearest-even, independent of guest MXCSR.
+        if (fpu->round == ROUND_Nearest) {
+            return (double)(float)value;
+        }
+#endif
         constexpr U64 unit = 1ULL << 29;
         const U64 discarded = bits.l & (unit - 1);
         if (!discarded) {
