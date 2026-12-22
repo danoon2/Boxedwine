@@ -919,7 +919,51 @@ static void testNativeFpuRegisterLoops() {
     }
 }
 
+// On 4 KiB Linux hosts, BOXEDWINE_TEST_LINEAR_MEMORY_PAGES=4 or 16
+// exercises the grouped reader with the x64 JIT's five GP temporaries.
+static void testNativeFpuIndexedMemoryEntry() {
+#ifdef BOXEDWINE_HOST_EXCEPTIONS
+    const struct { U8 group; double result; } cases[] = {
+        {7, 4.0},  // FDIVR
+        {6, 0.25}, // FDIV
+        {2, 2.0},  // FCOM keeps ST(0)
+        {3, 17.0}  // FCOMP pops ST(0)
+    };
+    const U8 faultCounts[] = {0, LINEAR_MEMORY_RECOMPILE_FAULTS, MAX_OP_EXCEPTION_COUNT};
+    const U32 boundary = ramPageLinearMemoryPageCount() * K_PAGE_SIZE;
+    // Start with a raw ST(0) so the first instruction must import its tag.
+    // Read within and across a page group on the direct and fallback paths.
+    for (U8 faults : faultCounts) for (U32 offset : {boundary - 8, boundary - 4}) {
+        for (const auto& op : cases) {
+            beginFp(7);
+            auto& ctx = testContext();
+            auto& fpu = ctx.cpu->fpu;
+            fpu.FLD_I64(2, 7);
+            fpu.FLD_I64(17, 0);
+            fpu.tags[7] = fpu.tags[0] = TAG_Valid;
+            ctx.cpu->reg[6].u32 = offset - 4;
+            ctx.cpu->reg[1].u32 = 1;
+            ctx.memory->writeq(TEST_HEAP_ADDRESS + offset, 0x4020000000000000ull); // 8.0
+            fp(0xdc, (op.group << 3) | 4);
+            testPushCode8(0x8e); // qword [esi + ecx*4]
+            fp(0xcd, 0x97);
+            ctx.cpu->getNextOp()->exceptionCount = faults;
+            testRunCPU();
+            requireFpJit();
+            if (ctx.cpu->reg[6].u32 != offset - 4 || ctx.cpu->reg[1].u32 != 1)
+                testFail("indexed x87 read changed address registers group=%u faults=%u offset=%u", op.group, faults, offset);
+            const bool pop = op.group == 3;
+            if (fpu.top != (pop ? 0 : 7) || fpu.tags[7] != (pop ? TAG_Empty : TAG_Valid) ||
+                (op.group <= 3 && (fpu.sw & 0x4500) != 0x0100))
+                testFail("indexed x87 read lost stack or status group=%u faults=%u offset=%u", op.group, faults, offset);
+            expectFp(0, op.result);
+        }
+    }
+#endif
+}
+
 void testNativeJitFpuCachePressure() {
+    testNativeFpuIndexedMemoryEntry();
     testFpuEagerMemoryLoops();
     testNativeFpuRegisterLoops();
     // Fresh Wine prefixes can enter a block at a memory divide with only raw

@@ -2178,31 +2178,19 @@ RegPtr JitCodeGen::read(JitWidth width, RegPtr addressReg, std::function<void(Me
 #ifdef _DEBUG
         writeCurrentEip(0);
 #endif
-        if (ramPageUseLinearMemoryAdjacent()) {
-            if (!tmp) {
-                tmp = getTmpReg8();
-            }
-            MemPtr hostAddress = getLinearMemoryPtr(addressReg, tmp);
-            if (customMemoryOp) {
-                customMemoryOp(std::move(hostAddress));
-                return nullptr;
-            } else {
-                readHost(width, hostAddress, tmp);
-            }
-            return tmp;
-        } else {
-            if (!tmp && !customMemoryOp) {
-                tmp = getTmpReg8();
-            }
-            RegPtr base = getLinearMemoryBase(tmp);
-            if (customMemoryOp) {
-                customMemoryOp(createMemPtr(std::move(base), std::move(addressReg)));
-                return nullptr;
-            } else {
-                readHost(width, createMemPtr(base, addressReg), tmp);
-            }
-            return tmp ? tmp : base;
+        // Custom reads supply their own destination. Let the callback release
+        // the address registers as soon as it loads the operand, before x87
+        // tag handling needs those registers.
+        if (!tmp && !customMemoryOp) {
+            tmp = getTmpReg8();
         }
+        MemPtr hostAddress = getLinearMemoryPtr(std::move(addressReg), tmp);
+        if (customMemoryOp) {
+            customMemoryOp(std::move(hostAddress));
+            return nullptr;
+        }
+        readHost(width, std::move(hostAddress), tmp);
+        return tmp;
     }
 #endif
     if (!tmp) {
