@@ -10,6 +10,7 @@
 #ifndef __TEST_FPU_H__
 #define __TEST_FPU_H__
 
+void testFpuCachedRounding();
 void testFpuD8_0x0d8();
 void testFpuD8_0x2d8();
 void testFpuD9_0x0d9();

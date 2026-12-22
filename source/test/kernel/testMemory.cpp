@@ -390,6 +390,97 @@ void testMmapFragmentedAddressSpace() {
     }
 }
 
+void testMremapShrinkAtomic() {
+#ifdef BOXEDWINE_MULTI_THREADED
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    constexpr U32 base = 0x08000000;
+    constexpr U32 tail = base + K_PAGE_SIZE;
+    constexpr U32 flags = K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED;
+    constexpr U32 rw = K_PROT_READ | K_PROT_WRITE;
+    if (memory->mmap(guest.thread, base, 2 * K_PAGE_SIZE, rw, flags, -1, 0) != base) {
+        testFail("cannot prepare mremap shrink");
+        return;
+    }
+
+    // Try to replace the tail between validation and removal. Never block on
+    // the memory lock here, since the shrinking thread waits for this probe.
+    bool probed = false;
+    bool replaced = false;
+    memory->testBeforeMremapShrink = [&]() {
+        std::thread worker([&]() {
+            std::unique_lock<std::recursive_mutex> guard(memory->mutex, std::try_to_lock);
+            probed = true;
+            if (guard.owns_lock()) {
+                replaced = memory->mmap(guest.thread, tail, K_PAGE_SIZE, rw, flags, -1, 0) == tail;
+            }
+        });
+        worker.join();
+    };
+    U32 result = memory->mremap(guest.thread, base, 2 * K_PAGE_SIZE, K_PAGE_SIZE, 0);
+    memory->testBeforeMremapShrink = nullptr;
+    if (!probed || replaced || result != base || !memory->canRead(base, K_PAGE_SIZE) ||
+        memory->isPageMapped(tail >> K_PAGE_SHIFT)) {
+        testFail("mremap shrink allowed a replacement between validation and unmap or removed the wrong pages");
+    }
+#endif
+}
+
+void testShmCloneVm() {
+    ScopedTestProcess parent;
+    const U32 id = KSystem::shmget(parent.thread, 0, K_PAGE_SIZE, 0600);
+    const auto shm = parent.process->getSHM(id);
+    U32 base = 0;
+    if (!shm || KSystem::shmat(parent.thread, id, 0, 0, 0, &base)) {
+        testFail("cannot attach shared page before CLONE_VM");
+        return;
+    }
+    auto child = std::make_shared<KProcess>(KSystem::getNextThreadId());
+    child->memory = KMemory::create(child.get());
+    child->cloneMemoryAndProcessForTest(parent.process, true);
+    const U32 page = base >> K_PAGE_SHIFT;
+    if (shm->nattch != 1) {
+        testFail("CLONE_VM duplicated an attachment (nattch=%u)", (U32)shm->nattch);
+    }
+#ifdef BOXEDWINE_MULTI_THREADED
+    bool independentlyLocked = false;
+    {
+        std::unique_lock<std::recursive_mutex> parentLock(parent.memory->mutex);
+        std::thread worker([&]() {
+            std::unique_lock<std::recursive_mutex> probe(child->memory->mutex, std::try_to_lock);
+            independentlyLocked = probe.owns_lock();
+        });
+        worker.join();
+    }
+    if (independentlyLocked) {
+        testFail("CLONE_VM attachment changes can race the parent memory lock");
+    }
+#endif
+    const U32 detached = child->shmdt(base);
+    if (detached || parent.memory->isPageMapped(page) || shm->nattch) {
+        testFail("child shmdt did not retire the shared attachment");
+    }
+    // A later attachment at the same address must be visible from both wrappers.
+    U32 other = 0;
+    if (KSystem::shmat(parent.thread, id, base, 0, 0, &other) || other != base ||
+        shm->nattch != 1 || child->shmdt(other) || shm->nattch ||
+        parent.process->shmdt(base) != (U32)-K_EINVAL) {
+        testFail("child shmdt missed a new attachment at the reused address");
+    }
+    if (KSystem::shmat(parent.thread, id, base, 0, 0, &other) ||
+        child->memory->unmap(base, K_PAGE_SIZE) || shm->nattch ||
+        parent.process->shmdt(base) != (U32)-K_EINVAL) {
+        testFail("child munmap left a stale attachment in the parent");
+    }
+    const bool attached = !KSystem::shmat(parent.thread, id, base, 0, 0, &other);
+    child->memory->execvReset(true);
+    child.reset();
+    if (!attached || shm->nattch != 1 ||
+        !parent.memory->isPageMapped(page) || parent.process->shmdt(base) || shm->nattch) {
+        testFail("child exec detached the parent System V mapping");
+    }
+}
+
 void testMremapRangeValidation() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
@@ -536,6 +627,128 @@ void testMremapNativeMemory() {
     }
 }
 
+void testMremapNativePageCopy() {
+    std::vector<U8> storage(2 * K_PAGE_SIZE);
+    U8* native = (U8*)(((uintptr_t)storage.data() + K_PAGE_MASK) & ~(uintptr_t)K_PAGE_MASK);
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    constexpr U32 base = 0x18000000;
+    constexpr U32 page = base >> K_PAGE_SHIFT;
+    // Unlike mapNativeMemory's guarded buffers, mapPages can install a
+    // complete native page without binding it to a particular guest address.
+    RamPage ram = ramPageAllocNative(native);
+    U32 mapped = memory->mapPages(guest.thread, page, {ram}, PAGE_READ | PAGE_WRITE);
+    ramPageRelease(ram);
+    if (mapped != base || !memory->isPageNative(page) ||
+        memory->mmap(guest.thread, base + K_PAGE_SIZE, K_PAGE_SIZE, K_PROT_NONE,
+            K_MAP_FIXED | K_MAP_PRIVATE | K_MAP_ANONYMOUS, -1, 0) != base + K_PAGE_SIZE) {
+        testFail("cannot prepare unguarded native mremap");
+        return;
+    }
+    native[0] = 0x74;
+    native[K_PAGE_MASK] = 0x82;
+    U32 moved = memory->mremap(guest.thread, base, K_PAGE_SIZE - 1, 2 * K_PAGE_SIZE, 1);
+    native[0] = native[K_PAGE_MASK] = 0;
+    if (moved >= (U32)-4095 || moved == base || memory->isPageMapped(page) ||
+        ramPageUseCount(ram) || memory->isPageNative(moved >> K_PAGE_SHIFT) ||
+        !memory->canRead(moved, 2 * K_PAGE_SIZE) || memory->readb(moved) != 0x74 ||
+        memory->readb(moved + K_PAGE_MASK) != 0x82 || memory->readb(moved + K_PAGE_SIZE)) {
+        testFail("mremap lost the rounded last byte or retained native storage");
+    }
+}
+
+void testShmatAllocationFailure() {
+    for (bool automatic : {false, true}) {
+        ScopedTestProcess guest;
+        const U32 id = KSystem::shmget(guest.thread, 0, 2 * K_PAGE_SIZE, 0600);
+        const auto shm = guest.process->getSHM(id);
+        const U32 page = automatic ? ADDRESS_PROCESS_MMAP_START : 0x18000;
+        const U32 base = page << K_PAGE_SHIFT;
+        auto* data = getMemData(guest.memory);
+        using Table = decltype(data->attachedShm);
+        if (automatic) {
+            Table::testFailNextRehash();
+        } else {
+            Table::testFailNewInsertAfter(0);
+        }
+        U32 output = 0x12345678;
+        U32 result = 0;
+        try {
+            result = KSystem::shmat(guest.thread, id, automatic ? 0 : base, 0, 0, &output);
+        } catch (const std::bad_alloc&) {
+            testFail("shmat threw on attachment allocation failure (auto=%d)", automatic);
+        }
+        Table::testClearFailureInjection();
+        if (result != (U32)-K_ENOMEM || output != 0x12345678 || !data->attachedShm.isEmpty() ||
+            shm->nattch || shm->atime || shm->dtime || shm->lpid ||
+            guest.memory->getPageFlags(page) || guest.memory->getPageFlags(page + 1) ||
+            ramPageUseCount(shm->pages[0]) != 1 || ramPageUseCount(shm->pages[1]) != 1 ||
+            KSystem::shmdt(guest.thread, base) != (U32)-K_EINVAL) {
+            testFail("failed shmat changed mapping or attachment state (auto=%d)", automatic);
+        }
+        if (KSystem::shmat(guest.thread, id, base, 0, 0, &output) || output != base ||
+            shm->nattch != 1 || KSystem::shmdt(guest.thread, base) || shm->nattch) {
+            testFail("cannot retry shmat at the same address (auto=%d)", automatic);
+        }
+    }
+}
+
+void testMremapShmShrink() {
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KThread* thread = guest.thread;
+    constexpr U32 size = 3 * K_PAGE_SIZE;
+    const U32 id = KSystem::shmget(thread, 0, size, 0600);
+    const auto shm = guest.process->getSHM(id);
+    U32 alias = 0;
+    if (KSystem::shmat(thread, id, 0, 0, 0, &alias)) {
+        testFail("cannot attach System V alias");
+        return;
+    }
+    memory->writed(alias + size - 4, 0x1234abcd);
+    for (U32 flags : {0u, 1u}) {
+        U32 base = 0;
+        if (KSystem::shmat(thread, id, 0, 0, 0, &base)) {
+            testFail("cannot prepare System V shrink");
+            return;
+        }
+        const U32 tail = base + 2 * K_PAGE_SIZE;
+        if (memory->mremap(thread, base, size, K_PAGE_SIZE + 1, flags) != base ||
+            !memory->canRead(base, 2 * K_PAGE_SIZE) || memory->isPageMapped(tail >> K_PAGE_SHIFT) ||
+            shm->nattch != 2 || shm->len != size || !memory->canRead(alias, size) ||
+            memory->readd(alias + size - 4) != 0x1234abcd) {
+            testFail("System V shrink changed the segment or retained the tail (flags=%u)", flags);
+            return;
+        }
+        memory->writed(base + K_PAGE_SIZE, 0x23456789 + flags);
+        if (memory->readd(alias + K_PAGE_SIZE) != 0x23456789 + flags ||
+            memory->mremap(thread, base, 2 * K_PAGE_SIZE, size, flags) != (U32)-K_ENOMEM ||
+            memory->mmap(thread, tail, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE,
+                K_MAP_FIXED | K_MAP_SHARED | K_MAP_ANONYMOUS, -1, 0) != tail) {
+            testFail("shrunken attachment lost sharing or failed to release its tail");
+            return;
+        }
+        memory->writed(tail, 0xabcdef01);
+        // The replacement has identical page flags. An old extent must not
+        // authorize shrinking through the replacement a second time.
+        if (memory->mremap(thread, base, size, 2 * K_PAGE_SIZE, flags) != (U32)-K_ENOMEM ||
+            !memory->canRead(tail, K_PAGE_SIZE) || memory->readd(tail) != 0xabcdef01) {
+            testFail("System V shrink accepted a stale extent over a replacement");
+            return;
+        }
+        if (KSystem::shmdt(thread, base) || shm->nattch != 1 ||
+            memory->isPageMapped(base >> K_PAGE_SHIFT) || memory->isPageMapped((base >> K_PAGE_SHIFT) + 1) ||
+            !memory->canRead(tail, K_PAGE_SIZE) || memory->readd(tail) != 0xabcdef01 ||
+            memory->unmap(tail, K_PAGE_SIZE)) {
+            testFail("shmdt removed the replacement or left part of the shrunken attachment");
+            return;
+        }
+    }
+    if (KSystem::shmdt(thread, alias) || shm->nattch) {
+        testFail("System V shrink left an incorrect attachment count");
+    }
+}
+
 void testMremapShmAttachment() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
@@ -550,11 +763,10 @@ void testMremapShmAttachment() {
         return;
     }
     memory->writed(old + K_PAGE_SIZE, 0x1234abcd);
-    // The second attachment blocks growth of the first but can grow in place.
+    // Reject growth both with a blocking neighbor and with free space after the alias.
     if (memory->mremap(thread, old, size, size, 1) != old ||
         memory->mremap(thread, old, size, grow, 1) != (U32)-K_ENOMEM ||
         memory->mremap(thread, alias, size, grow, 0) != (U32)-K_ENOMEM ||
-        memory->mremap(thread, alias, size, K_PAGE_SIZE, 1) != (U32)-K_ENOMEM ||
         memory->isPageMapped((alias + size) >> K_PAGE_SHIFT) ||
         !memory->canRead(old, size) || !memory->canRead(alias, size) ||
         memory->readd(old + K_PAGE_SIZE) != 0x1234abcd || memory->readd(alias + K_PAGE_SIZE) != 0x1234abcd) {

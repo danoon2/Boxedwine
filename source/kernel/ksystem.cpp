@@ -927,6 +927,9 @@ U32 KSystem::shmat(KThread* thread, U32 shmid, U32 shmaddr, U32 shmflg, U32 rtnA
         permissions = K_PROT_READ | K_PROT_WRITE;
     }
     U32 result = thread->process->attachSHM(thread, shmaddr, shm, permissions);
+    if (result >= (U32)-4095) {
+        return result;
+    }
     if (result == 0) {
         return -K_EINVAL;
     }

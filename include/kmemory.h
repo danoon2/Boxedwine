@@ -74,6 +74,7 @@ public:
 class KMemory {
 private:
     KMemory(KProcess* process);
+    BOXEDWINE_MUTEX ownedMutex{};
 public:
     static KMemory* create(KProcess* process);
     static void shutdown();
@@ -96,6 +97,7 @@ public:
     bool isPageAllocated(U32 page);
     bool isPageNative(U32 page);
 #ifdef __TEST
+    inline static thread_local std::function<void()> testBeforeMremapShrink;
     void setTestFailMappedFileRecordAllocation(bool fail) { testFailMappedFileRecordAllocation = fail; }
     void setTestFailCodeInvalidationPreparation(bool fail) {
         testFailCodeInvalidationPreparation = fail;
@@ -189,12 +191,16 @@ public:
 
     KMemoryData* getData() { return data; }
 
-    BOXEDWINE_MUTEX mutex;
+    // CLONE_VM wrappers use the same recursive lock as the address space owner.
+    std::reference_wrapper<BOXEDWINE_MUTEX> mutex{ownedMutex};
     KMemoryData* deleteOnNextLoop = nullptr;    
 private:
     friend class KProcess;
     void cloneLocked(KMemory* from, bool vfork);
-    void detachSharedDataAfterFailedClone() noexcept { data = nullptr; }
+    void detachSharedDataAfterFailedClone() noexcept {
+        data = nullptr;
+        mutex = ownedMutex;
+    }
     friend KMemoryData* getMemData(KMemory* memory);
     friend KMemoryData;
     friend class NormalCPU;
@@ -215,6 +221,7 @@ private:
 
     U32 unmapLocked(U32 address, U32 len,
         std::vector<std::shared_ptr<MappedFile>>& retirements);
+    void retireUnmappedFiles(const std::vector<std::shared_ptr<MappedFile>>& retirements);
     U32 unmapShm(U32 address, const std::vector<RamPage>& pages);
     bool hasShmPages(U32 address, const std::vector<RamPage>& pages);
 

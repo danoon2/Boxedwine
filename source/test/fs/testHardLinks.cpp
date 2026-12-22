@@ -5414,11 +5414,8 @@ void testMmapCacheAcquireDoesNotHoldMemoryLock() {
         if (!mapperReachedCacheAcquire.wait(2000)) {
             writerTimedOut.store(true, std::memory_order_release);
         }
-        bool acquired = BOXEDWINE_MUTEX_TRY_LOCK(process->memory->mutex);
-        memoryLockWasAvailable.store(acquired, std::memory_order_release);
-        if (acquired) {
-            BOXEDWINE_MUTEX_UNLOCK(process->memory->mutex);
-        }
+        std::unique_lock<std::recursive_mutex> probe(process->memory->mutex, std::try_to_lock);
+        memoryLockWasAvailable.store(probe.owns_lock(), std::memory_order_release);
         // Abort the synthetic write so the descriptor locks are released and
         // the mapper can always finish, even when this test exposes the old
         // inverted order.

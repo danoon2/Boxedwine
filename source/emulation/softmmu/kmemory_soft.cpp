@@ -565,6 +565,7 @@ void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyRemov
 
 void KMemoryData::execvReset() {
     setPagesInvalid(0, K_NUMBER_OF_PAGES);
+    attachedShm.clear();
     opCache.clear();
     this->allocPages(KThread::currentThread(), CALL_BACK_ADDRESS >> K_PAGE_SHIFT, 1, K_PROT_READ | K_PROT_EXEC, -1, 0, nullptr, &callbackRam);
 }

@@ -451,9 +451,6 @@ private:
     BHashTable<U32, std::shared_ptr<SHM>> privateShm; // key is shmid
     BOXEDWINE_MUTEX privateShmMutex;
 
-    // Protected by memory->mutex so a mapping and its attachment change together.
-    // A reused base can have multiple live attachments, oldest first.
-    BHashTable<U32, std::vector<std::shared_ptr<AttachedSHM>>> attachedShm;
     void cloneShmAttachmentsLocked(const KProcessPtr& from);
 
     friend class KMemory;

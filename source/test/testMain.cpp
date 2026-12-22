@@ -166,10 +166,15 @@ void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
 void testMmapFinalGuestPage();
 void testMmapFragmentedAddressSpace();
+void testMremapShrinkAtomic();
+void testShmCloneVm();
 void testMremapRangeValidation();
 void testMremapAreaBoundary();
 void testMremapAfterFutexWake();
 void testMremapNativeMemory();
+void testMremapNativePageCopy();
+void testShmatAllocationFailure();
+void testMremapShmShrink();
 void testMremapShmAttachment();
 void testShmdtPreservesReplacements();
 void testMremapPreservesCallback();
@@ -1343,10 +1348,16 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
     {testMmapFinalGuestPage, "Test mmap and mremap through the final guest page", TEST_ENTRY_SERIAL},
     {testMmapFragmentedAddressSpace, "Test mmap uses the last guest-aligned hole", TEST_ENTRY_SERIAL},
+    {testFpuCachedRounding, "Test cached x87 rounding independent of host SSE control", TEST_ENTRY_SERIAL},
+    {testShmCloneVm, "Test shared System V attachments across CLONE_VM", TEST_ENTRY_SERIAL},
+    {testMremapShrinkAtomic, "Test mremap shrink excludes concurrent replacement", TEST_ENTRY_SERIAL},
     {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
     {testMremapAreaBoundary, "Test mremap stays within its allocation area", TEST_ENTRY_SERIAL},
     {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
     {testMremapNativeMemory, "Test mremap preserves native buffer ownership", TEST_ENTRY_SERIAL},
+    {testMremapNativePageCopy, "Test mremap copies the full unguarded native page", TEST_ENTRY_SERIAL},
+    {testShmatAllocationFailure, "Test shmat rolls back attachment allocation failure", TEST_ENTRY_SERIAL},
+    {testMremapShmShrink, "Test System V shrink preserves aliases and reused tail pages", TEST_ENTRY_SERIAL},
     {testMremapShmAttachment, "Test mremap preserves System V attachments", TEST_ENTRY_SERIAL},
     {testShmdtPreservesReplacements, "Test shmdt preserves replacement mappings", TEST_ENTRY_SERIAL},
     {testMremapPreservesCallback, "Test mremap preserves the callback page", TEST_ENTRY_SERIAL},

@@ -18,6 +18,11 @@
 #include "../../emulation/softmmu/kmemory_soft.h"
 #endif
 
+#if defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1) || \
+    (defined(__SSE__) && (defined(__i386__) || defined(__x86_64__)))
+#include <xmmintrin.h>
+#define TEST_X87_MXCSR
+#endif
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -1877,6 +1882,59 @@ void runDF(bool big) {
     runFFREEP(big, "ffreep df");
 }
 
+}
+
+void testFpuCachedRounding() {
+    if (!KSystem::useF64) {
+        return;
+    }
+    // Each sum is exact in binary64. Only the PC=24 rounding step is inexact.
+    struct Case {
+        double a, b;
+        double expected[4]; // nearest-even, down, up, truncate
+    };
+    constexpr double next = 1.0 + 0x1p-23;
+    constexpr double even = 1.0 + 0x1p-22;
+    const Case cases[] = {
+        {1., 0x1p-24, {1., 1., next, 1.}},
+        {-1., -0x1p-24, {-1., -next, -1., -1.}},
+        {next, 0x1p-24, {even, next, even, next}},
+        {2., -0x1p-24, {2., 2. - 0x1p-23, 2., 2. - 0x1p-23}},
+        {0x1p128, 0., {std::numeric_limits<double>::infinity(), 0x1.fffffep127,
+            std::numeric_limits<double>::infinity(), 0x1.fffffep127}},
+        {0x1p-127, 0., {0x1p-127, 0x1p-127, 0x1p-127, 0x1p-127}},
+        {0x1p-150, 0., {0., 0., 0x1p-149, 0.}},
+    };
+#ifdef TEST_X87_MXCSR
+    const U32 saved = _mm_getcsr();
+    const U32 controls[] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80};
+#else
+    const U32 controls[] = {0};
+#endif
+    FPU fpu{};
+    fpu.reset();
+    for (U32 control : controls) {
+        for (U32 rc = 0; rc < 4; ++rc) {
+            fpu.SetCW((U16)(0x007f | (rc << 10)));
+            for (const auto& c : cases) {
+                fpu.isRegCached[0] = fpu.isRegCached[1] = true;
+                fpu.regCache[0].d = c.a;
+                fpu.regCache[1].d = c.b;
+#ifdef TEST_X87_MXCSR
+                _mm_setcsr(control);
+#endif
+                fpu.FADD(0, 1);
+#ifdef TEST_X87_MXCSR
+                _mm_setcsr(saved);
+#endif
+                if (fpu.regCache[0].d != c.expected[rc]) {
+                    testFail("cached FADD rc=%u MXCSR=%x expected %.17g, got %.17g",
+                        rc, control, c.expected[rc], fpu.regCache[0].d);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 void testFpuD8_0x0d8() { runD8(false); }

@@ -19,6 +19,7 @@
 #ifndef __KMEMORY_SOFT_H__
 #define __KMEMORY_SOFT_H__
 
+class AttachedSHM;
 class CodePage;
 class DecodedOp;
 
@@ -113,6 +114,10 @@ public:
 
     DecodedOpCache opCache;
     BNativeHeap codeMemory;
+
+    // Protected by the address space's memory mutex. A reused base can have
+    // several partially unmapped attachments, oldest first.
+    BHashTable<U32, std::vector<std::shared_ptr<AttachedSHM>>> attachedShm;
 
 private:
     // Lives with the shared address space, including CLONE_VM wrappers.
