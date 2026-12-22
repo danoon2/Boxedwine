@@ -65,6 +65,19 @@ void ramPageRemoveLinearMemory(U8* address, U32 guestPage, U32 pageCount);
 U32 ramPageUpdateLinearMemory(U8* address, U32 guestPage, const RamPage* pages, U32 pageCount, bool canRead, bool canWrite, U32 currentMapping);
 void shutdownRam();
 
+#ifdef __TEST
+struct LinearRamTestState {
+    int allocatedPages;
+    size_t trackedPages;
+    size_t freeIndexes;
+    U32 poolPages;
+    size_t freeBlocks;
+    bool operator==(const LinearRamTestState&) const = default;
+};
+LinearRamTestState ramPageGetLinearStateForTest();
+void ramPageFailGroupAllocationForTest(int pageIndex);
+#endif
+
 inline U8* ramPageGet(RamPage page) {
 	return (U8*)(page.value << 12);
 }

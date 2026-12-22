@@ -179,6 +179,8 @@ void testMremapBoxedwineAllocation();
 void testShmdtPreparationFailure();
 void testMremapHighAreaExhausted();
 void testMremapKeepsLinearMemory();
+void testLinearMemoryPoolAllocationFailure();
+void testMremapLinearMemoryAllocationFailure();
 void testMunmapPreservesCallback();
 void testShmdtReusedAddress();
 void testShmdtUnmappedOlderAttachment();
@@ -1354,6 +1356,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testShmdtPreparationFailure, "Test shmdt preserves every fragment on preparation failure", TEST_ENTRY_SERIAL},
     {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
     {testMremapKeepsLinearMemory, "Test mremap keeps direct access to moved pages", TEST_ENTRY_SERIAL},
+    {testLinearMemoryPoolAllocationFailure, "Test grouped linear pool allocation rollback", TEST_ENTRY_SERIAL},
+    {testMremapLinearMemoryAllocationFailure, "Test mremap falls back after grouped backing allocation failure", TEST_ENTRY_SERIAL},
     {testMunmapPreservesCallback, "Test munmap preserves the callback page", TEST_ENTRY_SERIAL},
     {testShmdtReusedAddress, "Test shmdt detaches every attachment at a reused address", TEST_ENTRY_SERIAL},
     {testShmdtUnmappedOlderAttachment, "Test shmdt after munmap removes the older attachment", TEST_ENTRY_SERIAL},

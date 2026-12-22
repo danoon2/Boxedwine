@@ -803,6 +803,120 @@ void testMremapKeepsLinearMemory() {
     delete child;
 }
 
+void testLinearMemoryPoolAllocationFailure() {
+    const U32 count = ramPageLinearMemoryPageCount();
+    if (count <= 1) {
+        return;
+    }
+    // Hold any previously freed blocks so the first attempt must extend the pool.
+    std::vector<RamPage> held(ramPageGetLinearStateForTest().freeBlocks * count);
+    for (size_t i = 0; i < held.size(); i += count) {
+        if (!ramPageAllocLinearMemoryBlock(&held[i], count)) {
+            testFail("cannot claim free linear memory block");
+            break;
+        }
+    }
+    RamPage pages[16] = {};
+    RamPage first;
+    for (bool reuse : {false, true}) {
+        const auto before = ramPageGetLinearStateForTest();
+        bool allocated = false;
+        ramPageFailGroupAllocationForTest(count - 1);
+        try {
+            allocated = ramPageAllocLinearMemoryBlock(pages, count);
+        } catch (const std::bad_alloc&) {
+            testFail("grouped pool allocation threw (reuse=%d)", reuse);
+        }
+        ramPageFailGroupAllocationForTest(-1);
+        if (allocated || ramPageGetLinearStateForTest() != before || pages[0].value) {
+            testFail("failed grouped allocation changed the pool or output (reuse=%d)", reuse);
+        }
+        if (!allocated && !ramPageAllocLinearMemoryBlock(pages, count)) {
+            testFail("cannot retry grouped pool allocation");
+            break;
+        }
+        if (reuse && pages[0].value != first.value) {
+            testFail("failed allocation lost the reusable block");
+        }
+        first = pages[0];
+        for (U32 i = 0; i < count; ++i) {
+            if (pages[i].value != first.value + i || ramPageUseCount(pages[i]) != 1) {
+                testFail("grouped pool retry returned an invalid page");
+            }
+            ramPageRelease(pages[i]);
+            pages[i] = {};
+        }
+    }
+    for (RamPage page : held) {
+        ramPageRelease(page);
+    }
+}
+
+void testMremapLinearMemoryAllocationFailure() {
+    const U32 count = ramPageLinearMemoryPageCount();
+    if (count <= 1) {
+        return;
+    }
+    ScopedTestProcess guest;
+    KMemory* memory = guest.memory;
+    KMemoryData* data = getMemData(memory);
+    constexpr U32 old = 0x08000000;
+    constexpr U32 flags = K_MAP_ANONYMOUS | K_MAP_PRIVATE | K_MAP_FIXED;
+    const U32 size = count * K_PAGE_SIZE;
+    // Block in-place growth and populate a complete group at the source.
+    if (memory->mmap(guest.thread, old, size, K_PROT_READ | K_PROT_WRITE, flags, -1, 0) != old ||
+        memory->mmap(guest.thread, old + size, K_PAGE_SIZE, K_PROT_NONE, flags, -1, 0) != old + size) {
+        testFail("cannot prepare grouped mremap");
+        return;
+    }
+    for (U32 i = 0; i < count; ++i) {
+        memory->writed(old + i * K_PAGE_SIZE, 0x1000 + i);
+    }
+    if (!data->linearMemoryAdjacent || !data->linearMemoryMappings[old >> K_PAGE_SHIFT]) {
+        testFail("grouped mremap source has no direct mapping");
+        return;
+    }
+    const auto before = ramPageGetLinearStateForTest();
+    const auto backing = data->linearMemoryBacking;
+    U32 moved = 0;
+    ramPageFailGroupAllocationForTest(count - 1);
+    try {
+        moved = memory->mremap(guest.thread, old, size, 2 * size, 1 /* MREMAP_MAYMOVE */);
+    } catch (const std::bad_alloc&) {
+        testFail("grouped backing allocation threw after mremap removed its source");
+    }
+    ramPageFailGroupAllocationForTest(-1);
+    if (ramPageGetLinearStateForTest() != before) {
+        testFail("failed mremap backing allocation leaked pages or reference records");
+    }
+    if (!moved || moved == old || moved >= (U32)-4095 || memory->isPageMapped(old >> K_PAGE_SHIFT) ||
+        !memory->canRead(moved, 2 * size) || !memory->canWrite(moved, 2 * size) ||
+        data->linearMemoryMappings[moved >> K_PAGE_SHIFT]) {
+        testFail("mremap did not keep the moved pages on the checked MMU path");
+        return;
+    }
+    for (U32 i = 0; i < count; ++i) {
+        const U32 address = moved + i * K_PAGE_SIZE;
+        if (memory->readd(address) != 0x1000 + i || memory->readd(address + size)) {
+            testFail("mremap fallback lost data or did not zero the extension");
+        }
+        memory->writed(address, 0x2000 + i);
+    }
+    // A leaked partial group would make this retry switch backing generations.
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(memory->mutex);
+        data->rebuildMovedLinearMemory(moved >> K_PAGE_SHIFT, count);
+    }
+    if (data->linearMemoryBacking != backing || !data->linearMemoryMappings[moved >> K_PAGE_SHIFT]) {
+        testFail("cannot retry mremap with the original backing");
+    }
+    for (U32 i = 0; i < count; ++i) {
+        if (memory->readd(moved + i * K_PAGE_SIZE) != 0x2000 + i) {
+            testFail("rebuilding the group lost writes made through the checked MMU");
+        }
+    }
+}
+
 void testMunmapPreservesCallback() {
     ScopedTestProcess guest;
     KMemory* memory = guest.memory;
