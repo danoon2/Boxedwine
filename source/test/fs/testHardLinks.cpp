@@ -590,8 +590,10 @@ void testReadOnlyCreatePreservesZipFile() {
 #endif
 }
 
-void testZipRandomAccess() {
 #ifdef BOXEDWINE_ZLIB
+static void runZipRandomAccess(U64 cacheLimit) {
+    const U64 previousCacheLimit = FsZip::inflatedCacheLimit;
+    FsZip::inflatedCacheLimit = cacheLimit;
     const BString root = B("tmp/test-zip-random-access-root");
     cleanupRoot(root);
     initTestFileSystem(root);
@@ -605,6 +607,7 @@ void testZipRandomAccess() {
     zipFile archive = zipOpen64(archivePath.c_str(), APPEND_STATUS_CREATE);
     if (!archive) {
         testFail("could not create random-access ZIP fixture");
+        FsZip::inflatedCacheLimit = previousCacheLimit;
         cleanupRoot(root);
         return;
     }
@@ -756,6 +759,131 @@ void testZipRandomAccess() {
             verify(files[1].get(), 2 * 1024 * 1024, 4096);
         }
     }
+    KSystem::cacheReads = previousCacheReads;
+    FsZip::inflatedCacheLimit = previousCacheLimit;
+    cleanupRoot(root);
+}
+#endif
+
+void testZipRandomAccess() {
+#ifdef BOXEDWINE_ZLIB
+    runZipRandomAccess(0); // checkpoints alone
+    runZipRandomAccess(FsZip::inflatedCacheLimit);
+    runZipRandomAccess(192 * 1024); // evict constantly
+#endif
+}
+
+void testZipInflatedCache() {
+#ifdef BOXEDWINE_ZLIB
+    const BString root = B("tmp/test-zip-inflated-cache-root");
+    cleanupRoot(root);
+    initTestFileSystem(root);
+    const BString archivePath = root.stringByApppendingPath(B("fixture.zip"));
+    // Two library-sized entries, one with a bad CRC, and one larger than the
+    // cache.
+    const char* names[] = {"a", "b", "corrupt", "pak"};
+    const U32 sizes[] = {900 * 1024 + 7, 1300 * 1024 + 11, 700 * 1024, 17 * 1024 * 1024};
+    auto byteAt = [](U32 entry, U64 offset) {
+        U32 value = (U32)offset * 2654435761u + entry;
+        return (U8)((offset % 5) ? (value >> 24) : (offset >> 12));
+    };
+    zipFile archive = zipOpen64(archivePath.c_str(), APPEND_STATUS_CREATE);
+    if (!archive) {
+        testFail("could not create inflated-cache ZIP fixture");
+        cleanupRoot(root);
+        return;
+    }
+    for (U32 i = 0; i < 4; ++i) {
+        std::vector<U8> data(sizes[i]);
+        for (U32 j = 0; j < sizes[i]; ++j) {
+            data[j] = byteAt(i, j);
+        }
+        zip_fileinfo info = {};
+        info.tmz_date.tm_year = 2026;
+        info.tmz_date.tm_mday = 1;
+        // A wrong CRC is only noticed when the last byte is inflated.
+        expectZero("open cached ZIP member", zipOpenNewFileInZip2_64(archive, names[i], &info, nullptr, 0,
+            nullptr, 0, nullptr, Z_DEFLATED, 1, i == 2, 0));
+        if (i == 2) {
+            uLongf bound = compressBound(sizes[i]);
+            std::vector<U8> packed(bound);
+            z_stream stream = {};
+            deflateInit2(&stream, 1, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+            stream.next_in = data.data();
+            stream.avail_in = sizes[i];
+            stream.next_out = packed.data();
+            stream.avail_out = (uInt)bound;
+            expectU32("deflate bad-CRC member", deflate(&stream, Z_FINISH), Z_STREAM_END);
+            U32 packedSize = (U32)stream.total_out;
+            deflateEnd(&stream);
+            expectZero("write bad-CRC member", zipWriteInFileInZip(archive, packed.data(), packedSize));
+            expectZero("close bad-CRC member", zipCloseFileInZipRaw64(archive, sizes[i], 0x12345678));
+        } else {
+            expectZero("write cached ZIP member", zipWriteInFileInZip(archive, data.data(), sizes[i]));
+            expectZero("close cached ZIP member", zipCloseFileInZip(archive));
+        }
+    }
+    expectZero("close inflated-cache ZIP", zipClose(archive, nullptr));
+
+    const U64 previousCacheLimit = FsZip::inflatedCacheLimit;
+    bool previousCacheReads = KSystem::cacheReads;
+    KSystem::cacheReads = false;
+    for (U64 limit : {(U64)0, (U64)256 * 1024, (U64)8 * 1024 * 1024}) {
+        FsZip::inflatedCacheLimit = limit;
+        auto zip = std::make_shared<FsZip>();
+        if (!zip->init(archivePath, B(""))) {
+            testFail("could not mount inflated-cache ZIP");
+            break;
+        }
+        // Mounting again keeps the first mount's nodes, so read by zip offset.
+        unzFile directory = unzOpen64(archivePath.c_str());
+        U64 offsets[4];
+        for (U32 i = 0; i < 4; ++i) {
+            expectZero("locate cached ZIP member", unzLocateFile(directory, names[i], 1));
+            // unzLocateFile leaves num_file valid, so the offset is too.
+            offsets[i] = unzGetOffset64(directory);
+        }
+        unzClose(directory);
+        auto check = [&](U32 entry, U64 offset, U32 count) {
+            std::vector<U8> bytes(count);
+            count = (U32)std::min<U64>(count, sizes[entry] - offset);
+            S32 read = zip->readZip(offsets[entry], offset, bytes.data(), count, sizes[entry]);
+            expectU32("cached ZIP read length", (U32)read, count);
+            for (U32 i = 0; read == (S32)count && i < count; ++i) {
+                if (bytes[i] != byteAt(entry, offset + i)) {
+                    testFail("cached ZIP mismatch in %s at %llu", names[entry], (unsigned long long)(offset + i));
+                    break;
+                }
+            }
+            if (zip->getInflatedCacheSize() > limit) {
+                testFail("inflated cache is over its limit");
+            }
+        };
+        U32 random = 99;
+        for (U32 i = 0; i < 300; ++i) {
+            random = random * 1664525 + 1013904223;
+            U32 entry = i & 1;
+            check(entry, (random >> 8) % sizes[entry], (i % 7) ? 4096 : 70 * 1024);
+        }
+        // An uncached read leaves the shared inflater inside a segment.
+        U8 bytes[4096];
+        expectU32("uncached read between cached ones", zip->readZip(offsets[1], 1001, bytes, 100), 100);
+        check(1, 1200 * 1024, 4096);
+        check(1, 0, 4096);
+        check(3, 9 * 1024 * 1024 + 5, 4096);
+        check(3, 100, 4096);
+        check(3, sizes[3] - 10, 4096);
+        check(3, 5 * 1024 * 1024 - 30, 4096);
+        for (U32 i = 0; i < 2; ++i) {
+            // Good bytes stay readable; reaching the end reports the bad CRC.
+            check(2, 0, 4096);
+            check(2, sizes[2] - 5000, 4096);
+            expectU32("bad CRC at the end of a cached ZIP member",
+                zip->readZip(offsets[2], sizes[2] - 100, bytes, 100, sizes[2]), -K_EIO);
+        }
+        check(0, 0, 4096);
+    }
+    FsZip::inflatedCacheLimit = previousCacheLimit;
     KSystem::cacheReads = previousCacheReads;
     cleanupRoot(root);
 #endif

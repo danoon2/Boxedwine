@@ -130,7 +130,7 @@ U32 FsZipOpenNode::readNative(U8* buffer, U32 len) {
 
     std::shared_ptr<FsZip> fsZip = zipNode->fsZip;
     if (fsZip) {
-        S32 result = fsZip->readZip(offset, pos, buffer, len);
+        S32 result = fsZip->readZip(offset, pos, buffer, len, length());
         if (result > 0) {
             pos += result;
         }

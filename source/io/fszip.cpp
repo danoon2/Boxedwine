@@ -28,7 +28,12 @@ extern "C"
 #include "fszip.h"
 #include "fszipnode.h"
 
+U64 FsZip::inflatedCacheLimit = 16 * 1024 * 1024;
+
 void FsZip::resetZipRead() {
+    dropInflatedSegments(lastZipOffset);
+    parkedStreams.erase(lastZipOffset);
+    parkCurrent = false;
     auto first = checkpoints.lower_bound(std::make_pair(lastZipOffset, (U64)0));
     while (first != checkpoints.end() && first->first.first == lastZipOffset) {
         first = checkpoints.erase(first);
@@ -76,7 +81,29 @@ S32 FsZip::readCurrent(U8* buffer, U32 len) {
     return result;
 }
 
-bool FsZip::setupZipRead(U64 zipOffset, U64 zipFileOffset) {
+// Remember where the open entry got to before the inflater moves elsewhere.
+void FsZip::parkStream() {
+    if (!parkCurrent || lastZipOffset == UINT64_MAX || !lastZipFileOffset) {
+        return;
+    }
+    auto found = parkedStreams.find(lastZipOffset);
+    if (found != parkedStreams.end() && found->second.position >= lastZipFileOffset) {
+        return;
+    }
+    unzFileSnapshot state = unzSaveCurrentFile(zipfile);
+    if (!state) {
+        return; // Optional, like checkpoints.
+    }
+    if (found == parkedStreams.end() && parkedStreams.size() == maxParkedStreams) {
+        parkedStreams.erase(std::min_element(parkedStreams.begin(), parkedStreams.end(), [](const auto& a, const auto& b) {
+            return a.second.used < b.second.used;
+        }));
+    }
+    parkedStreams[lastZipOffset] = {std::shared_ptr<unz_file_snapshot_s>(state, unzFreeCurrentFileSnapshot), lastZipFileOffset, ++checkpointClock};
+}
+
+// Make the furthest saved position at or before zipFileOffset current.
+bool FsZip::openZipRead(U64 zipOffset, U64 zipFileOffset) {
     bool currentUsable = zipOffset == lastZipOffset && lastZipFileOffset <= zipFileOffset;
     auto point = checkpoints.upper_bound(std::make_pair(zipOffset, zipFileOffset));
     bool havePoint = point != checkpoints.begin();
@@ -84,14 +111,34 @@ bool FsZip::setupZipRead(U64 zipOffset, U64 zipFileOffset) {
         --point;
         havePoint = point->first.first == zipOffset;
     }
-    if (havePoint && (!currentUsable || point->first.second > lastZipFileOffset)) {
-        if (unzRestoreCurrentFile(zipfile, point->second.state.get()) != UNZ_OK) {
+    std::shared_ptr<unz_file_snapshot_s> state;
+    U64 statePosition = 0;
+    if (havePoint) {
+        state = point->second.state;
+        statePosition = point->first.second;
+    }
+    auto parked = parkedStreams.find(zipOffset);
+    if (parked != parkedStreams.end() && parked->second.position <= zipFileOffset && parked->second.position > statePosition) {
+        state = parked->second.state;
+        statePosition = parked->second.position;
+        parked->second.used = ++checkpointClock;
+        havePoint = false;
+    }
+    bool restore = state && (!currentUsable || statePosition > lastZipFileOffset);
+    if (restore || !currentUsable) {
+        parkStream();
+        parkCurrent = false;
+    }
+    if (restore) {
+        if (unzRestoreCurrentFile(zipfile, state.get()) != UNZ_OK) {
             resetZipRead();
             return false;
         }
-        point->second.used = ++checkpointClock;
+        if (havePoint) {
+            point->second.used = ++checkpointClock;
+        }
         lastZipOffset = zipOffset;
-        lastZipFileOffset = point->first.second;
+        lastZipFileOffset = statePosition;
     } else if (!currentUsable) {
         S32 closed = lastZipOffset != UINT64_MAX ? unzCloseCurrentFile(zipfile) : UNZ_OK;
         lastZipOffset = UINT64_MAX;
@@ -100,6 +147,13 @@ bool FsZip::setupZipRead(U64 zipOffset, U64 zipFileOffset) {
             return false;
         }
         lastZipOffset = zipOffset;
+    }
+    return true;
+}
+
+bool FsZip::setupZipRead(U64 zipOffset, U64 zipFileOffset) {
+    if (!openZipRead(zipOffset, zipFileOffset)) {
+        return false;
     }
     U8 discard[16384];
     while (lastZipFileOffset < zipFileOffset) {
@@ -112,10 +166,113 @@ bool FsZip::setupZipRead(U64 zipOffset, U64 zipFileOffset) {
     return true;
 }
 
-S32 FsZip::readZip(U64 zipOffset, U64 zipFileOffset, U8* buffer, U32 len) {
+// Closing a fully read entry checks its CRC.
+bool FsZip::finishZipRead() {
+    if (unzeof(zipfile) == 1) {
+        if (unzCloseCurrentFile(zipfile) != UNZ_OK) {
+            resetZipRead();
+            return false;
+        }
+        lastZipOffset = UINT64_MAX;
+        lastZipFileOffset = 0;
+        parkCurrent = false;
+    }
+    return true;
+}
+
+void FsZip::addInflatedSegment(const SegmentKey& key, std::unique_ptr<U8[]> data, U32 length) {
+    while (!inflatedSegmentsByUse.empty() && inflatedCacheSize + length > inflatedCacheLimit) {
+        auto oldest = inflatedSegments.find(inflatedSegmentsByUse.back());
+        inflatedCacheSize -= oldest->second.length;
+        inflatedSegments.erase(oldest);
+        inflatedSegmentsByUse.pop_back();
+    }
+    inflatedSegmentsByUse.push_front(key);
+    InflatedSegment& segment = inflatedSegments[key];
+    segment.data = std::move(data);
+    segment.length = length;
+    segment.used = inflatedSegmentsByUse.begin();
+    inflatedCacheSize += length;
+}
+
+void FsZip::dropInflatedSegments(U64 zipOffset) {
+    auto it = inflatedSegments.lower_bound(std::make_pair(zipOffset, (U64)0));
+    while (it != inflatedSegments.end() && it->first.first == zipOffset) {
+        inflatedCacheSize -= it->second.length;
+        inflatedSegmentsByUse.erase(it->second.used);
+        it = inflatedSegments.erase(it);
+    }
+}
+
+// Inflate up to the end of a segment, keeping every segment passed on the way.
+bool FsZip::inflateSegment(U64 zipOffset, U64 segment, U64 fileLength) {
+    U64 end = std::min<U64>((segment + 1) * inflatedSegmentSize, fileLength);
+    if (!openZipRead(zipOffset, segment * inflatedSegmentSize)) {
+        return false;
+    }
+    parkCurrent = true;
+    while (lastZipFileOffset < end) {
+        U64 start = lastZipFileOffset;
+        U64 index = start / inflatedSegmentSize;
+        U32 length = (U32)(std::min<U64>((index + 1) * inflatedSegmentSize, fileLength) - start);
+        std::unique_ptr<U8[]> data(new (std::nothrow) U8[length]);
+        if (!data) {
+            return false;
+        }
+        for (U32 done = 0; done < length;) {
+            S32 count = readCurrent(data.get() + done, length - done);
+            if (count <= 0) {
+                resetZipRead();
+                return false;
+            }
+            done += count;
+        }
+        SegmentKey key(zipOffset, index);
+        // An uncached read can leave the inflater inside a segment.
+        if (start % inflatedSegmentSize == 0 && inflatedSegments.find(key) == inflatedSegments.end()) {
+            addInflatedSegment(key, std::move(data), length);
+        }
+    }
+    return finishZipRead();
+}
+
+bool FsZip::readCached(U64 zipOffset, U64 zipFileOffset, U8* buffer, U32 len, U64 fileLength) {
+    if (zipFileOffset >= fileLength || len > fileLength - zipFileOffset) {
+        return false;
+    }
+    while (len) {
+        SegmentKey key(zipOffset, zipFileOffset / inflatedSegmentSize);
+        auto found = inflatedSegments.find(key);
+        if (found == inflatedSegments.end()) {
+            if (!inflateSegment(zipOffset, key.second, fileLength)) {
+                return false;
+            }
+            found = inflatedSegments.find(key);
+            if (found == inflatedSegments.end()) {
+                return false;
+            }
+        }
+        InflatedSegment& segment = found->second;
+        inflatedSegmentsByUse.splice(inflatedSegmentsByUse.begin(), inflatedSegmentsByUse, segment.used);
+        U32 offset = (U32)(zipFileOffset % inflatedSegmentSize);
+        U32 count = std::min<U32>(len, segment.length - offset);
+        memcpy(buffer, segment.data.get() + offset, count);
+        buffer += count;
+        zipFileOffset += count;
+        len -= count;
+    }
+    return true;
+}
+
+S32 FsZip::readZip(U64 zipOffset, U64 zipFileOffset, U8* buffer, U32 len, U64 fileLength) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(readMutex);
     if (!len) {
         return 0;
+    }
+    // The cache inflates to the end of a segment. If that fails, the bytes asked
+    // for may still be readable, so let the uncached read decide.
+    if (zipfile && inflatedCacheLimit && readCached(zipOffset, zipFileOffset, buffer, len, fileLength)) {
+        return (S32)len;
     }
     if (!zipfile || !setupZipRead(zipOffset, zipFileOffset)) {
         return -K_EIO;
@@ -129,13 +286,8 @@ S32 FsZip::readZip(U64 zipOffset, U64 zipFileOffset, U8* buffer, U32 len) {
         }
         total += count;
     }
-    if (unzeof(zipfile) == 1) {
-        if (unzCloseCurrentFile(zipfile) != UNZ_OK) {
-            resetZipRead();
-            return -K_EIO;
-        }
-        lastZipOffset = UINT64_MAX;
-        lastZipFileOffset = 0;
+    if (!finishZipRead()) {
+        return -K_EIO;
     }
     return (S32)total;
 }
@@ -313,6 +465,7 @@ bool FsZip::init(BString zipPath, BString mount) {
 FsZip::~FsZip() {
 #ifdef BOXEDWINE_ZLIB
     checkpoints.clear();
+    parkedStreams.clear();
     if (zipfile) {
         unzClose(zipfile);
     }
