@@ -1907,7 +1907,8 @@ void testFpuCachedRounding() {
     };
 #ifdef TEST_X87_MXCSR
     const U32 saved = _mm_getcsr();
-    const U32 controls[] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80};
+    // Exercise all four SSE rounding modes, then FTZ, DAZ and both together.
+    const U32 controls[] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80, 0x1fc0, 0x9fc0};
 #else
     const U32 controls[] = {0};
 #endif
