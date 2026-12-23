@@ -17,7 +17,7 @@
  */
 
 #include "boxedwine.h"
-#include <SDL.h>
+#include "sdlEvents.h"
 #include "../../source/x11/x11.h"
 #include "sdlcallback.h"
 #include "devinput.h"
@@ -334,14 +334,11 @@ static void boxedwineInstallEmscriptenInputHandlers() {
 }
 #endif
 
-U32 sdlCustomEvent;
-static U32 sdlMouseConfinementEvent;
 static int getMouseButtonFromEvent(SDL_Event* e);
 
 KNativeInputSDL::KNativeInputSDL(U32 cx, U32 cy, int scaleX, int scaleY) {
-    if (!sdlCustomEvent) {
-        sdlCustomEvent = SDL_RegisterEvents(2);
-        sdlMouseConfinementEvent = sdlCustomEvent + 1;
+    if (!registerBoxedwineEvents()) {
+        kpanic_fmt("Failed to register SDL events: %s", SDL_GetError());
     }
     
     this->width = cx;
@@ -578,8 +575,8 @@ void KNativeInputSDL::setMouseConfinement(bool confined) {
     } else {
         // Do not wait for SDL while the guest may hold X server locks.
         SDL_Event event = {};
-        event.type = sdlMouseConfinementEvent;
-        if (SDL_PushEvent(&event) < 0) {
+        event.type = mouseConfinementEvent();
+        if (SDL_PushEvent(&event) != 1) {
             klog_fmt("Failed to queue mouse confinement: %s", SDL_GetError());
         }
     }
@@ -1281,7 +1278,7 @@ static bool cdromMenuHotkeyDown;
 }
 
 bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
-    if (e->type == sdlMouseConfinementEvent) {
+    if (e->type == mouseConfinementEvent()) {
         updateMouseConfinement(sdlStatusBarInputWindow(SDL_GetKeyboardFocus()));
         return true;
     }

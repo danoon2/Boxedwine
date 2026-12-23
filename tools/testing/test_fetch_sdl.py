@@ -24,8 +24,36 @@ class SDLTests(unittest.TestCase):
         self.cache = self.root / "cache"
         self.archive = self.root / "SDL.dmg"
         self.archive.write_bytes(b"fixture disk image, never mounted")
-        self.pin = dict(bytes=self.archive.stat().st_size, sha256=module.digest(self.archive),
+        self.pin = dict(version="2.32.10", bytes=self.archive.stat().st_size, sha256=module.digest(self.archive),
                         frameworkTreeSHA256="0" * 64)
+
+    def test_sdl3_uses_universal_mac_slice_and_preserves_sdl2(self):
+        pin = dict(self.pin, version="3.4.22")
+        destination = self.root / "SDL3.framework"
+
+        def mount(command, **kwargs):
+            if "attach" in command:
+                volume = Path(command[command.index("-mountpoint") + 1])
+                framework = volume / "SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
+                framework.mkdir(parents=True)
+                (framework / "SDL3").write_bytes(b"macOS")
+                pin["frameworkTreeSHA256"] = module.framework_digest(framework)
+
+        with patch.object(module.subprocess, "run", side_effect=mount):
+            module.install(pin, destination, self.cache, self.archive)
+        self.assertEqual((destination / "SDL3").read_bytes(), b"macOS")
+        self.assertEqual((self.destination / "SDL2").read_bytes(), b"old framework")
+
+    def test_sdl3_offline_uses_separate_destination_and_pin(self):
+        lock = json.loads(module.SDL3_LOCK.read_text())
+        with patch.object(sys, "argv", ["fetch_sdl.py", "--sdl3", "--offline"]), \
+                patch.object(module, "install") as install:
+            module.main()
+        pin, output, _, archive, offline = install.call_args.args
+        self.assertEqual(pin, dict(lock["mac"], version=lock["version"]))
+        self.assertEqual(output, module.DESTINATION.with_name("SDL3.framework"))
+        self.assertIsNone(archive)
+        self.assertTrue(offline)
 
     def test_matching_install_needs_no_cache_or_mount(self):
         self.pin["frameworkTreeSHA256"] = module.framework_digest(self.destination)
@@ -66,7 +94,7 @@ class SDLTests(unittest.TestCase):
         replace = module.os.replace
 
         def fail_install(source, destination):
-            if Path(source).name == "SDL2.framework":
+            if Path(source).name == "SDL.framework":
                 if Path(source).parent != self.root:
                     raise OSError("simulated replacement failure")
             return replace(source, destination)

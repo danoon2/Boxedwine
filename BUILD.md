@@ -10,6 +10,9 @@ or you can download a zip of the source from github
 
 https://github.com/danoon2/Boxedwine/archive/refs/heads/master.zip
 
+The emulator still builds with SDL2. To exercise host threads and main-thread
+callbacks with SDL3, see [Testing the SDL3 port](project/shared/sdl3/README.md).
+
 ## Windows
 
 Install Visual Studio 2022.  There is a free Community version that works which is what I use to do most of my development

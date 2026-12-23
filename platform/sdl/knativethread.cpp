@@ -18,12 +18,16 @@
 
 #include "boxedwine.h"
 #include "knativethread.h"
+#ifdef BOXEDWINE_SDL3
+#include <SDL3/SDL.h>
+#else
 #include <SDL.h>
+#endif
 #ifdef __EMSCRIPTEN__
 #include <pthread.h>
 #endif
 
-static int sdl_start_thread(void* ptr) {
+static int SDLCALL sdl_start_thread(void* ptr) {
 	KNativeThread* thread = (KNativeThread*)ptr;
 	return thread->pfn(thread->data);
 }

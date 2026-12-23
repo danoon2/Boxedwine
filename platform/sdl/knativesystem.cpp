@@ -315,17 +315,6 @@ void KNativeSystem::postQuit() {
     SDL_PushEvent(&sdlevent);
 }
 
-void KNativeSystem::processMainThreadCallbacks() {
-#ifdef BOXEDWINE_MULTI_THREADED
-    extern U32 sdlCustomEvent;
-    if (!sdlCustomEvent) return;
-    SDL_Event event = {};
-    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, sdlCustomEvent, sdlCustomEvent) == 1) {
-        static_cast<SdlCallback*>(event.user.data1)->run();
-    }
-#endif
-}
-
 U32 KNativeSystem::getTicks() {
     return SDL_GetTicks();
 }
