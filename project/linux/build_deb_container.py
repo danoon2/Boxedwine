@@ -28,8 +28,6 @@ EXCLUDED = {'Build', 'Deploy', 'linux_build', 'msvc-remote', 'automation',
 
 def source_filter(member):
     parts = Path(member.name).parts
-    if parts[:2] == ('lib', 'sdl2'):
-        return None
     if any(part in EXCLUDED for part in parts) or member.name.endswith(('.pyc', '.o', '.d')):
         return None
     # Jenkins keeps downloaded demo archives and filesystem caches beside the
