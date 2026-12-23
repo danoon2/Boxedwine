@@ -367,8 +367,6 @@ class Handler(SimpleHTTPRequestHandler):
             attempt = self.server.attempt
         prefix = '/automation/' + (token or '') + '/'
         if token is None or not self.path.startswith(prefix):
-            # The SDK --emrun hooks are still present; this harness waits for
-            # onExit and the filesystem flush, rather than that earlier exit.
             self.send_error(404)
             return
         suffix = self.path[len(prefix):]
