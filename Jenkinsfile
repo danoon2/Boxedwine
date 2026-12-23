@@ -593,10 +593,6 @@ void publishBuildSite() {
             prepareBuildSiteArtifacts()
         }
     }
-    if (env.BRANCH_NAME == 'james/sdl3') {
-        echo 'Keeping the SDL3 review build artifacts in Jenkins only.'
-        return
-    }
     withFolderProperties {
         if (!env.BUILD_SITE_REMOTE) {
             echo 'BUILD_SITE_REMOTE is not set; skipping static build site publish.'
