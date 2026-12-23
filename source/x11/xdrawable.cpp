@@ -143,11 +143,29 @@ int XDrawable::copyImageData(KThread* thread, const std::shared_ptr<XGC>& gc, U3
 		U64 firstByte = (U64)(src_x + left) * bits_per_pixel / 8;
 		U64 lastByte = ((U64)(src_x + right) * bits_per_pixel + 7) / 8;
 		U32 length = (U32)(lastByte - firstByte);
-		std::vector<U8> row(length);
+
+		// Wine often sets a single clip rectangle covering the entire upload.
+		// A byte-aligned GXcopy then needs no per-pixel clipping or blending.
+		bool copyRows = false;
+		if (bits_per_pixel != 1 && gc && gc->values.function == GXcopy &&
+			gc->values.plane_mask == AllPlanes && !gc->values.clip_mask &&
+			gc->hasClipRects && gc->clip_rects.size() == 1) {
+			const auto& clip = gc->clip_rects.front();
+			S64 clipX = (S64)gc->values.clip_x_origin + clip.x;
+			S64 clipY = (S64)gc->values.clip_y_origin + clip.y;
+			copyRows = dst_x + left >= clipX && dst_x + right <= clipX + clip.width &&
+				dst_y + top >= clipY && dst_y + bottom <= clipY + clip.height;
+		}
+		std::vector<U8> row(copyRows ? 0 : length);
 		for (S64 y = top; y < bottom; ++y) {
 			U64 address = (U64)data + (U64)(src_y + y) * bytes_per_line + firstByte;
 			if (address > 0xffffffff || address + length > 0x100000000ull ||
 				!thread->memory->canRead((U32)address, length)) return BadValue;
+			if (copyRows) {
+				U8* dst = this->data + (dst_y + y) * this->bytes_per_line + (dst_x + left) * (bits_per_pixel / 8);
+				thread->memory->memcpy(dst, (U32)address, length);
+				continue;
+			}
 			thread->memory->memcpy(row.data(), (U32)address, length);
 			for (S64 x = left; x < right; ++x) {
 				U32 sourcePixel = (U32)(((U64)(src_x + x) * bits_per_pixel - firstByte * 8) / bits_per_pixel);
