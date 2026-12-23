@@ -1387,11 +1387,10 @@ The local workflow does not upload or publish anything.
 
 ## Prerequisites
 
-Run this from WSL. The default Emscripten SDK path is:
-
-```bash
-/home/james/emsdk
-```
+Run this from WSL. The default build uses the same
+[branch SDK pin](../../project/emscripten/emsdk-version) and
+[installation helper](../../BUILD.md#emscripten) as Jenkins.
+Use `--emsdk DIR` to test a different local toolchain explicitly.
 
 The script expects these tools to be available in WSL:
 

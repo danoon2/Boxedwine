@@ -654,7 +654,7 @@ void glcommon_glViewport(CPU* cpu) {
 
 void glcommon_glClearDepth(CPU* cpu) {
 #if defined(__EMSCRIPTEN__)
-    glClearDepth(dARG1);
+    glClearDepthf((GLfloat)dARG1);
 #else
     if (GL_FUNC(pglClearDepth)) {
         GL_FUNC(pglClearDepth)(dARG1);

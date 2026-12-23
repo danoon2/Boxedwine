@@ -145,11 +145,12 @@ engine. See [BUILD.md](../BUILD.md) for more on the Mac build and packaging.
 
 ## Browser (Emscripten)
 
-Install and activate the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html).
-The example assumes it is installed at `~/emsdk`:
+From the repository root in Bash on Linux or macOS, load the branch's
+[pinned SDK](../project/emscripten/emsdk-version) and build the JIT target.
+The [environment helper](../BUILD.md#emscripten) installs the SDK on first use.
 
 ```bash
-source ~/emsdk/emsdk_env.sh
+source tools/jenkins/emscripten-env.sh
 cd project/emscripten
 make jit
 ```
@@ -167,8 +168,6 @@ Each output contains `boxedwine.html` and the generated runtime files. The
 current browser targets use standardized Wasm exception handling; browser
 requirements and a legacy exception-encoding option are documented in the
 [Emscripten build instructions](../project/emscripten/buildInstructions.md).
-The Jenkins browser unit-test environment pins Emscripten 5.0.7; that pin is
-for reproducing those tests, not a claim that other SDK versions cannot build.
 
 ### Run a browser build locally
 

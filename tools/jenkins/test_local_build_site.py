@@ -71,15 +71,22 @@ class LocalBuildWorkflowTests(unittest.TestCase):
             FIXTURE_CALL_LOG=str(self.log), BRANCH_NAME="fixture", GIT_COMMIT="fixture",
             LOCAL_BUILD_SITE_SKIP_BUILD="0", LOCAL_BUILD_SITE_CLEAN_BUILD="0")
 
-    def run_script(self, *options, expected_status=0):
+    def run_script(self, *options, expected_status=0, pinned=False):
         self.log.write_text("")
+        sdk_args = [] if pinned else ["--emsdk", str(self.sdk)]
         completed = subprocess.run(["bash", str(self.script), "--skip-sync", "--no-server",
-            "--site-dir", str(self.site), "--emsdk", str(self.sdk),
+            "--site-dir", str(self.site), *sdk_args,
             "--buildfiles-dir", str(self.root / "absent-buildfiles"), *options],
             cwd=self.root, env=self.environment, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True)
         self.assertEqual(expected_status, completed.returncode, completed.stdout)
         return [json.loads(line) for line in self.log.read_text().splitlines()], completed.stdout
+
+    def test_no_explicit_sdk_uses_branch_helper(self):
+        self.environment.pop("EMSDK_DIR", None)
+        (self.scripts / "emscripten-env.sh").write_text("echo 'using branch SDK'\n")
+        _, output = self.run_script(pinned=True)
+        self.assertIn("using branch SDK", output)
 
     def test_default_reuses_objects_and_reports_distinct_phases(self):
         calls, output = self.run_script()

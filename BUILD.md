@@ -88,11 +88,30 @@ make
 
 ## Emscripten
 
-Follow instructions for installing Emscripten on: https://emscripten.org/docs/getting_started/downloads.html
+From the checkout root in Bash on Linux or macOS, run
 
-To build, in the terminal go to the source directory and in, project/emscripten, you need to type
+```bash
+source tools/jenkins/emscripten-env.sh
+make -C project/emscripten release
+```
 
-make release
+The same helper runs in Jenkins for web builds, app automation builds and
+browser unit tests. Change [emsdk-version](project/emscripten/emsdk-version)
+to select a different release on a branch. Use an exact numeric SDK tag.
+The first build per account downloads that tag and installs the tools in
+`~/boxedwine-emsdk/<version>`. Concurrent jobs share a per-version install lock.
+Later builds reuse the installation without switching the active SDK in
+`~/emsdk` or the Mac's shared SDK. Each managed installation uses its own
+prepopulated compiler cache under `upstream/emscripten/cache`.
+
+Provisioning requires Git, network access and Python 3.10+ for emsdk 7.
+On Apple Silicon the helper uses Homebrew Python when available.
+Set `BOXEDWINE_EMSDK_HOME` to change the installation parent, or
+`BOXEDWINE_EMSDK_ROOT` to use a specific, already activated SDK directory
+without provisioning. This last option uses a per-user cache under
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/emscripten/<version>` so the
+provided SDK can be read-only. The helper checks `emcc -dumpversion` against
+the pin in either case.
 
 ### Jenkins unit tests
 
@@ -107,19 +126,12 @@ The two Linux workers and Mac M4 should each have the `emscripten` label and kee
 one Jenkins executor. Concurrent MT JIT browser runs caused memory pressure and
 timeouts during Mac validation.
 
-Unit-test workers require Emscripten **5.0.7**. The environment helper rejects a
-different active version rather than silently using a newer SDK. On Linux, it
-uses `~/emsdk` and `/usr/bin/firefox`. The Mac M4 uses the shared installation at
-`/Users/Shared/BoxedwineCI/emsdk` and the normal Firefox installation at
-`/Applications/Firefox.app` (verified with **157.0**; Linux uses **156.0.1**).
-Its SDK uses Node **22.16.0** and bundled Python **3.13.3**.
-Each Mac account keeps its writable SDK cache in
-`~/Library/Caches/Boxedwine/emscripten-5.0.7`, so Jenkins can use the shared tools
-without write access to the SSH account's home. `BOXEDWINE_EMSDK_ROOT`,
-`BOXEDWINE_FIREFOX`, and `EM_CACHE` can override the paths.
+Unit-test workers use `/usr/bin/firefox` on Linux and
+`/Applications/Firefox.app/Contents/MacOS/firefox` on macOS.
+Set `BOXEDWINE_FIREFOX` to override the executable.
 
 From the repository root, use `source tools/jenkins/emscripten-unit-test-env.sh`
-to load the same environment as Jenkins. The helper is included in both JIT
+to load the same environment as Jenkins. The pin and helpers are included in both JIT
 stashes so batches can move between Linux and macOS without checking out or
 rebuilding the source. Web packaging and AbiWord browser automation use
 `emscripten && linux64`; the packaging assets in `/var/www/buildfiles` are only
