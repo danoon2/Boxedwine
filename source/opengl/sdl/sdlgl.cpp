@@ -122,8 +122,12 @@ EM_JS(bool, boxedwineNeedsInitialVertexArrayReset, (), {
 });
 
 static bool useThreadWebGLCanvas() {
+#ifndef BOXEDWINE_MULTI_THREADED
+    return false;
+#else
     const char* value = getenv("BOXEDWINE_WEBGL_THREAD_CANVAS");
     return !value || !value[0] || value[0] != '0';
+#endif
 }
 
 EM_JS(bool, boxedwineRegisterThreadWebGLCanvas, (const char* selector, int width, int height), {
@@ -375,17 +379,6 @@ static bool deferGlWindowShowUntilSwap() {
     return true;
 }
 
-static bool useDirectEmscriptenWebGLContext(U32 width, U32 height, const XWindowPtr& wnd) {
-#ifdef BOXEDWINE_MULTI_THREADED
-    return true;
-#else
-    (void)wnd;
-    (void)width;
-    (void)height;
-    return false;
-#endif
-}
-
 static bool useSharedThreadWebGLCanvas(U32 width, U32 height, const XWindowPtr& wnd) {
 #ifdef BOXEDWINE_MULTI_THREADED
     (void)wnd;
@@ -432,39 +425,23 @@ void SDLGlWindow::destroy() {
 
 SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& pixelFormat, U32 major, U32 minor, U32 profile, U32 flags, U32 cx, U32 cy, XWindowPtr wnd) {
 #ifdef __EMSCRIPTEN__
-    bool useDirectContext = useDirectEmscriptenWebGLContext(cx, cy, wnd);
-    if (useDirectContext) {
-        KNativeScreenSDLPtr screen = std::dynamic_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
-        if (!screen || !screen->window) {
-            kwarn("Couldn't get main SDL window for Emscripten WebGL");
-            return nullptr;
-        }
-        screen->destroyTextureCache();
-        if (screen->renderer) {
-            SDL_DestroyRenderer(screen->renderer);
-            screen->renderer = nullptr;
-        }
-        // The offscreen canvas can only have one browser-side owner. Reuse the
-        // main SDL window record instead of creating another SDL GL window.
-        resizeWebGLCanvas(screen->window, cx, cy);
-        return std::make_shared<SDLGlWindow>(screen->window, pixelFormat, 3, 0, profile | BOXEDWINE_GL_PROFILE_ES, flags, false, wnd);
+    KNativeScreenSDLPtr screen = std::dynamic_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
+    if (!screen || !screen->window) {
+        kwarn("Couldn't get main SDL window for Emscripten WebGL");
+        return nullptr;
     }
-#endif
-#ifdef __EMSCRIPTEN__
-    major = 3;
-    minor = 0;
-    profile |= BOXEDWINE_GL_PROFILE_ES;
-#endif
-    SDL_GL_ResetAttributes();
-
-#ifdef __EMSCRIPTEN__
-    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    screen->destroyTextureCache();
+    if (screen->renderer) {
+        SDL_DestroyRenderer(screen->renderer);
+        screen->renderer = nullptr;
+    }
+    // SDL3 unregisters input handlers and resizes the canvas to zero on
+    // window destruction. Only the main SDL window may own #canvas. Guest
+    // GL drawables, including short-lived Wine probes, borrow that window.
+    resizeWebGLCanvas(screen->window, cx, cy);
+    return std::make_shared<SDLGlWindow>(screen->window, pixelFormat, 3, 0, profile | BOXEDWINE_GL_PROFILE_ES, flags, false, wnd);
 #else
+    SDL_GL_ResetAttributes();
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, pixelFormat->pf.cRedBits);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, pixelFormat->pf.cGreenBits);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, pixelFormat->pf.cBlueBits);
@@ -477,7 +454,6 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
     SDL_GL_SetAttribute(SDL_GL_ACCUM_GREEN_SIZE, pixelFormat->pf.cAccumGreenBits);
     SDL_GL_SetAttribute(SDL_GL_ACCUM_BLUE_SIZE, pixelFormat->pf.cAccumBlueBits);
     SDL_GL_SetAttribute(SDL_GL_ACCUM_ALPHA_SIZE, pixelFormat->pf.cAccumAlphaBits);
-#endif
 
 #ifdef _DEBUG
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
@@ -494,9 +470,7 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
         //#endif
     }
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, (pixelFormat->pf.dwFlags & K_PFD_DOUBLEBUFFER) ? 1 : 0);
-#ifndef __EMSCRIPTEN__
     SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, (pixelFormat->pf.dwFlags & K_PFD_GENERIC_FORMAT) ? 0 : 1);
-#endif
 
     if (pixelFormat->pf.dwFlags & K_PFD_SWAP_COPY) {
         kwarn("Boxedwine: pixel format swap copy not supported");
@@ -535,9 +509,7 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
             (U32)pixelFormat->pf.cStencilBits, pixelFormat->pf.dwFlags);
         return nullptr;
     }
-#ifdef __EMSCRIPTEN__
-    resizeWebGLCanvas(window, cx, cy);
-#elif defined(__APPLE__)
+#ifdef __APPLE__
     if (fullscreen) macOpenGLConfigureFullscreen(window, cx, cy, screen->fullScreen == FULLSCREEN_ASPECT);
     else if (wnd) macOpenGLPrepareWindow(window, cx, cy);
 #elif defined(BOXEDWINE_MSVC)
@@ -561,6 +533,7 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
     linuxAppSetWindowIcon(window);
 #endif
     return std::make_shared<SDLGlWindow>(window, pixelFormat, major, minor, profile, flags, true, wnd);
+#endif
 }
 
 class SDLGlContext {
@@ -620,15 +593,20 @@ KOpenGLSdl::~KOpenGLSdl() {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
 #ifdef __EMSCRIPTEN__
         std::unordered_set<SDL_GLContext> deletedContexts;
+        if (mainCanvasContext) {
+            BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_destroy_context(toWebGLContext(mainCanvasContext)));
+            mainCanvasContext = nullptr;
+        }
 #endif
         for (auto& context : contextsById) {
 #ifdef __APPLE__
             macOpenGLDestroyContext(context.value->context);
 #elif defined(__EMSCRIPTEN__)
-            // SDL's Emscripten EGL shim returns the same opaque handle for
-            // multiple guest contexts. A second delete dereferences the
-            // already-cleared WebGL record and aborts normal guest shutdown.
-            if (deletedContexts.insert(context.value->context).second) {
+            // Only SDL-created contexts belong to SDL. The main WebGL context
+            // was released above. Worker canvases and their WebGL handles
+            // belong to the workers and cannot be deleted from the UI thread.
+            if (!context.value->webglContext && context.value->context &&
+                    deletedContexts.insert(context.value->context).second) {
                 BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DestroyContext(context.value->context));
             }
 #else
@@ -1161,9 +1139,7 @@ void KOpenGLSdl::glSwapBuffers(KThread* thread, const std::shared_ptr<XDrawable>
             }
             // Both worker-local and shared-thread contexts present into the
             // same layer as GDI; the transferred SDL canvas sits underneath it.
-            if (usePrivateThreadCanvas || !useThreadWebGLCanvas()) {
-                boxedwinePresentCurrentWebGLFrame(d->width(), d->height());
-            }
+            boxedwinePresentCurrentWebGLFrame(d->width(), d->height());
         } else {
             if (pglFlush) {
                 pglFlush();
@@ -1613,26 +1589,29 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
             if (d && d->isWindow) {
                 drawableWindow = std::dynamic_pointer_cast<XWindow>(d);
             }
-            bool useDirectContext = useDirectEmscriptenWebGLContext(d->width(), d->height(), drawableWindow);
-            if (useDirectContext) {
-                if (useThreadWebGLCanvas()) {
-                    context->sharedThreadCanvas = useSharedThreadWebGLCanvas(d->width(), d->height(), drawableWindow);
-                    context->canvasSelector = context->sharedThreadCanvas
-                            ? "#boxedwine-webgl-thread-shared"
-                            : "#boxedwine-webgl-thread-" + std::to_string(context->id);
-                    if (boxedwineRegisterThreadWebGLCanvas(context->canvasSelector.c_str(), d->width(), d->height())) {
-                        context->context = toSDLGLContext(createWebGLContextForTarget(context->canvasSelector.c_str(), context->major, context->minor));
-                        context->threadCanvas = context->context != nullptr;
-                        context->webglContext = context->context != nullptr;
-                    }
-                }
-                if (!context->context) {
-                    KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
-                        context->context = toSDLGLContext(createWebGLContext(context->major, context->minor));
-                        });
+            if (useThreadWebGLCanvas()) {
+                context->sharedThreadCanvas = useSharedThreadWebGLCanvas(d->width(), d->height(), drawableWindow);
+                context->canvasSelector = context->sharedThreadCanvas
+                        ? "#boxedwine-webgl-thread-shared"
+                        : "#boxedwine-webgl-thread-" + std::to_string(context->id);
+                if (boxedwineRegisterThreadWebGLCanvas(context->canvasSelector.c_str(), d->width(), d->height())) {
+                    context->context = toSDLGLContext(createWebGLContextForTarget(context->canvasSelector.c_str(), context->major, context->minor));
                     context->threadCanvas = context->context != nullptr;
                     context->webglContext = context->context != nullptr;
                 }
+            }
+            if (!context->context) {
+                KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
+                    // Deleting a WebGL context unregisters the canvas's input
+                    // handlers. Keep #canvas and its WebGL2 context alive across
+                    // guest probes, including when no guest context is bound.
+                    if (!mainCanvasContext) {
+                        mainCanvasContext = toSDLGLContext(createWebGLContext(window->major, window->minor));
+                    }
+                    context->context = mainCanvasContext;
+                    });
+                context->sharedThreadCanvas = context->context != nullptr;
+                context->webglContext = context->context != nullptr;
             }
             if (!context->context) {
                 KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
@@ -1648,9 +1627,6 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
 #else
             KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
                 context->context = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_CreateContext(window->window));
-#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
-                resizeWebGLCanvas(window->window, d->width(), d->height());
-#endif
                 });
             if (!context->context) {
                 kwarn_fmt("KOpenGLSdl::glMakeCurrent SDL_GL_CreateContext failed: %s", SDL_GetError());
