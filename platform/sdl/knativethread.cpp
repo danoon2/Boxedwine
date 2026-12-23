@@ -18,11 +18,7 @@
 
 #include "boxedwine.h"
 #include "knativethread.h"
-#ifdef BOXEDWINE_SDL3
 #include <SDL3/SDL.h>
-#else
-#include <SDL.h>
-#endif
 #ifdef __EMSCRIPTEN__
 #include <pthread.h>
 #endif

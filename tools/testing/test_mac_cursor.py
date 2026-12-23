@@ -17,7 +17,7 @@ class MacCursorTests(unittest.TestCase):
             executable = Path(output) / "test-mac-cursor"
             subprocess.run([
                 "xcrun", "clang++", "-std=c++17", "-fobjc-arc",
-                "-framework", "Cocoa", "-I", str(ROOT / "lib/sdl2/include"),
+                "-framework", "Cocoa", "-F", str(ROOT / "lib/mac"),
                 "-I", str(ROOT / "platform/mac"),
                 str(ROOT / "platform/mac/macCursor.mm"),
                 str(ROOT / "tools/testing/test_mac_cursor.mm"), "-o", str(executable),

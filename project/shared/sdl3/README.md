@@ -1,9 +1,9 @@
-# Testing the SDL3 port
+# Building and testing SDL3
 
 The standalone test builds Boxedwine's host thread, callback queue and main-thread
 event pump with SDL3. It checks that dispatch preserves unrelated mouse events,
 that workers wait for completion and that a rejected event releases the callback.
-The emulator, packaging and Jenkins targets still use SDL2.
+
 
 Run the commands below from the checkout root. The native source archive and
 Mac framework are pinned in [sdl3.lock.json](../../../resources/sdl3.lock.json).
@@ -30,7 +30,7 @@ library and license for another project, run
 
 With SDL3 development files installed, run
 `SDL_BACKEND=sdl3 bash tools/testing/opengl/runSDLCallbackTest.sh`.
-Omit the environment variable to run the same test with SDL2.
+The default backend is SDL3.
 
 To test the pinned source on a host without SDL3, install the
 [SDL Linux build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies)
@@ -46,10 +46,10 @@ ctest --test-dir tmp/sdl3/linux --output-on-failure
 ## macOS
 
 Run `SDL_BACKEND=mac-sdl3 bash tools/testing/opengl/runSDLCallbackTest.sh`.
-The existing fetcher selects the universal macOS slice from the SDL3
+The fetcher selects the universal macOS slice from the SDL3
 XCFramework and verifies it in `lib/mac/SDL3.framework`. To check the
 installation or cached disk image offline, run
-`python3 project/mac-xcode/fetch_sdl.py --sdl3 --offline`.
+`python3 project/mac-xcode/fetch_sdl.py --offline`.
 
 ## Emscripten
 

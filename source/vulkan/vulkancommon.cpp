@@ -24,7 +24,7 @@
 #include "vkdef.h"
 #include "kvulkan.h"
 #include "vk_host_marshal.h"
-#include <SDL_vulkan.h>
+#include <SDL3/SDL_vulkan.h>
 #include <unordered_set>
 
 static PFN_vkGetInstanceProcAddr pvkGetInstanceProcAddr = nullptr;
@@ -476,9 +476,10 @@ static void writeExtensions(CPU* cpu, const std::vector<VkExtensionProperties>& 
 
 static bool getSurfaceExtensions(std::vector<const char*>& names) {
     unsigned count = 0;
-    if (!SDL_Vulkan_GetInstanceExtensions(nullptr, &count, nullptr)) return false;
-    names.resize(count);
-    return SDL_Vulkan_GetInstanceExtensions(nullptr, &count, names.data()) == SDL_TRUE;
+    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (!extensions) return false;
+    names.assign(extensions, extensions + count);
+    return true;
 }
 
 /*
@@ -794,7 +795,7 @@ bool initVulkan() {
             return true;
         }        
 
-        if (SDL_Vulkan_LoadLibrary(NULL)) {
+        if (!SDL_Vulkan_LoadLibrary(nullptr)) {
             // Wine probes Vulkan while enumerating displays, even for GDI apps.
             // -novideo may have no SDL video subsystem or usable Vulkan driver.
             // Report an unavailable driver to the guest instead of ending it.

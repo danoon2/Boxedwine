@@ -18,8 +18,9 @@
 
 // This code was written before the x11 code existed.  Now this is considered dead code, but is kept for experimentation
 #include "boxedwine.h"
+#include "../../../platform/sdl/sdlWindow.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "../../io/fsvirtualopennode.h"
 #include "knativesystem.h"
 #include "../../../platform/sdl/sdlcallback.h"
@@ -273,7 +274,7 @@ U32 fbGetBpp() {
     return fb_var_screeninfo.bits_per_pixel;
 }
 
-void destroySDL2() {
+void destroySDL() {
     if (sdlTexture) {
         SDL_DestroyTexture(sdlTexture);
     }
@@ -282,7 +283,7 @@ void destroySDL2() {
         sdlRenderer = nullptr;
     }
     if (sdlContext) {
-        SDL_GL_DeleteContext(sdlContext);
+        SDL_GL_DestroyContext(sdlContext);
         sdlContext = nullptr;
     }
     if (sdlWindow) {
@@ -307,8 +308,8 @@ void writeCMap(KThread* thread, U32 address, struct fb_cmap* cmap) {
 }
 
 void fbSetupScreenForOpenGL(int width, int height, int depth) {
-    destroySDL2();
-    sdlWindow = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+    destroySDL();
+    sdlWindow = createSdlWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_OPENGL);
     if (!sdlWindow) {
         kpanic_fmt("SDL_CreateWindow failed: %s", SDL_GetError());
     }
@@ -320,9 +321,9 @@ void fbSetupScreenForOpenGL(int width, int height, int depth) {
 }
 
 void fbSetupScreenForMesa(int width, int height, int depth) {
-    destroySDL2();
-    sdlWindow = SDL_CreateWindow("", 0, 0, width, height, SDL_WINDOW_SHOWN);
-    sdlRenderer = SDL_CreateRenderer(sdlWindow, -1, 0);
+    destroySDL();
+    sdlWindow = createSdlWindow("", 0, 0, width, height, 0);
+    sdlRenderer = SDL_CreateRenderer(sdlWindow, nullptr);
     sdlTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
     bOpenGL = 1;	
 }
@@ -330,12 +331,12 @@ void fbSetupScreenForMesa(int width, int height, int depth) {
 void fbSetupScreen() {
     bOpenGL = 0;
     DISPATCH_MAIN_THREAD_BLOCK_BEGIN
-    destroySDL2();
-    sdlWindow = SDL_CreateWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, fb_var_screeninfo.xres, fb_var_screeninfo.yres, SDL_WINDOW_SHOWN);
-    sdlRenderer = SDL_CreateRenderer(sdlWindow, -1, 0);
+    destroySDL();
+    sdlWindow = createSdlWindow("", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, fb_var_screeninfo.xres, fb_var_screeninfo.yres, 0);
+    sdlRenderer = SDL_CreateRenderer(sdlWindow, nullptr);
     sdlTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, fb_var_screeninfo.xres, fb_var_screeninfo.yres);    
 
-    SDL_ShowCursor(0);
+    SDL_HideCursor();
     DISPATCH_MAIN_THREAD_BLOCK_END
 
     fb_fix_screeninfo.visual = 2; // FB_VISUAL_TRUECOLOR
@@ -504,7 +505,7 @@ bool flipFB() {
     if (!bOpenGL && screenPixels && sdlTexture) {
         SDL_UpdateTexture(sdlTexture, nullptr, screenPixels, fb_fix_screeninfo.line_length);
         SDL_RenderClear(sdlRenderer);
-        SDL_RenderCopy(sdlRenderer, sdlTexture, nullptr, nullptr);
+        SDL_RenderTexture(sdlRenderer, sdlTexture, nullptr, nullptr);
         SDL_RenderPresent(sdlRenderer);
         return true;
     }
@@ -520,7 +521,7 @@ void flipFBNoCheck() {
     if (sdlTexture) {
         SDL_UpdateTexture(sdlTexture, nullptr, screenPixels, fb_fix_screeninfo.line_length);
         SDL_RenderClear(sdlRenderer);
-        SDL_RenderCopy(sdlRenderer, sdlTexture, nullptr, nullptr);
+        SDL_RenderTexture(sdlRenderer, sdlTexture, nullptr, nullptr);
         SDL_RenderPresent(sdlRenderer);
     }
 }

@@ -1,13 +1,13 @@
 /* Copyright (C) 2026 The BoxedWine Team
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL.h>
 #include <memory>
 
 // SDL windows created hidden have no shell role. Keep them hidden to retain
 // SDL's input routing while assigning their surfaces a subsurface role.
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_WAYLAND) && !defined(__TEST)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__) && !defined(__TEST)
 class WaylandStatusSurface {
 public:
     WaylandStatusSurface();

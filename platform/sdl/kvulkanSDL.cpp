@@ -17,11 +17,12 @@
  */
 
 #include "boxedwine.h"
+#include "sdlWindow.h"
 #include "sdlStatusBar.h"
 #ifdef BOXEDWINE_VULKAN
 #include "../../source/x11/x11.h"
-#include <SDL.h>
-#include <SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 #include "kvulkanSDL.h"
 #include "knativesystem.h"
 #include <unordered_map>
@@ -104,7 +105,7 @@ void KVulkdanSDLImpl::focusWindow(U32 nativeId) {
 }
 
 void KVulkdanSDLImpl::closeWindow(U32 nativeId) {
-    // SDL does not emit SDL_QUIT while the hidden software window still exists.
+    // SDL does not emit SDL_EVENT_QUIT while the hidden software window still exists.
     for (const auto& entry : surfaces) if (SDL_GetWindowID(entry.second->window) == nativeId) {
         auto server = XServer::getServer(true);
         auto guest = entry.second->guest.lock();
@@ -132,7 +133,7 @@ bool KVulkdanSDLImpl::warpMouse(S32 x, S32 y) {
         auto wnd = inputWindow.lock();
         if (!wnd) return;
         for (const auto& entry : surfaces) if (entry.second->guest.lock() == wnd) {
-            SDL_WarpMouseInWindow(entry.second->window, x, y);
+            warpSdlMouse(entry.second->window, x, y);
             handled = true;
             break;
         }
@@ -166,11 +167,11 @@ U64 KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance) 
             S32 x = 0, y = 0;
             screen->getPos(x, y);
             const char* title = KSystem::title.length() ? KSystem::title.c_str() : "BoxedWine Vulkan";
-            U32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
-            SDL_DisplayMode display = {};
-            if (SDL_GetDesktopDisplayMode(0, &display) == 0 && wnd->width() == (U32)display.w && wnd->height() == (U32)display.h)
+            SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
+            const SDL_DisplayMode* display = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+            if (display && wnd->width() == (U32)display->w && wnd->height() == (U32)display->h)
                 flags |= SDL_WINDOW_BORDERLESS;
-            SDL_Window* native = SDL_CreateWindow(title, x, y, std::max(1u, wnd->width()), std::max(1u, wnd->height()), flags);
+            SDL_Window* native = createSdlWindow(title, x, y, std::max(1u, wnd->width()), std::max(1u, wnd->height()), flags);
             if (!native) { kwarn_fmt("Failed to create Vulkan window: %s", SDL_GetError()); return; }
 #ifdef BOXEDWINE_MSVC
             windowsAppSetWindowIcon(native);
@@ -182,7 +183,7 @@ U64 KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance) 
             window->window = native;
             window->guest = wnd;
         }
-        if (!SDL_Vulkan_CreateSurface(window->window, (VkInstance)instance, &result)) {
+        if (!SDL_Vulkan_CreateSurface(window->window, (VkInstance)instance, nullptr, &result)) {
             kwarn_fmt("Failed to create Vulkan surface: %s", SDL_GetError());
             result = 0;
             return;

@@ -45,8 +45,8 @@ class SDLTests(unittest.TestCase):
         self.assertEqual((self.destination / "SDL2").read_bytes(), b"old framework")
 
     def test_sdl3_offline_uses_separate_destination_and_pin(self):
-        lock = json.loads(module.SDL3_LOCK.read_text())
-        with patch.object(sys, "argv", ["fetch_sdl.py", "--sdl3", "--offline"]), \
+        lock = json.loads(module.LOCK.read_text())
+        with patch.object(sys, "argv", ["fetch_sdl.py", "--offline"]), \
                 patch.object(module, "install") as install:
             module.main()
         pin, output, _, archive, offline = install.call_args.args
@@ -105,7 +105,8 @@ class SDLTests(unittest.TestCase):
         self.assertEqual((self.destination / "SDL2").read_bytes(), b"old framework")
 
     def test_license_record_matches_build_pin(self):
-        pin = json.loads(module.LOCK.read_text())
+        lock = json.loads(module.LOCK.read_text())
+        pin = dict(lock["mac"], version=lock["version"])
         path = module.ROOT / "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/native-dependencies.json"
         record = json.loads(path.read_text())["sdl"]
         for key in ("version", "frameworkSHA256", "frameworkTreeSHA256"):

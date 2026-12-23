@@ -35,7 +35,7 @@ for source, name, extra in [
 ]:
     run([*compiler, *extra, '-c', str(root / source), '-o', str(output / name)])
 files = [line for line in (objects / 'Boxedwine.LinkFileList').read_text().splitlines() if not line.endswith('/knativesystem.o')]
-frameworks = ['OpenGL', 'Carbon', 'CoreMIDI', 'ForceFeedback', 'AudioToolbox', 'CoreAudio', 'SDL2', 'Cocoa', 'UniformTypeIdentifiers']
+frameworks = ['OpenGL', 'Carbon', 'CoreMIDI', 'ForceFeedback', 'AudioToolbox', 'CoreAudio', 'SDL3', 'Cocoa', 'UniformTypeIdentifiers']
 command = ['xcrun', 'clang++', '-target', 'arm64-apple-macos15.0', '-isysroot', sdk, *files,
            *(str(output / name) for name in ['system.o', 'test.o', 'cocoa.o']),
            '-F' + str(root / 'lib/mac'), '-L' + str(root / 'lib/mac/vulkan/lib'), '-lMoltenVK', '-lcurl.4',

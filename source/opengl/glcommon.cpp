@@ -30,7 +30,7 @@
 #include "knativesystem.h"
 #include "glcommon.h"
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <emscripten/html5_webgl.h>
 #include <emscripten/threading.h>
 #include "../../platform/sdl/sdlcallback.h"

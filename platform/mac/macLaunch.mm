@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 The BoxedWine Team
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #import <Cocoa/Cocoa.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "macLaunch.h"
 #include <atomic>
 #include <fcntl.h>
@@ -41,7 +41,7 @@
 @implementation BWEngineApplicationCommands
 - (void)quit:(id)sender {
     SDL_Event event = {};
-    event.type = SDL_QUIT;
+    event.type = SDL_EVENT_QUIT;
     SDL_PushEvent(&event);
 }
 @end

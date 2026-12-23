@@ -23,6 +23,23 @@ endif
 
 default all: release
 
+# Use the distribution's SDL3 when available. Otherwise build the same pinned
+# sources as Windows, with no changes to the system or other checkouts.
+.PHONY: sdl3
+release test native-runtime test-native-gl: sdl3
+ifeq ($(shell pkg-config --exists 'sdl3 >= 3.2.0' && echo yes),)
+SDL3_BUILD := $(CURDIR)/Build/SDL3
+SDL3_PREFIX := $(SDL3_BUILD)/install
+export PKG_CONFIG_PATH := $(SDL3_PREFIX)/lib/pkgconfig:$(PKG_CONFIG_PATH)
+sdl3: $(SDL3_PREFIX)/installed.stamp
+$(SDL3_PREFIX)/installed.stamp: ../shared/sdl3/CMakeLists.txt ../../resources/sdl3.lock.json ../shared/sdl3/linux-cmake.sh
+	+set -e; cmake=$$(command -v cmake || bash ../shared/sdl3/linux-cmake.sh "$(SDL3_BUILD)"); \
+	"$$cmake" -S ../shared/sdl3 -B "$(SDL3_BUILD)" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$(SDL3_PREFIX)" -DBOXEDWINE_SDL3_ARCHIVE="$(SDL3_ARCHIVE)"; \
+	"$$cmake" --build "$(SDL3_BUILD)" --target SDL3-static; \
+	"$$cmake" --install "$(SDL3_BUILD)"
+	touch "$@"
+endif
+
 uname_m := $(shell uname -m)
 uname_n := $(shell uname -n)
 $(info uname -m is $(uname_m))
@@ -61,11 +78,11 @@ test-native-input: native-runtime
 	@$(MAKE) -f makefile -f ../../tools/testing/input/mouse_capture_test.mk native-input-test
 
 # Uses a real SDL/OpenGL driver; run in a desktop session. Select the backend
-# with SDL_VIDEODRIVER (and SDL_VIDEO_X11_FORCE_EGL=1 for X11/EGL).
+# with SDL_VIDEO_DRIVER (and SDL_VIDEO_FORCE_EGL=1 for X11/EGL).
 # GL_TEST_ARGS=--fullscreen also checks a visible fullscreen desktop window.
 test-native-gl:
 	@mkdir -p Build/Native$(AUTOMATION_SUFFIX)
-	$(CXX) -std=c++20 -Wall ../../tools/testing/input/test_linux_gl_fullscreen.cpp ../../platform/linux/linuxOpenGL.cpp $$(sdl2-config --cflags --libs) -lGL -lEGL -Wl,--wrap=SDL_GL_SwapWindow -o Build/Native$(AUTOMATION_SUFFIX)/test-linux-gl-fullscreen
+	$(CXX) -std=c++20 -Wall ../../tools/testing/input/test_linux_gl_fullscreen.cpp ../../platform/linux/linuxOpenGL.cpp $$(pkg-config --cflags --libs sdl3) -lGL -lEGL -Wl,--wrap=SDL_GL_SwapWindow -o Build/Native$(AUTOMATION_SUFFIX)/test-linux-gl-fullscreen
 	Build/Native$(AUTOMATION_SUFFIX)/test-linux-gl-fullscreen $(GL_TEST_ARGS)
 
 test-cdrom-statusbar: native-runtime test-linux-image-picker
@@ -180,9 +197,9 @@ DEPS := $(ALL:.o=.d)
 $(OBJS): INCLUDES := -I../../lib/asmjit -I../../include -I../../lib/glew/include -I../../lib/imgui -I../../lib/simde -I../../lib/pugixml/src -I../../lib/zlib -I../../lib/zlib/contrib/minizip
 $(SOFT_OBJS): INCLUDES := -I../../lib/softfloat/source/include -I../../lib/softfloat/source -I../../lib/softfloat/source/8086-SSE
 
-SDL_CFLAGS = $(shell sdl2-config --cflags)
-SDL_LIBS = $(shell sdl2-config --libs)
-CPPFLAGS ?= -std=c++20 -O2 $(EXTRA_CPP_FLAGS) $(GCC_EXTRA_FLAGS) -Werror=switch -Wall -Wno-invalid-offsetof -Wno-delete-incomplete -Wno-unused-result -Wno-unknown-pragmas -Wno-unused-local-typedefs -Wno-unused-variable -Wno-unused-function -Wno-unused-but-set-variable $(INCLUDES) -DBOXEDWINE_RECORDER -DBOXEDWINE_ZLIB -DBOXEDWINE_HAS_SETJMP -DSDL2=1 "-DGLH=<SDL_opengl.h>" -DBOXEDWINE_OPENGL_SDL -DSIMDE_SSE2_NO_NATIVE -DBOXEDWINE_POSIX -DBOXEDWINE_OPENGL_IMGUI_V2 $(SDL_CFLAGS)
+SDL_CFLAGS := $(shell pkg-config --cflags sdl3)
+SDL_LIBS := $(shell pkg-config --libs sdl3)
+CPPFLAGS ?= -std=c++20 -O2 $(EXTRA_CPP_FLAGS) $(GCC_EXTRA_FLAGS) -Werror=switch -Wall -Wno-invalid-offsetof -Wno-delete-incomplete -Wno-unused-result -Wno-unknown-pragmas -Wno-unused-local-typedefs -Wno-unused-variable -Wno-unused-function -Wno-unused-but-set-variable $(INCLUDES) -DBOXEDWINE_RECORDER -DBOXEDWINE_ZLIB -DBOXEDWINE_HAS_SETJMP "-DGLH=<SDL3/SDL_opengl.h>" -DBOXEDWINE_OPENGL_SDL -DSIMDE_SSE2_NO_NATIVE -DBOXEDWINE_POSIX -DBOXEDWINE_OPENGL_IMGUI_V2 $(SDL_CFLAGS)
 CFLAGS ?= -O2 $(INCLUDES)
 $(filter %/lib/libudfread/src/udfread.c.o,$(OBJS)): CFLAGS += -DUDFREAD_BLOCK_INPUT_ONLY
 $(filter %/lib/libudfread/src/udfread.c.o %/lib/libudfread/src/ecma167.c.o,$(OBJS)): CFLAGS += -MMD -MP

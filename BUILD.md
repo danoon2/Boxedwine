@@ -10,8 +10,10 @@ or you can download a zip of the source from github
 
 https://github.com/danoon2/Boxedwine/archive/refs/heads/master.zip
 
-The emulator still builds with SDL2. To exercise host threads and main-thread
-callbacks with SDL3, see [Testing the SDL3 port](project/shared/sdl3/README.md).
+Boxedwine uses SDL3 on Windows, macOS, Linux and Emscripten. Windows and
+macOS use the [pinned release](resources/sdl3.lock.json). Linux prefers
+a system SDL3 and can build the pinned version. The branch's Emscripten
+SDK supplies its own SDL3 port. See [Building and testing SDL3](project/shared/sdl3/README.md).
 
 ## Windows
 
@@ -19,7 +21,9 @@ Install Visual Studio 2022.  There is a free Community version that works which 
 
 https://visualstudio.microsoft.com/vs/community/
 
-Once installed, you can open open project\msvc\BoxedWine\BoxedWine.sln
+Install the C++ CMake tools component. MSBuild downloads and verifies SDL3 on the first build and caches the static library under `project/msvc/BoxedWine/Build/sdl3` for each platform and runtime configuration.
+
+Once installed, you can open project\msvc\BoxedWine\BoxedWine.sln
 
 There are no dependencies.
 
@@ -70,7 +74,7 @@ The native demo catalog and icons are downloaded at build time using the shared 
 
 The emulator’s Debug configuration uses `CLANG_CXX_STANDARD_LIBRARY_HARDENING=extensive`. Xcode 26.5 otherwise enables debug-mode checks that walk the whole JIT address map on each insertion or removal, making Wine startup appear stuck. Extensive mode retains standard-library safety checks without those internal invariant scans; emulator assertions, debug symbols, and unoptimized source-level debugging remain enabled.
 
-The native `Boxedwine` target also prepares checksum-pinned SDL 2.32.10 and public-API MoltenVK builds before linking. It downloads only when the required dependency/cache is absent. SDL 2.32.10 fixes the hidden-window Metal renderer shutdown crash encountered during background Wine configuration with Xcode Metal validation enabled.
+The native target prepares the pinned universal SDL3 framework and public-API MoltenVK before linking. It uses cached downloads when available.
 
 ## Linux
 
@@ -80,12 +84,15 @@ package you might need to install:
 
 zlib1g-dev
 libminizip-dev
-libsdl2-dev
+pkg-config
+libx11-dev
 libwayland-dev
 libssl-dev
 libcurl4-openssl-dev
 
-To build, in the terminal go to the source directory and in, project/linux, you need to type
+Install `libsdl3-dev` if available. Otherwise install the development packages listed in [the Ubuntu build image](project/linux/packaging/Dockerfile). The makefile builds a private static SDL3 under `Build/SDL3` using CMake 3.24+. On x86_64 and ARM64 hosts without CMake it uses curl to download a checksum-verified copy there. For offline builds, install CMake and pass `SDL3_ARCHIVE=/absolute/path/to/SDL3.tar.gz` matching the pinned checksum.
+
+In project/linux, run
 
 make
 

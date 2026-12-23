@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include "../sdl/sdlNativeWindow.h"
 #include "macStatusBar.h"
 
 // The guest normally owns keyboard focus. Host controls must accept their
@@ -20,10 +20,10 @@
     NSView* content = self.window.contentView;
     NSPoint point = [content convertPoint:event.locationInWindow fromView:nil];
     SDL_Event button = {};
-    button.type = pressed ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    button.type = pressed ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
     button.button.windowID = self.windowId;
     button.button.button = SDL_BUTTON_LEFT;
-    button.button.state = pressed ? SDL_PRESSED : SDL_RELEASED;
+    button.button.down = pressed;
     button.button.clicks = (Uint8)event.clickCount;
     button.button.x = (int)point.x;
     button.button.y = (int)(NSHeight(content.bounds) - point.y);
@@ -57,9 +57,7 @@ NSMenuItem* minimizeItem;
 id closeTarget, minimizeTarget;
 
 NSWindow* nativeWindow(SDL_Window* window) {
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    return window && SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_COCOA ? info.info.cocoa.window : nil;
+    return cocoaWindow(window);
 }
 }
 
@@ -117,7 +115,7 @@ bool macStatusBarEmbedGuest(SDL_Window* guest, SDL_Window* host, bool attach) {
         guestBehavior = child.collectionBehavior;
         guestShadow = child.hasShadow;
         guestExcluded = child.excludedFromWindowsMenu;
-        SDL_SetWindowBordered(guest, SDL_FALSE);
+        SDL_SetWindowBordered(guest, false);
         child.hasShadow = NO;
         bool hasInputView = false;
         for (NSView* view in parent.contentView.subviews) {
@@ -145,7 +143,7 @@ bool macStatusBarEmbedGuest(SDL_Window* guest, SDL_Window* host, bool attach) {
     } else {
         SDL_HideWindow(guest);
         [parent removeChildWindow:child];
-        SDL_SetWindowBordered(guest, guestBordered ? SDL_TRUE : SDL_FALSE);
+        SDL_SetWindowBordered(guest, guestBordered ? true : false);
         child.collectionBehavior = guestBehavior;
         child.hasShadow = guestShadow;
         child.excludedFromWindowsMenu = guestExcluded;

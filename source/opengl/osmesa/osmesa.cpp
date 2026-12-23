@@ -18,8 +18,8 @@
 #include "boxedwine.h"
 
 #ifdef BOXEDWINE_OPENGL_OSMESA
-#include <SDL_opengl.h>
-#include <SDL.h>
+#include <SDL3/SDL_opengl.h>
+#include <SDL3/SDL.h>
 #include "../glcommon.h"
 
 #include <stdio.h>

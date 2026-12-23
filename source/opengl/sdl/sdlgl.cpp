@@ -17,15 +17,16 @@
  */
 
 #include "boxedwine.h"
+#include "../../../platform/sdl/sdlWindow.h"
 #include "../../../platform/sdl/sdlStatusBar.h"
 
 #ifdef BOXEDWINE_OPENGL_SDL
 #include "sdlgl.h"
 #include "sdlglInternal.h"
-#include <SDL_opengl.h>
+#include <SDL3/SDL_opengl.h>
 #include "../glcommon.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "knativesystem.h"
 #include "../../platform/sdl/knativescreenSDL.h"
 #include "../../x11/x11.h"
@@ -501,23 +502,23 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
         kwarn("Boxedwine: pixel format swap copy not supported");
     }
 
-    SDL_DisplayMode dm = { 0 };
-    int sdlFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
+    const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    SDL_WindowFlags sdlFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
 #if defined(__APPLE__) || defined(BOXEDWINE_MSVC) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     KNativeScreenSDLPtr screen = std::dynamic_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
     bool fullscreen = wnd && screen && screen->fullScreen != FULLSCREEN_NOTSET && KSystem::videoOption == VIDEO_NORMAL;
-    if (fullscreen) sdlFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (fullscreen) sdlFlags |= SDL_WINDOW_FULLSCREEN;
 #endif
 
     int windowWidth = cx, windowHeight = cy;
-    if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
+    if (dm) {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         // X11 can report the fullscreen desktop size before its native GL
         // drawable has resized. Start at the output size so the first frame
         // is not clipped to the guest's smaller dimensions.
-        if (fullscreen) { windowWidth = dm.w; windowHeight = dm.h; }
+        if (fullscreen) { windowWidth = dm->w; windowHeight = dm->h; }
 #endif
-        if (cx == (U32)dm.w && cy == (U32)dm.h) {
+        if (cx == (U32)dm->w && cy == (U32)dm->h) {
             sdlFlags |= SDL_WINDOW_BORDERLESS;
         }
     }
@@ -525,7 +526,7 @@ SDLGlWindowPtr SDLGlWindow::createWindow(const std::shared_ptr<GLPixelFormat>& p
     S32 y = 0;
     KNativeSystem::getScreen()->getPos(x, y);
     const char* title = KSystem::title.length() ? KSystem::title.c_str() : "OpenGL Window";
-    SDL_Window* window = SDL_CreateWindow(title, x, y, windowWidth, windowHeight, sdlFlags);
+    SDL_Window* window = createSdlWindow(title, x, y, windowWidth, windowHeight, sdlFlags);
 
     if (!window) {
         kwarn_fmt("Couldn't create OpenGL window: %s (format=%u rgba=%u/%u/%u/%u depth=%u stencil=%u flags=%x)",
@@ -628,10 +629,10 @@ KOpenGLSdl::~KOpenGLSdl() {
             // multiple guest contexts. A second delete dereferences the
             // already-cleared WebGL record and aborts normal guest shutdown.
             if (deletedContexts.insert(context.value->context).second) {
-                BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DeleteContext(context.value->context));
+                BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DestroyContext(context.value->context));
             }
 #else
-            BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DeleteContext(context.value->context));
+            BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DestroyContext(context.value->context));
 #endif
         }
         contextsById.clear();
@@ -876,7 +877,7 @@ void KOpenGLSdl::glDestroyContext(KThread* thread, U32 contextId) {
 #ifdef __APPLE__
         macOpenGLDestroyContext(context->context);
 #else
-        BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DeleteContext(context->context));
+        BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DestroyContext(context->context));
 #endif
     }
 #endif
@@ -1193,8 +1194,8 @@ void KOpenGLSdl::glSwapBuffers(KThread* thread, const std::shared_ptr<XDrawable>
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         if (d->eglSwapInterval >= 0 && !linuxOpenGLSetSwapInterval(window->window, d->eglSwapInterval) && !window->swapIntervalWarning) {
 #else
-        if (d->eglSwapInterval >= 0 && SDL_GL_GetSwapInterval() != d->eglSwapInterval &&
-                SDL_GL_SetSwapInterval(d->eglSwapInterval) != 0 && !window->swapIntervalWarning) {
+        if (d->eglSwapInterval >= 0 && sdlSwapInterval() != d->eglSwapInterval &&
+                !SDL_GL_SetSwapInterval(d->eglSwapInterval) && !window->swapIntervalWarning) {
 #endif
             kwarn_fmt("EGL native swap interval unavailable: %s", SDL_GetError());
             window->swapIntervalWarning = true;
@@ -1358,7 +1359,7 @@ void KOpenGLSdl::warpMouse(int x, int y) {
     DISPATCH_MAIN_THREAD_BLOCK_THIS_BEGIN
         SDLGlWindowPtr wnd = currentWindow.lock();
         if (wnd) {
-            SDL_WarpMouseInWindow(wnd->window, x, y);
+            warpSdlMouse(wnd->window, x, y);
         }
     DISPATCH_MAIN_THREAD_BLOCK_END
 }
@@ -1390,7 +1391,7 @@ static void* getSdlOpenGLProcAddress(const char* name) {
         return nullptr;
     }
 #endif
-    void* proc = SDL_GL_GetProcAddress(name);
+    void* proc = reinterpret_cast<void*>(SDL_GL_GetProcAddress(name));
 #ifdef __APPLE__
     if (!proc) proc = macOpenGLGetProcAddressFallback(name);
 #endif
@@ -1493,7 +1494,7 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
 #elif defined(__APPLE__)
         macOpenGLClearCurrent();
 #else
-        if (BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(nullptr, 0)) != 0) {
+        if (!BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(nullptr, 0))) {
             return false;
         }
 #endif
@@ -1666,7 +1667,7 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
             result = BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_make_context_current(toWebGLContext(context->context))) == EMSCRIPTEN_RESULT_SUCCESS;
         } else {
             KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
-                result = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(window->window, context->context)) == 0;
+                result = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(window->window, context->context));
                 if (result) {
                     if (createdContext) {
                         context->sdlWebGLContext = emscripten_webgl_get_current_context();
@@ -1697,7 +1698,7 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
             SDL_GL_GetCurrentWindow() == window->window) {
             result = true;
         } else {
-            result = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(window->window, context->context)) == 0;
+            result = BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_MakeCurrent(window->window, context->context));
         }
 #endif
         if (result) {
@@ -1802,11 +1803,11 @@ static void initSdlOpenGL() {
                 SDL_SetHintWithPriority(SDL_HINT_MAC_BACKGROUND_APP, "1", SDL_HINT_OVERRIDE);
             }
 #endif
-            if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+            if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
                 kpanic_fmt("Could not initialize SDL video for OpenGL: %s", SDL_GetError());
             }
         }
-        if (SDL_GL_LoadLibrary(openGL) != 0) {
+        if (!SDL_GL_LoadLibrary(openGL)) {
             kpanic_fmt("Could not load SDL OpenGL library: %s", SDL_GetError());
         }
         });

@@ -50,3 +50,5 @@ project/linux/Deploy/LocalBuildSite/
 lib/mac
 project/mac-xcode/Boxedwine/DerivedDataCoverage
 .*/
+
+project/msvc/BoxedWine/Build/sdl3/

@@ -643,15 +643,15 @@ static void x11_GetSelectionOwner(CPU* cpu) {
     EAX = server->selectionOwner;
 }
 
-// Bool XGetEvent(Display* display, XEvent* event_return, int index)
+// Bool XGetEvent(Display* display, GuestXEvent* event_return, int index)
 static void x11_GetEvent(CPU* cpu) {
     KMemory* memory = cpu->memory;
     XServer* server = XServer::getServer();
     DisplayDataPtr data = server->getDisplayDataByAddressOfDisplay(memory, ARG1);
-    XEvent* event = data->getEvent(ARG3);
+    GuestXEvent* event = data->getEvent(ARG3);
     if (event) {
         EAX = True;
-        memory->memcpy(ARG2, event, sizeof(XEvent));
+        memory->memcpy(ARG2, event, sizeof(GuestXEvent));
     } else {
         EAX = False;
     }
@@ -692,7 +692,7 @@ static void x11_UnlockEvents(CPU* cpu) {
 #endif
 }
 
-// int XPutBackEvent(Display* display, XEvent* event)
+// int XPutBackEvent(Display* display, GuestXEvent* event)
 static void x11_PutBackEvent(CPU* cpu) {
     KMemory* memory = cpu->memory;
     XServer* server = XServer::getServer();
@@ -701,13 +701,13 @@ static void x11_PutBackEvent(CPU* cpu) {
         EAX = BadValue;
         return;
     }
-    XEvent event = {};
-    memory->memcpy(&event, ARG5, sizeof(XEvent));
+    GuestXEvent event = {};
+    memory->memcpy(&event, ARG5, sizeof(GuestXEvent));
     display->putEvent(event, true);
     EAX = Success;
 }
 
-// Status XSendEvent(Display* display, Window w, Bool propagate, long event_mask, XEvent* event_send)
+// Status XSendEvent(Display* display, Window w, Bool propagate, long event_mask, GuestXEvent* event_send)
 static void x11_SendEvent(CPU* cpu) {
     KMemory* memory = cpu->memory;
     XServer* server = XServer::getServer();
@@ -731,8 +731,8 @@ static void x11_SendEvent(CPU* cpu) {
         return;
     }
 
-    XEvent event = {};
-    memory->memcpy(&event, ARG5, sizeof(XEvent));
+    GuestXEvent event = {};
+    memory->memcpy(&event, ARG5, sizeof(GuestXEvent));
     if (event.type == ClientMessage && event.xclient.message_type == _NET_WM_STATE) {
         EAX = window->handleNetWmStatePropertyEvent(event);
         return;
@@ -759,7 +759,7 @@ static void x11_SendEvent(CPU* cpu) {
     }
 }
 
-// Bool XFilterEvent(XEvent* event, Window window)
+// Bool XFilterEvent(GuestXEvent* event, Window window)
 static void x11_FilterEvent(CPU* cpu) {
     EAX = False;
 }
@@ -1150,7 +1150,7 @@ static void x11_ConvertSelection(CPU* cpu) {
     } else {
         property = None;
     }
-    XEvent event;
+    GuestXEvent event;
     event.type = SelectionNotify;
     event.xselection.display = ARG1;
     event.xselection.requestor = requestor;
@@ -1164,7 +1164,7 @@ static void x11_ConvertSelection(CPU* cpu) {
     EAX = Success;
 }
 
-// Bool XCheckTypedWindowEvent(Display* display, Window w, int event_type, XEvent* event_return) {
+// Bool XCheckTypedWindowEvent(Display* display, Window w, int event_type, GuestXEvent* event_return) {
 static void x11_CheckTypedWindowEvent(CPU* cpu) {
     KMemory* memory = cpu->memory;
     XServer* server = XServer::getServer();
@@ -1175,9 +1175,9 @@ static void x11_CheckTypedWindowEvent(CPU* cpu) {
         EAX = False;
         return;
     }
-    XEvent event = { 0 };
+    GuestXEvent event = { 0 };
     if (data->findAndRemoveEvent(window->id, (S32)ARG3, event)) {
-        memory->memcpy(ARG4, &event, sizeof(XEvent));
+        memory->memcpy(ARG4, &event, sizeof(GuestXEvent));
         EAX = True;
     } else {
         EAX = False;

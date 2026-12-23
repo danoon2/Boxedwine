@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The BoxedWine Team
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "boxedwine.h"
+#include "sdlWindow.h"
 #include "sdlStatusBar.h"
 #if !defined(__EMSCRIPTEN__) && !defined(__TEST) && !defined(__ANDROID__)
 #include "devcdrom.h"
@@ -8,7 +9,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "addon/imguitinyfiledialogs.h"
-#include <SDL_syswm.h>
+#include "sdlNativeWindow.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -44,7 +45,7 @@ struct Surface {
         subsurface.reset();
         SDL_DestroyTexture(fontTexture);
         SDL_DestroyRenderer(renderer);
-        SDL_FreeSurface(pixels);
+        SDL_DestroySurface(pixels);
         SDL_DestroyWindow(window);
         window = nullptr;
         renderer = nullptr;
@@ -61,18 +62,21 @@ Surface bar, menu, hint;
 std::unique_ptr<ImFontAtlas> atlas;
 ImFont* font = nullptr;
 int atlasWidth = 0, atlasHeight = 0;
-U32 ownerId = 0, nextRefresh = 0;
+U32 ownerId = 0;
+Uint64 nextRefresh = 0;
 bool opened = false, dirty = true;
 bool barPressed = false;
 bool fullscreenPressed = false, fullscreenKeyDown = false;
 int barHover = 0;
 SdlMouseCaptureState captureState = SdlMouseCaptureState::Free;
-U32 hintUntil = 0;
+Uint64 hintUntil = 0;
 bool hintPresented = false;
 int hintOwnerWidth = 0;
 int runtimeFullscreen = -1;
 SDL_Rect windowedBounds = {};
 bool haveWindowedBounds = false;
+SDL_Point hiddenHostPosition = {};
+bool haveHiddenHostPosition = false;
 int pressedMenuRow = -1;
 bool pressedMenuRemove = false;
 U32 dismissedButtons = 0;
@@ -90,9 +94,9 @@ LinuxImagePicker imagePicker;
 #endif
 
 SDL_Window* owner() { return SDL_GetWindowFromID(ownerId); }
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
 struct X11Embedding {
-    void* library = SDL_LoadObject("libX11.so.6");
+    SDL_SharedObject* library = SDL_LoadObject("libX11.so.6");
     int (*reparent)(Display*, Window, Window, int, int) = library ?
         (decltype(reparent))SDL_LoadFunction(library, "XReparentWindow") : nullptr;
     int (*move)(Display*, Window, int, int) = library ?
@@ -110,7 +114,7 @@ struct X11Embedding {
     int (*property)(Display*, Window, Atom, long, long, Bool, Atom, Atom*, int*, unsigned long*, unsigned long*, unsigned char**) = library ?
         (decltype(property))SDL_LoadFunction(library, "XGetWindowProperty") : nullptr;
     int (*freeData)(void*) = library ? (decltype(freeData))SDL_LoadFunction(library, "XFree") : nullptr;
-    void* shapeLibrary = SDL_LoadObject("libXext.so.6");
+    SDL_SharedObject* shapeLibrary = SDL_LoadObject("libXext.so.6");
     void (*shapeRectangles)(Display*, Window, int, int, int, XRectangle*, int, int, int) = shapeLibrary ?
         (decltype(shapeRectangles))SDL_LoadFunction(shapeLibrary, "XShapeCombineRectangles") : nullptr;
 };
@@ -128,7 +132,7 @@ int discButtonWidth(int width) {
     return state.configured ? std::max(90, std::min(285, width - fullscreenButtonWidth(width) - 185)) : 0;
 }
 
-int barControlAt(int x, int width) {
+int barControlAt(float x, int width) {
     if (x < 0 || x >= width) return 0;
     if (fullscreenButtonWidth(width) && x >= width - fullscreenButtonWidth(width)) return 2;
     return x < discButtonWidth(width) ? 1 : 0;
@@ -140,31 +144,27 @@ void setOwner(SDL_Window* child, SDL_Window* parent, bool passive) {
 #ifdef __APPLE__
     macStatusBarSetOwner(child, parent);
 #elif defined(BOXEDWINE_MSVC)
-    SDL_SysWMinfo c = {}, p = {};
-    SDL_VERSION(&c.version);
-    SDL_VERSION(&p.version);
-    if (SDL_GetWindowWMInfo(child, &c) && SDL_GetWindowWMInfo(parent, &p)) {
-        SetWindowLongPtr(c.info.win.window, GWLP_HWNDPARENT, (LONG_PTR)p.info.win.window);
-        LONG_PTR style = GetWindowLongPtr(c.info.win.window, GWL_EXSTYLE);
+    NativeWindow c = {}, p = {};
+    if (nativeWindow(child, &c) && nativeWindow(parent, &p)) {
+        SetWindowLongPtr(c.window, GWLP_HWNDPARENT, (LONG_PTR)p.window);
+        LONG_PTR style = GetWindowLongPtr(c.window, GWL_EXSTYLE);
         style = (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
         if (passive) style |= WS_EX_NOACTIVATE;
-        SetWindowLongPtr(c.info.win.window, GWL_EXSTYLE, style);
+        SetWindowLongPtr(c.window, GWL_EXSTYLE, style);
     }
-#elif defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
-    SDL_SysWMinfo c = {}, p = {};
-    SDL_VERSION(&c.version); SDL_VERSION(&p.version);
-    if (SDL_GetWindowWMInfo(child, &c) && SDL_GetWindowWMInfo(parent, &p) &&
-            c.subsystem == SDL_SYSWM_X11 && p.subsystem == SDL_SYSWM_X11 && x11().transient && x11().flush) {
-        x11().transient(c.info.x11.display, c.info.x11.window, p.info.x11.window);
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+    NativeWindow c = {}, p = {};
+    if (nativeWindow(child, &c) && nativeWindow(parent, &p) &&
+            x11().transient && x11().flush) {
+        x11().transient(c.display, c.window, p.window);
         if (!passive && x11().attributes) {
             // Keep the popup's pixels and input region together under WMs
-            // such as WSLg. Set this natively: sdl2-compat treats SDL's popup
-            // flag as an SDL3 child of whichever window happens to have focus.
+            // such as WSLg without creating a separate SDL popup hierarchy.
             XSetWindowAttributes attributes = {};
             attributes.override_redirect = True;
-            x11().attributes(c.info.x11.display, c.info.x11.window, CWOverrideRedirect, &attributes);
+            x11().attributes(c.display, c.window, CWOverrideRedirect, &attributes);
         }
-        x11().flush(c.info.x11.display);
+        x11().flush(c.display);
     }
 #endif
 }
@@ -173,15 +173,16 @@ void focusGuest() {
 #ifdef __APPLE__
     macStatusBarFocus(owner());
 #elif defined(BOXEDWINE_MSVC)
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    if (owner() && SDL_GetWindowWMInfo(owner(), &info)) SetFocus(info.info.win.window);
-#elif defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    if (owner() && SDL_GetWindowWMInfo(owner(), &info) && info.subsystem == SDL_SYSWM_X11 && x11().focus && x11().flush) {
-        x11().focus(info.info.x11.display, info.info.x11.window, RevertToParent, CurrentTime);
-        x11().flush(info.info.x11.display);
+    NativeWindow info = {};
+    if (owner() && nativeWindow(owner(), &info)) SetFocus(info.window);
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+    NativeWindow info = {};
+    if (owner() && nativeWindow(owner(), &info) && x11().focus && x11().flush) {
+        // Showing a reparented window can restore its old desktop position.
+        // X11 cannot grab a child completely outside its parent.
+        if (embedded && x11().move) x11().move(info.display, info.window, 0, 0);
+        x11().focus(info.display, info.window, RevertToParent, CurrentTime);
+        x11().flush(info.display);
     }
 #endif
 }
@@ -190,10 +191,9 @@ bool embedGuest(SDL_Window* child, SDL_Window* parent, bool attach) {
 #ifdef __APPLE__
     return macStatusBarEmbedGuest(child, parent, attach);
 #elif defined(BOXEDWINE_MSVC)
-    SDL_SysWMinfo c = {}, p = {};
-    SDL_VERSION(&c.version); SDL_VERSION(&p.version);
-    if (!SDL_GetWindowWMInfo(child, &c) || !SDL_GetWindowWMInfo(parent, &p)) return false;
-    HWND hwnd = c.info.win.window;
+    NativeWindow c = {}, p = {};
+    if (!nativeWindow(child, &c) || !nativeWindow(parent, &p)) return false;
+    HWND hwnd = c.window;
     // Both directions change the non-client frame and can synchronously
     // update SDL's cached size. Keep the guest client area across the change.
     int w, h;
@@ -206,8 +206,8 @@ bool embedGuest(SDL_Window* child, SDL_Window* parent, bool attach) {
         guestExStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
         SetWindowLongPtr(hwnd, GWL_STYLE, (guestStyle & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_CHILD | WS_CLIPSIBLINGS);
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, guestExStyle & ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE));
-        SetWindowLongPtr(p.info.win.window, GWL_STYLE, GetWindowLongPtr(p.info.win.window, GWL_STYLE) | WS_CLIPCHILDREN);
-        SetParent(hwnd, p.info.win.window);
+        SetWindowLongPtr(p.window, GWL_STYLE, GetWindowLongPtr(p.window, GWL_STYLE) | WS_CLIPCHILDREN);
+        SetParent(hwnd, p.window);
         SetWindowPos(hwnd, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     } else {
         SDL_HideWindow(child);
@@ -222,34 +222,38 @@ bool embedGuest(SDL_Window* child, SDL_Window* parent, bool attach) {
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     return true;
-#elif defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
-    SDL_SysWMinfo c = {}, p = {};
-    SDL_VERSION(&c.version); SDL_VERSION(&p.version);
-    if (!SDL_GetWindowWMInfo(child, &c) || !SDL_GetWindowWMInfo(parent, &p) ||
-            c.subsystem != SDL_SYSWM_X11 || p.subsystem != SDL_SYSWM_X11 || !x11().reparent || !x11().flush) return false;
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+    NativeWindow c = {}, p = {};
+    if (!nativeWindow(child, &c) || !nativeWindow(parent, &p) ||
+            !x11().reparent || !x11().flush) return false;
+    // SDL3 restores a grab on ShowWindow. An embedded child may still be
+    // unmapped at that point, which makes X11 disable grabs for the session.
+    // The input backend reapplies confinement to the new focus window.
+    SDL_SetWindowMouseGrab(child, false);
+    SDL_SetWindowMouseRect(child, nullptr);
     SDL_HideWindow(child);
     if (attach && x11().atom && x11().property && x11().freeData) {
         // The WM withdraws a former fullscreen toplevel asynchronously and
         // reparents it back to the root. Wait for that withdrawal before
         // embedding, or its late reparent can pull the game out of our host.
-        Atom stateAtom = x11().atom(c.info.x11.display, "WM_STATE", False);
-        U32 until = SDL_GetTicks() + 500;
+        Atom stateAtom = x11().atom(c.display, "WM_STATE", False);
+        Uint64 until = SDL_GetTicks() + 500;
         do {
             Atom type; int format; unsigned long count, remaining;
             unsigned char* data = nullptr;
-            int result = x11().property(c.info.x11.display, c.info.x11.window, stateAtom,
+            int result = x11().property(c.display, c.window, stateAtom,
                 0, 2, False, AnyPropertyType, &type, &format, &count, &remaining, &data);
             bool withdrawn = result != Success || !count || (format == 32 && *(long*)data == 0); // WithdrawnState
             if (data) x11().freeData(data);
             if (withdrawn) break;
             SDL_Delay(5);
-        } while ((S32)(SDL_GetTicks() - until) < 0);
+        } while (SDL_GetTicks() < until);
     }
-    x11().reparent(c.info.x11.display, c.info.x11.window,
-        attach ? p.info.x11.window : DefaultRootWindow(c.info.x11.display), 0, 0);
-    x11().flush(c.info.x11.display);
-    // SDL may apply a pending top-level position when the child is shown
-    // (notably through sdl2-compat). Keep its cached position at the origin too.
+    x11().reparent(c.display, c.window,
+        attach ? p.window : DefaultRootWindow(c.display), 0, 0);
+    x11().flush(c.display);
+    // SDL may apply a pending top-level position when the child is shown.
+    // Keep its cached position at the origin too.
     if (attach) SDL_SetWindowPosition(child, 0, 0);
     return true;
 #else
@@ -263,16 +267,16 @@ bool createSurface(Surface& surface, const char* title, int width, int height, b
         SDL_SetWindowSize(surface.window, width, height);
         SDL_DestroyTexture(surface.fontTexture);
         SDL_DestroyRenderer(surface.renderer);
-        SDL_FreeSurface(surface.pixels);
+        SDL_DestroySurface(surface.pixels);
         surface.fontTexture = nullptr;
         surface.renderer = nullptr;
         surface.pixels = nullptr;
         dirty = true;
     } else {
-        U32 flags = SDL_WINDOW_HIDDEN;
-        if (!passive || wayland) flags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR | SDL_WINDOW_UTILITY;
-        if (&surface == &hint && !wayland) flags = (flags & ~SDL_WINDOW_UTILITY) | SDL_WINDOW_TOOLTIP;
-        surface.window = SDL_CreateWindow(title, 0, 0, width, height, flags);
+        SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
+        if (!passive || wayland) flags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_UTILITY;
+        if (&surface == &hint) flags |= SDL_WINDOW_NOT_FOCUSABLE;
+        surface.window = createSdlWindow(title, 0, 0, width, height, flags, wayland);
         if (!surface.window) return false;
         if (wayland) {
             surface.subsurface = std::make_unique<WaylandStatusSurface>();
@@ -288,18 +292,18 @@ bool createSurface(Surface& surface, const char* title, int width, int height, b
     // Never select a GL renderer here: the guest may have a context current on
     // this thread. In particular, do not change its read/draw framebuffer.
     if (surface.subsurface) {
-        surface.pixels = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
+        surface.pixels = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888);
         if (surface.pixels) surface.renderer = SDL_CreateSoftwareRenderer(surface.pixels);
     } else {
 #ifdef __linux__
-        // A software renderer can still get a GL-backed window surface on Linux,
-        // including with sdl2-compat. Use the native framebuffer for these controls.
+        // A software renderer can still get a GL-backed window surface on Linux.
+        // Use the native framebuffer for these controls.
         const char* acceleration = SDL_GetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
         bool hadAcceleration = acceleration != nullptr;
         BString previousAcceleration = acceleration ? BString::copy(acceleration) : BString::empty;
         SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
 #endif
-        surface.renderer = SDL_CreateRenderer(surface.window, -1, SDL_RENDERER_SOFTWARE);
+        surface.renderer = SDL_CreateRenderer(surface.window, "software");
 #ifdef __linux__
         SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION,
             hadAcceleration ? previousAcceleration.c_str() : nullptr, SDL_HINT_OVERRIDE);
@@ -337,7 +341,7 @@ bool createSurface(Surface& surface, const char* title, int width, int height, b
 }
 
 void fill(Surface& surface, int x, int y, int w, int h, U8 r, U8 g, U8 b) {
-    SDL_Rect rect = {x, y, w, h};
+    SDL_FRect rect = {(float)x, (float)y, (float)w, (float)h};
     SDL_SetRenderDrawColor(surface.renderer, r, g, b, 255);
     SDL_RenderFillRect(surface.renderer, &rect);
 }
@@ -374,14 +378,14 @@ void drawMouseIcon(Surface& surface, int x, int y, bool captured) {
         U8 alpha = coverage[row * 28 + col];
         if (!alpha) continue;
         SDL_SetRenderDrawColor(surface.renderer, 255, 255, 255, alpha);
-        SDL_RenderDrawPoint(surface.renderer, x + col, y + row);
+        SDL_RenderPoint(surface.renderer, (float)(x + col), (float)(y + row));
     }
     SDL_SetRenderDrawBlendMode(surface.renderer, previous);
 }
 
 void text(Surface& surface, const BString& value, int x, int y, int maxWidth, U8 gray = 40) {
     SDL_Rect clip = {x, y, std::max(0, maxWidth), rowHeight};
-    SDL_RenderSetClipRect(surface.renderer, &clip);
+    SDL_SetRenderClipRect(surface.renderer, &clip);
     SDL_SetTextureColorMod(surface.fontTexture, gray, gray, gray);
     const char* current = value.c_str();
     float pen = (float)x;
@@ -392,21 +396,21 @@ void text(Surface& surface, const BString& value, int x, int y, int maxWidth, U8
         current += length;
         const ImFontGlyph* glyph = font->FindGlyph((ImWchar)codepoint);
         if (!glyph) continue;
-        SDL_Rect src = {(int)std::round(glyph->U0 * atlasWidth), (int)std::round(glyph->V0 * atlasHeight),
-            (int)std::round((glyph->U1 - glyph->U0) * atlasWidth), (int)std::round((glyph->V1 - glyph->V0) * atlasHeight)};
+        SDL_FRect src = {std::round(glyph->U0 * atlasWidth), std::round(glyph->V0 * atlasHeight),
+            std::round((glyph->U1 - glyph->U0) * atlasWidth), std::round((glyph->V1 - glyph->V0) * atlasHeight)};
         // Atlas glyphs are horizontally oversampled; their UV rectangle is
         // wider than their display rectangle. Use font metrics for the latter.
-        SDL_Rect dst = {(int)std::round(pen + glyph->X0), y + (int)glyph->Y0,
-            (int)std::round(glyph->X1 - glyph->X0), (int)std::round(glyph->Y1 - glyph->Y0)};
-        if (src.w && src.h) SDL_RenderCopy(surface.renderer, surface.fontTexture, &src, &dst);
+        SDL_FRect dst = {std::round(pen + glyph->X0), y + std::round(glyph->Y0),
+            std::round(glyph->X1 - glyph->X0), std::round(glyph->Y1 - glyph->Y0)};
+        if (src.w && src.h) SDL_RenderTexture(surface.renderer, surface.fontTexture, &src, &dst);
         pen += glyph->AdvanceX;
     }
-    SDL_RenderSetClipRect(surface.renderer, nullptr);
+    SDL_SetRenderClipRect(surface.renderer, nullptr);
 }
 
 int visibleDiscs() { return std::min(maxDiscs, std::max(0, (int)state.discs.size() - firstDisc)); }
 int rows() { return visibleDiscs() + 2; }
-bool removeControl(int row, int x) {
+bool removeControl(int row, float x) {
     return row > 0 && row <= visibleDiscs() && firstDisc + row - 1 != state.index && x >= menuWidth - 80;
 }
 BString discName(int index) {
@@ -448,7 +452,7 @@ void positionSurfaces() {
     if (wayland) {
         int surfaceW = w, surfaceH = h;
         WaylandStatusSurface::toSurfaceCoordinates(parent, surfaceW, surfaceH);
-        bool showBar = !fullscreen(parent) && (SDL_GetWindowFlags(parent) & SDL_WINDOW_SHOWN);
+        bool showBar = !fullscreen(parent) && !(SDL_GetWindowFlags(parent) & SDL_WINDOW_HIDDEN);
         if (showBar) {
             showBar = createSurface(bar, SDL_GetWindowTitle(parent), w, barHeight, true);
             if (showBar) {
@@ -487,7 +491,7 @@ void positionSurfaces() {
         int width = menuWidth;
         int mx = x, my = y + h - height;
         SDL_Rect bounds = {};
-        if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(parent), &bounds) == 0) {
+        if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(parent), &bounds)) {
             width = std::min(width, bounds.w);
             mx = std::max(bounds.x, std::min(mx, bounds.x + bounds.w - width));
             my = std::max(bounds.y, std::min(my, bounds.y + bounds.h - height));
@@ -495,7 +499,10 @@ void positionSurfaces() {
         int oldW, oldH, oldX, oldY;
         SDL_GetWindowSize(menu.window, &oldW, &oldH);
         SDL_GetWindowPosition(menu.window, &oldX, &oldY);
-        if (oldW != width || oldH != height) SDL_SetWindowSize(menu.window, width, height);
+        if (oldW != width || oldH != height) {
+            SDL_SetWindowSize(menu.window, width, height);
+            SDL_SyncWindow(menu.window);
+        }
         if (oldX != mx || oldY != my) SDL_SetWindowPosition(menu.window, mx, my);
     }
 }
@@ -508,7 +515,7 @@ void draw() {
         SDL_SetRenderDrawColor(bar.renderer, 0, 0, 0, 255);
         SDL_RenderClear(bar.renderer);
         SDL_Rect viewport = {0, wayland ? 0 : guestHeight, width, barHeight};
-        SDL_RenderSetViewport(bar.renderer, &viewport);
+        SDL_SetRenderViewport(bar.renderer, &viewport);
         height = barHeight;
         fill(bar, 0, 0, width, height, 242, 243, 245);
         fill(bar, 0, 0, width, 1, 190, 194, 200);
@@ -520,8 +527,8 @@ void draw() {
         for (int radius : {8, 2}) {
             for (int angle = 0; angle < 64; ++angle) {
                 double a = angle * 6.28318530718 / 64;
-                SDL_RenderDrawPoint(bar.renderer, 18 + (int)std::round(std::cos(a) * radius),
-                    16 + (int)std::round(std::sin(a) * radius));
+                SDL_RenderPoint(bar.renderer, 18 + (float)std::round(std::cos(a) * radius),
+                    16 + (float)std::round(std::sin(a) * radius));
             }
         }
         BString label = B("CD-ROM");
@@ -551,13 +558,13 @@ void draw() {
             fill(bar, left, 7, 1, 18, 210, 214, 220);
             SDL_SetRenderDrawColor(bar.renderer, 70, 81, 98, 255);
             for (int corner = 0; corner < 4; ++corner) {
-                int x = left + 11 + (corner & 1) * 14, y = 9 + (corner >> 1) * 14;
-                SDL_RenderDrawLine(bar.renderer, x, y, x + ((corner & 1) ? -5 : 5), y);
-                SDL_RenderDrawLine(bar.renderer, x, y, x, y + ((corner & 2) ? -5 : 5));
+                float x = (float)(left + 11 + (corner & 1) * 14), y = (float)(9 + (corner >> 1) * 14);
+                SDL_RenderLine(bar.renderer, x, y, x + ((corner & 1) ? -5 : 5), y);
+                SDL_RenderLine(bar.renderer, x, y, x, y + ((corner & 2) ? -5 : 5));
             }
             if (fullWidth > 36) text(bar, B("Full screen"), left + 34, 7, fullWidth - 40);
         }
-        SDL_RenderSetViewport(bar.renderer, nullptr);
+        SDL_SetRenderViewport(bar.renderer, nullptr);
         presented &= bar.present();
     }
     if (opened && menu.window) {
@@ -575,12 +582,12 @@ void draw() {
                 label = discName(index);
                 if (index == state.index) {
                     SDL_SetRenderDrawColor(menu.renderer, 48, 109, 177, 255);
-                    SDL_RenderDrawLine(menu.renderer, 12, y + 16, 16, y + 20);
-                    SDL_RenderDrawLine(menu.renderer, 16, y + 20, 23, y + 12);
+                    SDL_RenderLine(menu.renderer, 12, (float)y + 16, 16, (float)y + 20);
+                    SDL_RenderLine(menu.renderer, 16, (float)y + 20, 23, (float)y + 12);
                 }
                 if (index != state.index) text(menu, B("Remove"), width - 68, y + 7, 60, 110);
             } else label = B("Eject disc");
-            text(menu, label, 34, y + 7, width - (removeControl(row, width) ? 110 : 46),
+            text(menu, label, 34, y + 7, width - (removeControl(row, (float)width) ? 110 : 46),
                 row == visibleDiscs() + 1 && state.index < 0 ? 160 : 40);
             if (row == 0 || row == visibleDiscs()) fill(menu, 8, y + rowHeight - 1, width - 16, 1, 224, 226, 230);
         }
@@ -604,8 +611,8 @@ void hideHint() {
 
 void updateHint() {
     if (!hintUntil) return;
-    if (!owner() || !fullscreen(owner()) || (S32)(SDL_GetTicks() - hintUntil) >= 0 ||
-            !(SDL_GetWindowFlags(owner()) & SDL_WINDOW_SHOWN) || (SDL_GetWindowFlags(owner()) & SDL_WINDOW_MINIMIZED)) {
+    if (!owner() || !fullscreen(owner()) || SDL_GetTicks() >= hintUntil ||
+            (SDL_GetWindowFlags(owner()) & SDL_WINDOW_HIDDEN) || (SDL_GetWindowFlags(owner()) & SDL_WINDOW_MINIMIZED)) {
         hideHint();
         return;
     }
@@ -617,20 +624,20 @@ void updateHint() {
     if (!createSurface(hint, "Boxedwine fullscreen hint", width, height, false)) { hideHint(); return; }
     if (!wayland) setOwner(hint.window, owner(), true);
 #ifdef BOXEDWINE_MSVC
-    SDL_SysWMinfo info = {}; SDL_VERSION(&info.version);
-    if (SDL_GetWindowWMInfo(hint.window, &info)) {
-        HWND hwnd = info.info.win.window;
+    NativeWindow info = {};
+    if (nativeWindow(hint.window, &info)) {
+        HWND hwnd = info.window;
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, GetWindowLongPtr(hwnd, GWL_EXSTYLE) |
             WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED);
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
     }
-#elif defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
     if (!wayland) {
-        SDL_SysWMinfo info = {}; SDL_VERSION(&info.version);
-        if (SDL_GetWindowWMInfo(hint.window, &info) && info.subsystem == SDL_SYSWM_X11 && x11().shapeRectangles) {
+        NativeWindow info = {};
+        if (nativeWindow(hint.window, &info) && x11().shapeRectangles) {
             // Empty ShapeInput region: clicks and motion go to the game below.
-            x11().shapeRectangles(info.info.x11.display, info.info.x11.window, 2, 0, 0, nullptr, 0, 0, 0);
-            x11().flush(info.info.x11.display);
+            x11().shapeRectangles(info.display, info.window, 2, 0, 0, nullptr, 0, 0, 0);
+            x11().flush(info.display);
         }
     }
 #endif
@@ -657,6 +664,26 @@ void updateHint() {
 #endif
 }
 
+void hideHost() {
+    // Unmapping an X11 window can change its reported decoration offset.
+    // Preserve the last visible client position across drawable replacement.
+    if (!haveHiddenHostPosition) {
+        haveHiddenHostPosition = SDL_GetWindowPosition(bar.window, &hiddenHostPosition.x, &hiddenHostPosition.y);
+    }
+    bar.hide();
+}
+
+void showHost(int x, int y) {
+    haveHiddenHostPosition = false;
+    positionSurfaces();
+    SDL_ShowWindow(bar.window);
+#ifdef __linux__
+    // X11 can add the decoration offset on remapping a hidden window.
+    SDL_SyncWindow(bar.window);
+#endif
+    SDL_SetWindowPosition(bar.window, x, y);
+}
+
 bool setFullscreen(bool value, bool announce) {
     SDL_Window* window = owner();
     if (!window) return false;
@@ -667,18 +694,21 @@ bool setFullscreen(bool value, bool announce) {
     auto screen = std::dynamic_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
     if (value) {
         if (!fullscreen(window)) {
-            SDL_GetWindowPosition(embedded ? bar.window : window, &windowedBounds.x, &windowedBounds.y);
+            if (embedded && haveHiddenHostPosition) {
+                windowedBounds.x = hiddenHostPosition.x;
+                windowedBounds.y = hiddenHostPosition.y;
+            } else SDL_GetWindowPosition(embedded ? bar.window : window, &windowedBounds.x, &windowedBounds.y);
             SDL_GetWindowSize(window, &windowedBounds.w, &windowedBounds.h);
             haveWindowedBounds = true;
         }
         if (embedded) {
             embedGuest(window, bar.window, false);
             embedded = false;
-            bar.hide();
+            hideHost();
             SDL_SetWindowPosition(window, windowedBounds.x, windowedBounds.y);
         }
     }
-    if (SDL_SetWindowFullscreen(window, value ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+    if (!SDL_SetWindowFullscreen(window, value)) {
         kwarn_fmt("Could not change fullscreen mode: %s", SDL_GetError());
         // Leave a usable window on failure, with the same host controls.
         value = fullscreen(window);
@@ -693,6 +723,8 @@ bool setFullscreen(bool value, bool announce) {
     linuxOpenGLEnableFullscreen(window);
 #endif
     if (!value) {
+        // Complete the asynchronous fullscreen exit before reparenting on X11.
+        SDL_SyncWindow(window);
         int w, h;
         SDL_GetWindowSize(window, &w, &h);
         if (haveWindowedBounds) { w = windowedBounds.w; h = windowedBounds.h; }
@@ -710,16 +742,21 @@ bool setFullscreen(bool value, bool announce) {
         if (wayland) {
             positionSurfaces();
         } else if (createSurface(bar, SDL_GetWindowTitle(window), w, h + barHeight, true)) {
-            if (haveWindowedBounds) SDL_SetWindowPosition(bar.window, windowedBounds.x, windowedBounds.y);
-            else if (!hadWindowedHost) SDL_SetWindowPosition(bar.window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+            if (!haveWindowedBounds && !hadWindowedHost) SDL_SetWindowPosition(bar.window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
             embedded = embedGuest(window, bar.window, true);
         }
     }
 #ifndef __APPLE__
     if (!wayland && menu.window) setOwner(menu.window, embedded ? bar.window : window, false);
 #endif
-    if (embedded) { positionSurfaces(); SDL_ShowWindow(bar.window); }
+    if (embedded) {
+        int x, y;
+        SDL_GetWindowPosition(bar.window, &x, &y);
+        if (haveWindowedBounds) { x = windowedBounds.x; y = windowedBounds.y; }
+        showHost(x, y);
+    }
     SDL_ShowWindow(window);
+    SDL_SyncWindow(window);
     // SDL defers the desktop-size transition while the detached guest is
     // hidden. Calculate software scaling only after ShowWindow applies it.
     if (screen) screen->hostFullscreenChanged(window, value);
@@ -741,9 +778,8 @@ BString chooseImage() {
     wchar_t path[32768] = {};
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    if (owner() && SDL_GetWindowWMInfo(embedded ? bar.window : owner(), &info)) dialog.hwndOwner = info.info.win.window;
+    NativeWindow info = {};
+    if (owner() && nativeWindow(embedded ? bar.window : owner(), &info)) dialog.hwndOwner = info.window;
     dialog.lpstrTitle = L"Choose CD-ROM disc image";
     dialog.lpstrFilter = L"Disc images (*.iso;*.cue)\0*.iso;*.cue\0All files\0*.*\0";
     dialog.lpstrFile = path;
@@ -797,7 +833,7 @@ void activate(int row, int x) {
         return;
     } else if (row <= visibleDiscs()) {
         int index = firstDisc + row - 1;
-        if (removeControl(row, x)) {
+        if (removeControl(row, (float)x)) {
             cdromRemoveDisc(index);
         } else {
             success = cdromInsert(index);
@@ -831,22 +867,22 @@ bool sdlStatusBarIsFullscreen() {
 }
 
 bool sdlStatusBarFullscreenShortcut(SDL_Event& event, const std::function<void()>& beforeToggle) {
-    if (!enabled || !owner() || (event.type != SDL_KEYDOWN && event.type != SDL_KEYUP) ||
-            event.key.keysym.sym != SDLK_RETURN) return false;
-    if (event.type == SDL_KEYUP && fullscreenKeyDown) { fullscreenKeyDown = false; return true; }
+    if (!enabled || !owner() || (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) ||
+            event.key.key != SDLK_RETURN) return false;
+    if (event.type == SDL_EVENT_KEY_UP && fullscreenKeyDown) { fullscreenKeyDown = false; return true; }
     SDL_Window* target = SDL_GetWindowFromID(event.key.windowID);
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
     // Clicking the embedded guest can move native focus to its host while SDL
     // loses its cached keyboard focus. Those keys arrive with windowID == 0.
     // Accept them only if X11 still focuses one of our runtime windows.
     if (!target && !event.key.windowID && x11().getFocus) {
-        SDL_SysWMinfo info = {}; SDL_VERSION(&info.version);
-        if (SDL_GetWindowWMInfo(owner(), &info) && info.subsystem == SDL_SYSWM_X11) {
+        NativeWindow info = {};
+        if (nativeWindow(owner(), &info)) {
             Window focused; int revert;
-            x11().getFocus(info.info.x11.display, &focused, &revert);
+            x11().getFocus(info.display, &focused, &revert);
             for (SDL_Window* candidate : {owner(), bar.window, menu.window}) {
-                if (candidate && SDL_GetWindowWMInfo(candidate, &info) &&
-                        info.subsystem == SDL_SYSWM_X11 && info.info.x11.window == focused) {
+                if (candidate && nativeWindow(candidate, &info) &&
+                        info.window == focused) {
                     target = candidate;
                     break;
                 }
@@ -854,8 +890,8 @@ bool sdlStatusBarFullscreenShortcut(SDL_Event& event, const std::function<void()
         }
     }
 #endif
-    bool altOnly = (event.key.keysym.mod & KMOD_ALT) && !(event.key.keysym.mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_GUI));
-    if (event.type == SDL_KEYDOWN && (target == owner() || sdlStatusBarOwns(target)) &&
+    bool altOnly = (event.key.mod & SDL_KMOD_ALT) && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_GUI));
+    if (event.type == SDL_EVENT_KEY_DOWN && (target == owner() || sdlStatusBarOwns(target)) &&
             (altOnly || (fullscreenKeyDown && event.key.repeat))) {
         if (!event.key.repeat) {
             fullscreenKeyDown = true;
@@ -877,7 +913,7 @@ void sdlStatusBarTick() {
         else finishImageSelection(BString::copy(path.c_str()));
     }
 #endif
-    if ((S32)(SDL_GetTicks() - nextRefresh) >= 0) {
+    if (SDL_GetTicks() >= nextRefresh) {
         CdromState latest = cdromGetState();
         if (state.index != latest.index || state.drive != latest.drive || state.discs != latest.discs) dirty = true;
         state = std::move(latest);
@@ -897,12 +933,16 @@ void sdlStatusBarShowWindow(SDL_Window* window, bool show) {
         if (owner() == window) {
             hideHint();
             closeMenu(false);
-            if (embedded || wayland) bar.hide();
+            if (embedded) hideHost();
+            else if (wayland) bar.hide();
             waylandBarShown = false;
         }
         SDL_HideWindow(window);
         return;
     }
+    int x, y;
+    if (haveHiddenHostPosition) { x = hiddenHostPosition.x; y = hiddenHostPosition.y; }
+    else SDL_GetWindowPosition(bar.window && !wayland ? bar.window : window, &x, &y);
     if (owner() != window) {
         barHover = 0;
         hideHint();
@@ -915,18 +955,16 @@ void sdlStatusBarShowWindow(SDL_Window* window, bool show) {
         releaseWayland();
         if (embedded && owner()) embedGuest(owner(), bar.window, false);
         embedded = false;
-        if (bar.window) SDL_HideWindow(bar.window);
+        if (bar.window && !wayland) hideHost();
         ownerId = SDL_GetWindowID(window);
         wayland = WaylandStatusSurface::supported(window);
         state = cdromGetState();
-        int w, h, x, y;
+        int w, h;
         SDL_GetWindowSize(window, &w, &h);
         // GDI and GL drawables share one outer window. Embedded guests have
         // child-relative coordinates (often 0,0), even after detaching them.
         // Keep the host's desktop position across drawable replacement.
-        SDL_GetWindowPosition(bar.window && !wayland ? bar.window : window, &x, &y);
         if (!wayland && !fullscreen(window) && createSurface(bar, SDL_GetWindowTitle(window), w, h + barHeight, true)) {
-            SDL_SetWindowPosition(bar.window, x, y);
             embedded = embedGuest(window, bar.window, true);
         }
 #ifndef __APPLE__
@@ -939,8 +977,7 @@ void sdlStatusBarShowWindow(SDL_Window* window, bool show) {
         }
     }
     if (embedded) {
-        positionSurfaces();
-        SDL_ShowWindow(bar.window);
+        showHost(x, y);
         // X11 cannot focus a mapped child until its parent is viewable.
         SDL_ShowWindow(window);
         SDL_RaiseWindow(bar.window);
@@ -952,15 +989,15 @@ void sdlStatusBarShowWindow(SDL_Window* window, bool show) {
 
 void sdlStatusBarSetWindowSize(SDL_Window* window, int width, int height) {
     SDL_SetWindowSize(window, width, height);
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
     if (embedded && window == owner() && !fullscreen(window) && x11().move && x11().flush) {
         // SDL's X11 backend moves non-resizable windows when resizing them,
         // using its cached desktop position. Our guest is a native child, so
         // that position would offset both the picture and input inside the host.
-        SDL_SysWMinfo info = {}; SDL_VERSION(&info.version);
-        if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11) {
-            x11().move(info.info.x11.display, info.info.x11.window, 0, 0);
-            x11().flush(info.info.x11.display);
+        NativeWindow info = {};
+        if (nativeWindow(window, &info)) {
+            x11().move(info.display, info.window, 0, 0);
+            x11().flush(info.display);
         }
     }
 #elif defined(BOXEDWINE_MSVC)
@@ -968,12 +1005,11 @@ void sdlStatusBarSetWindowSize(SDL_Window* window, int width, int height) {
         // SDL's Windows backend uses a top-level z-order band when resizing.
         // We reparented this window, so apply its size without changing z-order
         // before event pumping can replace SDL's size with the old native size.
-        SDL_SysWMinfo info = {};
-        SDL_VERSION(&info.version);
-        if (SDL_GetWindowWMInfo(window, &info)) {
+        NativeWindow info = {};
+        if (nativeWindow(window, &info)) {
             SDL_GetWindowSize(window, &width, &height);
             RECT rect = {};
-            HWND hwnd = info.info.win.window;
+            HWND hwnd = info.window;
             if (GetClientRect(hwnd, &rect) && (rect.right != width || rect.bottom != height)) {
                 if (!SetWindowPos(hwnd, nullptr, 0, 0, width, height,
                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
@@ -1014,14 +1050,12 @@ void sdlStatusBarOpen() {
 #ifdef __APPLE__
     macStatusBarFocus(menu.window);
 #endif
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
     // Override-redirect menus do not get keyboard focus from the WM.
-    // sdl2-compat implements SDL_SetWindowInputFocus as just a window raise.
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    if (SDL_GetWindowWMInfo(menu.window, &info) && info.subsystem == SDL_SYSWM_X11 && x11().focus && x11().flush) {
-        x11().focus(info.info.x11.display, info.info.x11.window, RevertToParent, CurrentTime);
-        x11().flush(info.info.x11.display);
+    NativeWindow info = {};
+    if (nativeWindow(menu.window, &info) && x11().focus && x11().flush) {
+        x11().focus(info.display, info.window, RevertToParent, CurrentTime);
+        x11().flush(info.display);
     }
 #endif
     dirty = true;
@@ -1035,25 +1069,25 @@ SDL_Window* sdlStatusBarInputWindow(SDL_Window* window) {
 
 void sdlStatusBarConstrainPointer(SDL_Event& event) {
     if (!embedded || opened || !owner() || guestHeight <= 0) return;
-    bool motion = event.type == SDL_MOUSEMOTION;
-    bool button = event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
-    if (!motion && !button && event.type != SDL_MOUSEWHEEL) return;
+    bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
+    bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
+    if (!motion && !button && event.type != SDL_EVENT_MOUSE_WHEEL) return;
     SDL_Window* target = SDL_GetWindowFromID(event.window.windowID);
     if (target != bar.window && target != owner()) return;
     // SDL confines the focused outer window, including its status bar. While
     // a game captures the pointer, that strip must not activate host controls
     // or release capture. Return it to the guest before routing the event.
     if (motion || button) {
-        int& x = motion ? event.motion.x : event.button.x;
-        int& y = motion ? event.motion.y : event.button.y;
+        float& x = motion ? event.motion.x : event.button.x;
+        float& y = motion ? event.motion.y : event.button.y;
         int width;
         SDL_GetWindowSize(owner(), &width, nullptr);
         if (width <= 0) return;
-        int clippedX = std::max(0, std::min(x, width - 1));
-        int clippedY = std::max(0, std::min(y, guestHeight - 1));
+        float clippedX = std::clamp(x, 0.0f, (float)(width - 1));
+        float clippedY = std::clamp(y, 0.0f, (float)(guestHeight - 1));
         if (x != clippedX || y != clippedY) {
             x = clippedX; y = clippedY;
-            SDL_WarpMouseInWindow(owner(), x, y);
+            warpSdlMouse(owner(), x, y);
         }
     }
     event.window.windowID = ownerId;
@@ -1062,19 +1096,19 @@ void sdlStatusBarConstrainPointer(SDL_Event& event) {
 bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
     if (releaseCapture) *releaseCapture = false;
     // These SDL event types all place windowID after timestamp. Do not inspect
-    // that union field for user events, controller events, or SDL_QUIT.
-    bool windowEvent = event.type == SDL_WINDOWEVENT || event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
-        event.type == SDL_TEXTINPUT || event.type == SDL_TEXTEDITING || event.type == SDL_MOUSEMOTION ||
-        event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL ||
-        event.type == SDL_DROPFILE || event.type == SDL_DROPTEXT || event.type == SDL_DROPBEGIN || event.type == SDL_DROPCOMPLETE;
+    // that union field for user events, controller events, or SDL_EVENT_QUIT.
+    bool windowEvent = (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) || event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+        event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING || event.type == SDL_EVENT_MOUSE_MOTION ||
+        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
+        event.type == SDL_EVENT_DROP_FILE || event.type == SDL_EVENT_DROP_TEXT || event.type == SDL_EVENT_DROP_BEGIN || event.type == SDL_EVENT_DROP_COMPLETE;
     if (!windowEvent) return false;
-    U32 id = (event.type >= SDL_DROPFILE && event.type <= SDL_DROPCOMPLETE) ? event.drop.windowID : event.window.windowID;
+    U32 id = (event.type >= SDL_EVENT_DROP_FILE && event.type <= SDL_EVENT_DROP_COMPLETE) ? event.drop.windowID : event.window.windowID;
     SDL_Window* target = SDL_GetWindowFromID(id);
     if (target && target == hint.window) {
         // Mapping or uncovering the native window can discard its first frame.
         // Handle repaint requests before consuming the hint's passive events.
-        if (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
-                event.window.event == SDL_WINDOWEVENT_SHOWN || event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
+        if ((event.type == SDL_EVENT_WINDOW_EXPOSED ||
+                event.type == SDL_EVENT_WINDOW_SHOWN || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)) {
             hintPresented = false;
         }
         return true;
@@ -1082,15 +1116,14 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
     // Fullscreen and guest-window replacement can leave queued motion/keys
     // for a hidden status bar. Consume them without releasing capture or
     // activating controls. Wayland subsurfaces are intentionally SDL-hidden.
-    if (target && target == bar.window && event.type != SDL_WINDOWEVENT &&
-            !(wayland ? waylandBarShown : (SDL_GetWindowFlags(target) & SDL_WINDOW_SHOWN))) {
-        if (event.type == SDL_DROPFILE || event.type == SDL_DROPTEXT) SDL_free(event.drop.file);
+    if (target && target == bar.window && !(event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) &&
+            !(wayland ? waylandBarShown : !(SDL_GetWindowFlags(target) & SDL_WINDOW_HIDDEN))) {
         return true;
     }
     // Update hover before guest input is routed away from the status bar.
     // Hiding a host or moving into its embedded guest may not send a leave.
     int nextBarHover = barHover;
-    if (event.type == SDL_MOUSEMOTION) {
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
         nextBarHover = 0;
         int top = wayland ? 0 : guestHeight;
         if (target && target == bar.window && event.motion.y >= top && event.motion.y < top + barHeight) {
@@ -1098,9 +1131,8 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
             SDL_GetWindowSize(bar.window, &width, nullptr);
             nextBarHover = barControlAt(event.motion.x, width);
         }
-    } else if (target && target == bar.window && event.type == SDL_WINDOWEVENT &&
-            (event.window.event == SDL_WINDOWEVENT_LEAVE || event.window.event == SDL_WINDOWEVENT_HIDDEN ||
-                event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+    } else if (target && target == bar.window && (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || event.type == SDL_EVENT_WINDOW_HIDDEN ||
+                event.type == SDL_EVENT_WINDOW_FOCUS_LOST)) {
         nextBarHover = 0;
     }
     if (barHover != nextBarHover) { barHover = nextBarHover; dirty = true; }
@@ -1108,9 +1140,9 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
         // A subsurface shares the toplevel's keyboard focus. Route its menu
         // keys here without changing the guest's drawable or native focus.
         if ((target == owner() || target == bar.window) &&
-            (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP || event.type == SDL_TEXTINPUT || event.type == SDL_TEXTEDITING)) {
+            (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING)) {
             target = menu.window;
-        } else if (target == owner() && event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        } else if (target == owner() && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             closeMenu(false);
         }
     }
@@ -1118,14 +1150,14 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
     const bool wasFullscreenPressed = fullscreenPressed;
     const int wasMenuRow = pressedMenuRow;
     const bool wasMenuRemove = pressedMenuRemove;
-    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
-        U32 button = SDL_BUTTON(event.button.button);
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        U32 button = SDL_BUTTON_MASK(event.button.button);
         if (event.button.button == SDL_BUTTON_LEFT) {
             barPressed = false;
             fullscreenPressed = false;
             pressedMenuRow = -1;
         }
-        if (event.type == SDL_MOUSEBUTTONDOWN) {
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             // A new press supersedes any release lost when another app took focus.
             dismissedButtons &= ~button;
             int menuW = 0, menuH = 0;
@@ -1147,13 +1179,12 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
     if (!sdlStatusBarOwns(target)) {
         // Alt+F4 can target the focused child. SDL no longer synthesizes QUIT
         // automatically because the host and popup are additional windows.
-        if (target == owner() && event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE) {
-            SDL_Event quit = {}; quit.type = SDL_QUIT; SDL_PushEvent(&quit);
+        if (target == owner() && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            SDL_Event quit = {}; quit.type = SDL_EVENT_QUIT; SDL_PushEvent(&quit);
             return true;
         }
-        if (target == owner() && event.type == SDL_WINDOWEVENT) dirty = true;
-        if (target == owner() && event.type == SDL_WINDOWEVENT &&
-                event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && runtimeFullscreen >= 0) {
+        if (target == owner() && (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) dirty = true;
+        if (target == owner() && event.type == SDL_EVENT_WINDOW_RESIZED && runtimeFullscreen >= 0) {
             // X11, Wayland and Cocoa may apply a fullscreen size after the
             // toggle returns. Refresh software scaling from the configured size.
             if (auto screen = std::dynamic_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen()))
@@ -1162,76 +1193,73 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
         return false;
     }
     // Ignore queued input for the popup after it has been hidden.
-    if (target == menu.window && !opened && event.type != SDL_WINDOWEVENT) {
-        if (event.type == SDL_DROPFILE || event.type == SDL_DROPTEXT) SDL_free(event.drop.file);
+    if (target == menu.window && !opened && !(event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) {
         return true;
     }
-    // SDL 2's Windows backend tracks top-level WM_ACTIVATE, not child
+    // SDL's Windows backend tracks top-level WM_ACTIVATE, not child
     // WM_SETFOCUS. Route host activation/guest-area input to the embedded view.
     int mouseY = 0;
-    if (event.type == SDL_MOUSEWHEEL) SDL_GetMouseState(nullptr, &mouseY);
-    bool guestEvent = !opened && (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
-        event.type == SDL_TEXTINPUT || event.type == SDL_TEXTEDITING ||
-        (event.type == SDL_MOUSEMOTION && event.motion.y < guestHeight) ||
-        (event.type == SDL_MOUSEWHEEL && mouseY < guestHeight) ||
-        ((event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) && event.button.y < guestHeight) ||
-        (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED ||
-            event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)));
+    if (event.type == SDL_EVENT_MOUSE_WHEEL) sdlMouseState(nullptr, &mouseY);
+    bool guestEvent = !opened && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+        event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING ||
+        (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.y < guestHeight) ||
+        (event.type == SDL_EVENT_MOUSE_WHEEL && mouseY < guestHeight) ||
+        ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) && event.button.y < guestHeight) ||
+        ((event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+            event.type == SDL_EVENT_WINDOW_FOCUS_LOST)));
     if (embedded && target == bar.window && guestEvent) {
-        if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focusGuest();
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) focusGuest();
         event.window.windowID = ownerId;
         return false;
     }
-    if (releaseCapture) *releaseCapture = event.type == SDL_MOUSEBUTTONDOWN ||
-        event.type == SDL_MOUSEMOTION || event.type == SDL_KEYDOWN;
-    if (event.type == SDL_WINDOWEVENT) {
-        if (event.window.event == SDL_WINDOWEVENT_EXPOSED || event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) dirty = true;
-        if (target == menu.window && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) closeMenu(false);
-        if (target == bar.window && event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED && !opened) focusGuest();
-        if (target == bar.window && event.window.event == SDL_WINDOWEVENT_CLOSE) {
-            SDL_Event quit = {}; quit.type = SDL_QUIT; SDL_PushEvent(&quit);
+    if (releaseCapture) *releaseCapture = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+        event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_KEY_DOWN;
+    if ((event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) {
+        if (event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) dirty = true;
+        if (target == menu.window && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) closeMenu(false);
+        if (target == bar.window && event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !opened) focusGuest();
+        if (target == bar.window && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            SDL_Event quit = {}; quit.type = SDL_EVENT_QUIT; SDL_PushEvent(&quit);
         }
-    } else if ((event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) && event.button.button == SDL_BUTTON_LEFT) {
+    } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) && event.button.button == SDL_BUTTON_LEFT) {
         int width, height;
         SDL_GetWindowSize(target, &width, &height);
         if (target == bar.window) {
             int top = wayland ? 0 : guestHeight;
             int control = event.button.y >= top && event.button.y < top + barHeight ? barControlAt(event.button.x, width) : 0;
-            if (event.type == SDL_MOUSEBUTTONDOWN) { barPressed = control == 1; fullscreenPressed = control == 2; }
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { barPressed = control == 1; fullscreenPressed = control == 2; }
             else {
                 if (wasBarPressed && control == 1) sdlStatusBarOpen();
                 else if (wasFullscreenPressed && control == 2) sdlStatusBarToggleFullscreen();
             }
         } else {
             int row = event.button.x >= 4 && event.button.x < width - 4 &&
-                event.button.y >= 4 && event.button.y < height - 4 ? (event.button.y - 4) / rowHeight : -1;
-            if (event.type == SDL_MOUSEBUTTONDOWN) {
+                event.button.y >= 4 && event.button.y < height - 4 ? (int)(event.button.y - 4) / rowHeight : -1;
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 pressedMenuRow = row;
                 pressedMenuRemove = removeControl(row, event.button.x);
             }
             else {
-                if (row >= 0 && row == wasMenuRow && wasMenuRemove == removeControl(row, event.button.x)) activate(row, event.button.x);
+                if (row >= 0 && row == wasMenuRow && wasMenuRemove == removeControl(row, event.button.x)) activate(row, (int)event.button.x);
             }
         }
-    } else if (event.type == SDL_MOUSEMOTION && target == menu.window) {
-        hover = (event.motion.y - 4) / rowHeight;
+    } else if (event.type == SDL_EVENT_MOUSE_MOTION && target == menu.window) {
+        hover = (int)(event.motion.y - 4) / rowHeight;
         dirty = true;
-    } else if (event.type == SDL_MOUSEWHEEL && target == menu.window) {
-        firstDisc = std::max(0, std::min(firstDisc - event.wheel.y, std::max(0, (int)state.discs.size() - maxDiscs)));
+    } else if (event.type == SDL_EVENT_MOUSE_WHEEL && target == menu.window) {
+        firstDisc = std::max(0, std::min(firstDisc - (int)event.wheel.y, std::max(0, (int)state.discs.size() - maxDiscs)));
         dirty = true;
-    } else if (event.type == SDL_KEYDOWN) {
-        if (event.key.keysym.sym == SDLK_ESCAPE) closeMenu(true);
-        else if (event.key.keysym.sym == SDLK_DOWN) {
+    } else if (event.type == SDL_EVENT_KEY_DOWN) {
+        if (event.key.key == SDLK_ESCAPE) closeMenu(true);
+        else if (event.key.key == SDLK_DOWN) {
             if (hover == visibleDiscs() && firstDisc + visibleDiscs() < (int)state.discs.size()) ++firstDisc;
             else hover = (hover + 1) % rows();
-        } else if (event.key.keysym.sym == SDLK_UP) {
+        } else if (event.key.key == SDLK_UP) {
             if (hover == 1 && firstDisc) --firstDisc;
             else hover = (hover + rows() - 1) % rows();
-        } else if (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_SPACE) activate(hover, 0);
-        else if ((event.key.keysym.sym == SDLK_DELETE || event.key.keysym.sym == SDLK_BACKSPACE) && removeControl(hover, menuWidth)) activate(hover, menuWidth);
+        } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_SPACE) activate(hover, 0);
+        else if ((event.key.key == SDLK_DELETE || event.key.key == SDLK_BACKSPACE) && removeControl(hover, menuWidth)) activate(hover, menuWidth);
         dirty = true;
-    } else if (event.type == SDL_DROPFILE || event.type == SDL_DROPTEXT) {
-        SDL_free(event.drop.file);
     }
     return true;
 }
@@ -1258,6 +1286,7 @@ void sdlStatusBarShutdown() {
     hintPresented = false;
     hintOwnerWidth = 0;
     runtimeFullscreen = -1;
+    haveHiddenHostPosition = false;
     haveWindowedBounds = false;
     pressedMenuRow = -1;
     dismissedButtons = 0;
@@ -1283,7 +1312,7 @@ void sdlStatusBarWindowDestroyed(SDL_Window* window) {
 #endif
         closeMenu(false);
         releaseWayland();
-        if (embedded) { embedGuest(window, bar.window, false); SDL_HideWindow(bar.window); }
+        if (embedded) { hideHost(); embedGuest(window, bar.window, false); }
         embedded = false;
         ownerId = 0;
     }

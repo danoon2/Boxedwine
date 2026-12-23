@@ -27,7 +27,7 @@ class ContainerBuildTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_archive_excludes_host_binaries_custom_libraries_and_git_metadata(self):
-        for relative in ('project/linux/Build/Release/boxedwine', 'project/linux/linux_build/lib/libSDL2.so',
+        for relative in ('project/linux/Build/Release/boxedwine', 'project/linux/linux_build/lib/libSDL3.so',
                          'project/linux/.git/config', 'project/linux/__pycache__/old.pyc',
                          'source/old.o', 'source/old.d', 'source/main.cpp', 'project/linux/makefile'):
             path = self.root / relative; path.parent.mkdir(parents=True, exist_ok=True)

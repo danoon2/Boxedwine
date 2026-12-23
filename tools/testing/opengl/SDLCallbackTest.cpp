@@ -146,11 +146,7 @@ static void testTermination(bool alreadyTerminating) {
     require(result == 83 && thread.terminating, "termination or callback result was lost");
 }
 
-#if SDL_MAJOR_VERSION >= 3
 static bool SDLCALL rejectCallback(void*, SDL_Event* event) {
-#else
-static int SDLCALL rejectCallback(void*, SDL_Event* event) {
-#endif
     return event->type != sdlCustomEvent;
 }
 

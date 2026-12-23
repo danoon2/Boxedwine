@@ -1,8 +1,9 @@
 /* Copyright (C) 2012-2026 The BoxedWine Team. GPL-2.0-or-later. */
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/OpenGL.h>
+#include "../../platform/sdl/sdlWindow.h"
 #include <OpenGL/gl.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "platformtypes.h"
 #include "macOpenGL.h"
 #include <cassert>
@@ -45,7 +46,7 @@ static void verifyBackingSize(int width, int height) {
     assert(glGetError() == GL_NO_ERROR);
 }
 
-static SDL_threadID mainThread;
+static SDL_ThreadID mainThread;
 
 static void waitForPhase(const std::atomic_int& phase, int expected) {
     Uint32 deadline = SDL_GetTicks() + 10000;
@@ -57,7 +58,7 @@ static void waitForPhase(const std::atomic_int& phase, int expected) {
 }
 
 static void testResizeWhileRendering(bool singleBuffered) {
-    SDL_Window* window = SDL_CreateWindow("Boxedwine threaded fullscreen test", 0, 0, 640, 480,
+    SDL_Window* window = createSdlWindow("Boxedwine threaded fullscreen test", 0, 0, 640, 480,
         SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     assert(window);
     macOpenGLPrepareWindow(window, 640, 480);
@@ -141,12 +142,12 @@ static void testResizeWhileRendering(bool singleBuffered) {
 
 int main() {
     SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
-    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+    assert(SDL_Init(SDL_INIT_VIDEO));
     mainThread = SDL_ThreadID();
     testResizeWhileRendering(false);
     testResizeWhileRendering(true);
     for (int major : {0, 3}) {
-        SDL_Window* window = SDL_CreateWindow("Boxedwine fullscreen test", 0, 0, 1280, 800, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        SDL_Window* window = createSdlWindow("Boxedwine fullscreen test", 0, 0, 1280, 800, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         assert(window);
         macOpenGLConfigureFullscreen(window, 640, 480, true);
         void* context = macOpenGLCreateContext(1, major, 2, 0, 0, nullptr);
@@ -165,7 +166,7 @@ int main() {
         verifyBackingSize(800, 600);
         // Rebinding must discard a pending resize for the old drawable.
         assert(macOpenGLResizeFullscreen(window, 320, 240));
-        SDL_Window* offscreen = SDL_CreateWindow("Boxedwine offscreen test", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        SDL_Window* offscreen = createSdlWindow("Boxedwine offscreen test", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         assert(offscreen && macOpenGLSetWindow(context, offscreen) && macOpenGLMakeCurrent(context));
         GLint enabled = 1;
         assert(CGLIsEnabled(CGLGetCurrentContext(), kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && !enabled);
@@ -178,7 +179,7 @@ int main() {
         macOpenGLDestroyContext(context);
         SDL_DestroyWindow(offscreen);
         SDL_DestroyWindow(window);
-        window = SDL_CreateWindow("Boxedwine runtime fullscreen test", 0, 0, 640, 480,
+        window = createSdlWindow("Boxedwine runtime fullscreen test", 0, 0, 640, 480,
             SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         assert(window);
         macOpenGLPrepareWindow(window, 640, 480);

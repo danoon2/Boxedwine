@@ -17,6 +17,7 @@ REPO = LINUX.parent.parent
 ARCHITECTURES = {'x86_64': ('amd64', 'x64'), 'aarch64': ('arm64', 'arm64')}
 SOURCE_PATHS = (
     'include', 'source', 'platform', 'lib', 'resources', 'license.txt',
+    'project/shared/sdl3', 'project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices',
     'project/shared/demo_catalog.py', 'tools/fs_passthrough/opengl', 'tools/fs_passthrough/x11', 'project/linux',
     'project/mac-xcode/Boxedwine/BoxedwineUI/Resources',
     'project/mac-xcode/Boxedwine/Media.xcassets/AppIcon.appiconset/icon_256x256.png',
@@ -27,6 +28,8 @@ EXCLUDED = {'Build', 'Deploy', 'linux_build', 'msvc-remote', 'automation',
 
 def source_filter(member):
     parts = Path(member.name).parts
+    if parts[:2] == ('lib', 'sdl2'):
+        return None
     if any(part in EXCLUDED for part in parts) or member.name.endswith(('.pyc', '.o', '.d')):
         return None
     # Jenkins keeps downloaded demo archives and filesystem caches beside the

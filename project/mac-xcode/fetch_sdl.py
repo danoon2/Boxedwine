@@ -15,9 +15,8 @@ import tempfile
 from fetch_moltenvk import digest, matches
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = ROOT / "resources/sdl-mac.lock.json"
-DESTINATION = ROOT / "lib/mac/SDL2.framework"
-SDL3_LOCK = ROOT / "resources/sdl3.lock.json"
+LOCK = ROOT / "resources/sdl3.lock.json"
+DESTINATION = ROOT / "lib/mac/SDL3.framework"
 
 
 def framework_digest(framework):
@@ -43,8 +42,7 @@ def stage(archive, pin, staging):
         subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-quiet",
                         "-mountpoint", str(mount), str(archive.resolve())], check=True)
         try:
-            framework = (mount / "SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
-                         if pin["version"].startswith("3.") else mount / "SDL2.framework")
+            framework = mount / "SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
             shutil.copytree(framework, staging, symlinks=True)
         finally:
             subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", str(mount)], check=True)
@@ -100,19 +98,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="use a previously downloaded pinned disk image")
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--sdl3", action="store_true", help="use the SDL3 macOS slice of the XCFramework")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get(
         "BOXEDWINE_SDL_CACHE", str(Path.home() / "Library/Caches/BoxedwineBuild/sdl"))))
     args = parser.parse_args()
     try:
-        if args.sdl3:
-            lock = json.loads(SDL3_LOCK.read_text())
-            pin = dict(lock["mac"], version=lock["version"])
-            destination = args.output or DESTINATION.with_name("SDL3.framework")
-        else:
-            pin = json.loads(LOCK.read_text())
-            destination = args.output or DESTINATION
+        lock = json.loads(LOCK.read_text())
+        pin = dict(lock["mac"], version=lock["version"])
+        destination = args.output or DESTINATION
         install(pin, destination, args.cache, args.archive, args.offline)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"error: {error}\n")

@@ -10,14 +10,9 @@ compiler=${CXX:-g++}
 flags=(-DBOXEDWINE_64)
 link=(-Wl,--gc-sections)
 runner=(timeout 20s)
-case "${SDL_BACKEND:-sdl2}" in
-  sdl2|sdl3)
-    package=${SDL_BACKEND:-sdl2}
-    if [[ $package == sdl3 ]]; then
-      flags+=(-DBOXEDWINE_SDL3)
-    else
-      flags+=(-DSDL2=1)
-    fi
+case "${SDL_BACKEND:-sdl3}" in
+  sdl3)
+    package=sdl3
     cflags=$(pkg-config --cflags "$package")
     libs=$(pkg-config --libs "$package")
     read -ra includes <<< "$cflags"
@@ -26,14 +21,14 @@ case "${SDL_BACKEND:-sdl2}" in
     link+=("${libraries[@]}")
     ;;
   mac-sdl3)
-    python3 project/mac-xcode/fetch_sdl.py --sdl3
-    flags+=(-DBOXEDWINE_SDL3 -F"$repo/lib/mac")
+    python3 project/mac-xcode/fetch_sdl.py
+    flags+=(-F"$repo/lib/mac")
     link=(-Wl,-dead_strip -framework SDL3 -Wl,-rpath,"$repo/lib/mac")
     runner=(env)
     ;;
   wasm-sdl3)
     compiler=em++
-    flags=(-DBOXEDWINE_SDL3 --use-port=sdl3 -fexceptions)
+    flags=(--use-port=sdl3 -fexceptions)
     link=(-sPTHREAD_POOL_SIZE=3 -sEXIT_RUNTIME=1)
     binary+=.js
     runner=(timeout 30s node)

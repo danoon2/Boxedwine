@@ -17,9 +17,10 @@
  */
 
 #include "boxedwine.h"
+#include "../../platform/sdl/sdlWindow.h"
 #include "boxedwineui.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <stdio.h>
 
 #include "knativesystem.h"
@@ -27,7 +28,7 @@
 #include "examples/imgui_impl_sdl.h"
 #ifdef BOXEDWINE_IMGUI_DX9
 #include "examples/imgui_impl_dx9.h"
-#include <SDL_syswm.h>
+#include <windows.h>
 #include <d3d9.h>
 static LPDIRECT3D9              g_pD3D = nullptr;
 LPDIRECT3DDEVICE9        g_pd3dDevice = nullptr;
@@ -345,11 +346,11 @@ void uiShutdown() {
 #else
         ImGui_ImplOpenGL3_Shutdown();
 #endif
-        SDL_GL_DeleteContext(gl_context);
+        SDL_GL_DestroyContext(gl_context);
     }
 #endif
     BoxedTexture::resetAll();
-    ImGui_ImplSDL2_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     
     SDL_DestroyWindow(window);
@@ -375,20 +376,20 @@ bool uiLoop() {
     while (SDL_WaitEventTimeout(&event, GlobalSettings::getFrameDelayMillies()))
     {
         GlobalSettings::updateLastFrameDelayChange();
-        ImGui_ImplSDL2_ProcessEvent(&event);
-        if (event.type == SDL_QUIT) {
+        ImGui_ImplSDL3_ProcessEvent(&event);
+        if (event.type == SDL_EVENT_QUIT) {
             done = true;
             if (currentView) {
                 // :TODO: should we stop the quit action if this save fails?
                 currentView->saveChanges();
             }
-        } else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(window)) {
+        } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window)) {
             done = true;
-        }  else if (event.type >= SDL_USEREVENT) {
+        }  else if (event.type >= SDL_EVENT_USER) {
             SDL_PushEvent(&event); // if we are currently launching then there is another spot where sdl polling is happening in threadedMainloop.cpp, if we drop this custom msg then another thread will be blocked forever
             break;
-        } else if (event.type == SDL_DROPFILE) {
-            char* droppedFileOrDir = event.drop.file;
+        } else if (event.type == SDL_EVENT_DROP_FILE) {
+            const char* droppedFileOrDir = event.drop.data;
             static BString staticFilePath;
             
             staticFilePath = BString::copy(droppedFileOrDir);
@@ -396,7 +397,6 @@ bool uiLoop() {
                 gotoView(VIEW_INSTALL, B("Install"), staticFilePath);
                 return false;
                 });
-            SDL_free(droppedFileOrDir);    // Free dropped_filedir memory
             break;
         }
     }
@@ -415,7 +415,7 @@ bool uiLoop() {
 #endif
     }
 #endif
-    ImGui_ImplSDL2_NewFrame(window);
+    ImGui_ImplSDL3_NewFrame(window);
     ImGui::NewFrame();
 
     uiDraw();
@@ -464,17 +464,17 @@ bool uiLoop() {
 bool uiShow(BString basePath) {
     // Setup SDL
     // (Some versions of SDL before <2.0.10 appears to have performance/stalling issues on a minority of Windows systems,
-    // depending on whether SDL_INIT_GAMECONTROLLER is enabled or disabled.. updating to latest version of SDL is recommended!)
+    // depending on whether SDL_INIT_GAMEPAD is enabled or disabled.. updating to latest version of SDL is recommended!)
     /*
     // done in main
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0)
+    if (!SDL_Init(SDL_INIT_VIDEO))
     {
         printf("Error: %s\n", SDL_GetError());
         return false;
     }
     */
 
-    SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 
 #ifdef BOXEDWINE_OPENGL_SDL
     const char* glsl_version = nullptr;
@@ -514,8 +514,7 @@ bool uiShow(BString basePath) {
     int cy = GlobalSettings::getPreviousScreenHeight();
     U32 scale = SCALE_DENOMINATOR;
 
-    SDL_DisplayMode dm = { 0 };
-    SDL_GetDesktopDisplayMode(0, &dm);
+    const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
 
     int x = GlobalSettings::getPreviousScreenX();
     int y = GlobalSettings::getPreviousScreenY();
@@ -523,26 +522,24 @@ bool uiShow(BString basePath) {
 #ifdef BOXEDWINE_HIGHDPI
     scale = KNativeSystem::getDpiScale();
 #endif
-    if (cx < 320 || cy < 320 || (dm.w && cx > dm.w) || (dm.h && cy > dm.h)) {
+    if (cx < 320 || cy < 320 || (dm && dm->w && cx > dm->w) || (dm && dm->h && cy > dm->h)) {
         cx = 1024 * scale / SCALE_DENOMINATOR;
         cy = 768 * scale / SCALE_DENOMINATOR;
         x = SDL_WINDOWPOS_CENTERED;
         y = SDL_WINDOWPOS_CENTERED;
     }
-    if (y<20 || (x != SDL_WINDOWPOS_CENTERED && ((dm.w && x + cx > dm.w) || (dm.w && y + cy > dm.w)))) {
+    if (y<20 || (x != SDL_WINDOWPOS_CENTERED && ((dm && dm->w && x + cx > dm->w) || (dm && dm->w && y + cy > dm->w)))) {
         x = SDL_WINDOWPOS_CENTERED;
         y = SDL_WINDOWPOS_CENTERED;
     }
 
-    window = SDL_CreateWindow("Boxedwine", x, y, cx, cy, window_flags);
+    window = createSdlWindow("Boxedwine", x, y, cx, cy, window_flags);
     // when launching boxedwine as another process, if that process creates and destroys more than 1 window (changing emulated resolution), on Windows at least, when that process exits the above create window sometimes won't be on top
+    SDL_StartTextInput(window);
     SDL_RaiseWindow(window);
 #ifdef BOXEDWINE_IMGUI_DX9
     if (StartUpArgs::uiType == UI_TYPE_DX9) {
-        SDL_SysWMinfo wmInfo = {};
-        SDL_VERSION(&wmInfo.version);
-        SDL_GetWindowWMInfo(window, &wmInfo);
-        HWND hwnd = (HWND)wmInfo.info.win.window;
+        HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
         if (!CreateDeviceD3D(hwnd)) {
             CleanupDeviceD3D();
             return false;
@@ -628,12 +625,12 @@ bool uiShow(BString basePath) {
     // Setup Platform/Renderer bindings    
 #ifdef BOXEDWINE_IMGUI_DX9
     if (StartUpArgs::uiType == UI_TYPE_DX9) {
-        ImGui_ImplSDL2_InitForD3D(window);
+        ImGui_ImplSDL3_InitForD3D(window);
         ImGui_ImplDX9_Init(g_pd3dDevice);
     }
 #elif defined(BOXEDWINE_OPENGL_SDL)
     if (StartUpArgs::uiType == UI_TYPE_OPENGL) {
-        ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
+        ImGui_ImplSDL3_InitForOpenGL(window, gl_context);
 #ifdef BOXEDWINE_OPENGL_IMGUI_V2
         ImGui_ImplOpenGL2_Init();
 #else

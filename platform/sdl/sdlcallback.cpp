@@ -26,11 +26,7 @@ Uint32 sdlCustomEvent;
 bool registerBoxedwineEvents() {
     if (sdlCustomEvent) return true;
     const Uint32 first = SDL_RegisterEvents(2);
-#if SDL_MAJOR_VERSION >= 3
     if (!first) return false;
-#else
-    if (first == static_cast<Uint32>(-1)) return false;
-#endif
     sdlCustomEvent = first;
     return true;
 }

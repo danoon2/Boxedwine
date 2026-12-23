@@ -1,8 +1,9 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later. */
 #import <Cocoa/Cocoa.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
-#include <SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include "../../../platform/sdl/sdlWindow.h"
+#include "../../../platform/sdl/sdlNativeWindow.h"
+#include <SDL3/SDL_vulkan.h>
 #include "vulkan.h"
 #include "sdlStatusBar.h"
 #include <cassert>
@@ -11,10 +12,7 @@
 #include <vector>
 
 static NSWindow* native(SDL_Window* window) {
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    assert(SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_COCOA);
-    return info.info.cocoa.window;
+    return cocoaWindow(window);
 }
 
 void testCocoaFullscreenButton(SDL_Window* guest, SDL_Window* host) {
@@ -23,13 +21,13 @@ void testCocoaFullscreenButton(SDL_Window* guest, SDL_Window* host) {
         do {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
-                if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
                     assert(event.button.windowID == SDL_GetWindowID(host));
                 if (getenv("BOXEDWINE_STATUSBAR_TEST_TRACE")) {
-                    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
-                        fprintf(stderr, "fullscreen button %u %u %d,%d\n", event.type, event.button.windowID, event.button.x, event.button.y);
-                    if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
-                        fprintf(stderr, "fullscreen key %u %u %d mod=%x\n", event.type, event.key.windowID, event.key.keysym.sym, event.key.keysym.mod);
+                    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                        fprintf(stderr, "fullscreen button %u %u %.0f,%.0f\n", event.type, event.button.windowID, event.button.x, event.button.y);
+                    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+                        fprintf(stderr, "fullscreen key %u %u %d mod=%x\n", event.type, event.key.windowID, event.key.key, event.key.mod);
                 }
                 if (!sdlStatusBarFullscreenShortcut(event)) sdlStatusBarEvent(event);
             }
@@ -80,11 +78,11 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
         do {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
-                if (event.type == SDL_QUIT) sawQuit = true;
+                if (event.type == SDL_EVENT_QUIT) sawQuit = true;
                 if (getenv("BOXEDWINE_STATUSBAR_TEST_TRACE")) {
-                    if (event.type == SDL_MOUSEMOTION) fprintf(stderr, "motion %u %d,%d\n", event.motion.windowID, event.motion.x, event.motion.y);
-                    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) fprintf(stderr, "button %u %u %d,%d\n", event.type, event.button.windowID, event.button.x, event.button.y);
-                    if (event.type == SDL_WINDOWEVENT) fprintf(stderr, "window %u %u\n", event.window.windowID, event.window.event);
+                    if (event.type == SDL_EVENT_MOUSE_MOTION) fprintf(stderr, "motion %u %.0f,%.0f\n", event.motion.windowID, event.motion.x, event.motion.y);
+                    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) fprintf(stderr, "button %u %u %.0f,%.0f\n", event.type, event.button.windowID, event.button.x, event.button.y);
+                    if ((event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) fprintf(stderr, "window %u %u\n", event.window.windowID, event.type);
                 }
                 sdlStatusBarEvent(event);
             }
@@ -92,7 +90,7 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
             SDL_Delay(5);
         } while ((Sint32)(SDL_GetTicks() - until) < 0);
     };
-    auto visible = [&]() { return (SDL_GetWindowFlags(popup) & SDL_WINDOW_SHOWN) != 0; };
+    auto visible = [&]() { return !(SDL_GetWindowFlags(popup) & SDL_WINDOW_HIDDEN) != 0; };
     auto click = [&](SDL_Window* window, int x, int y) {
         SDL_WarpMouseInWindow(window, x, y);
         pump();
@@ -115,7 +113,7 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
     assert(NSWidth(child.frame) == 640 && NSHeight(child.frame) == 480);
     assert(NSMinX(child.frame) == NSMinX(content) && NSMaxY(child.frame) == NSMaxY(content));
     SDL_PumpEvents();
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     assert(visible());
     click(popup, 100, 52); assert(!visible()); // Eject
     click(host, 100, 495); assert(visible());
@@ -146,21 +144,20 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
 }
 
 void testCocoaVulkanStatusBar() {
-    assert(SDL_Vulkan_LoadLibrary("../../lib/mac/vulkan/lib/libMoltenVK.dylib") == 0);
-    SDL_Window* guest = SDL_CreateWindow("Vulkan status bar harness", 20, 20, 640, 480,
-        SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN | SDL_WINDOW_ALLOW_HIGHDPI);
+    assert(SDL_Vulkan_LoadLibrary("../../lib/mac/vulkan/lib/libMoltenVK.dylib"));
+    SDL_Window* guest = createSdlWindow("Vulkan status bar harness", 20, 20, 640, 480,
+        SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     assert(guest);
     unsigned count = 0;
-    assert(SDL_Vulkan_GetInstanceExtensions(guest, &count, nullptr));
-    std::vector<const char*> extensions(count);
-    assert(SDL_Vulkan_GetInstanceExtensions(guest, &count, extensions.data()));
+    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    assert(extensions);
     VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     info.enabledExtensionCount = count;
-    info.ppEnabledExtensionNames = extensions.data();
+    info.ppEnabledExtensionNames = extensions;
     VkInstance instance;
     assert(vkCreateInstance(&info, nullptr, &instance) == VK_SUCCESS);
     VkSurfaceKHR surface;
-    assert(SDL_Vulkan_CreateSurface(guest, instance, &surface));
+    assert(SDL_Vulkan_CreateSurface(guest, instance, nullptr, &surface));
     assert(vkEnumeratePhysicalDevices(instance, &count, nullptr) == VK_SUCCESS && count);
     std::vector<VkPhysicalDevice> devices(count);
     assert(vkEnumeratePhysicalDevices(instance, &count, devices.data()) == VK_SUCCESS);
@@ -182,7 +179,7 @@ void testCocoaVulkanStatusBar() {
     assert(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(devices[0], surface, &after) == VK_SUCCESS);
     assert(before.currentExtent.width == after.currentExtent.width && before.currentExtent.height == after.currentExtent.height);
     int width, height;
-    SDL_Vulkan_GetDrawableSize(guest, &width, &height);
+    SDL_GetWindowSizeInPixels(guest, &width, &height);
     assert(width == (int)after.currentExtent.width && height == (int)after.currentExtent.height);
     vkDestroySurfaceKHR(instance, surface, nullptr);
     sdlStatusBarWindowDestroyed(guest);

@@ -9,8 +9,8 @@
 
 #ifdef __APPLE__
 #import <Cocoa/Cocoa.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include "../sdl/sdlNativeWindow.h"
 #include "macCursor.h"
 
 static bool cursorHidden;
@@ -34,11 +34,8 @@ void macCursorUpdate() {
         bool hidden = false;
         SDL_Window* window = SDL_GetMouseFocus();
         if ([NSApp isActive] && window && window == SDL_GetKeyboardFocus() &&
-            (SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE || SDL_GetRelativeMouseMode())) {
-            SDL_SysWMinfo info;
-            SDL_VERSION(&info.version);
-            if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_COCOA) {
-                NSWindow* nativeWindow = info.info.cocoa.window;
+            (!SDL_CursorVisible() || SDL_GetWindowRelativeMouseMode(window))) {
+            if (NSWindow* nativeWindow = cocoaWindow(window)) {
                 NSView* view = nativeWindow.contentView;
                 NSPoint point = [view convertPoint:nativeWindow.mouseLocationOutsideOfEventStream fromView:nil];
                 // SDL's focus can persist over window decorations. Keep the
