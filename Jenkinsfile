@@ -727,9 +727,9 @@ pipeline {
                         }
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                make clean
-                                make test || exit
-                                ./Build/Test/boxedwine || exit
+                                set -euo pipefail
+                                # The Asahi host has the SDL runtime only. Use the release build image for its development libraries.
+                                python3 build_deb_container.py --architecture arm64 --test-only --jobs 8
                             '''
                         }
                     }

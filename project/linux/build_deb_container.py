@@ -57,7 +57,7 @@ def select_engine(requested=None):
                      'On Fedora Asahi: sudo dnf install podman; then verify podman info as that account.')
 
 
-def run_command(engine, image, exported, architecture, revision, jobs):
+def run_command(engine, image, exported, architecture, revision, jobs, test_only=False):
     command = [engine, 'run', '--rm', '-i', '--platform', 'linux/' + architecture,
                '--user', f'{os.getuid()}:{os.getgid()}']
     if engine == 'podman':
@@ -67,10 +67,12 @@ def run_command(engine, image, exported, architecture, revision, jobs):
                 'mkdir /tmp/boxedwine; tar --no-same-owner -xf - -C /tmp/boxedwine; '
                 'exec bash /tmp/boxedwine/project/linux/packaging/build-in-container.sh "$@"',
                 'boxedwine-build', architecture, revision, str(jobs)]
+    if test_only:
+        command.append('--test-only')
     return command
 
 
-def build(engine, architecture, revision, jobs):
+def build(engine, architecture, revision, jobs, test_only=False):
     native = ARCHITECTURES.get(platform.machine())
     if native is None or native[0] != architecture:
         raise ValueError('Run this build on a Linux machine matching the requested CPU architecture')
@@ -95,8 +97,10 @@ def build(engine, architecture, revision, jobs):
         archive = work / 'source.tar'
         source_archive(archive)
         with archive.open('rb') as stream:
-            subprocess.run(run_command(engine, image, exported, architecture, revision, jobs),
+            subprocess.run(run_command(engine, image, exported, architecture, revision, jobs, test_only),
                            stdin=stream, check=True)
+        if test_only:
+            return
         if len(list(exported.glob(f'boxedwine_*_{architecture}.deb'))) != 1:
             raise ValueError('Container did not export exactly one package for ' + architecture)
         for relative in ('portable/boxedwine-ui', 'portable/Runtime/boxedwine-engine',
@@ -125,9 +129,10 @@ def main():
     parser.add_argument('--engine', choices=('podman', 'docker'), default=os.environ.get('BOXEDWINE_CONTAINER_ENGINE'))
     parser.add_argument('--revision', default='1')
     parser.add_argument('--jobs', type=int, default=8)
+    parser.add_argument('--test-only', action='store_true', help='Build and run the unit suite without packaging')
     args = parser.parse_args()
     try:
-        build(select_engine(args.engine), args.architecture, args.revision, args.jobs)
+        build(select_engine(args.engine), args.architecture, args.revision, args.jobs, args.test_only)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Container build failed: {error}\n')
 
