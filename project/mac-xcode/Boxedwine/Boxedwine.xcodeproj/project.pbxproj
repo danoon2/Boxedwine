@@ -1046,7 +1046,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1A80F2DE276EBF170032A70A /* Build configuration list for PBXNativeTarget "BoxedwineAutomation" */;
 			buildPhases = (
-				A07312030000000000000001 /* Prepare Pinned MoltenVK */,
+				A07312030000000000000001 /* Prepare Pinned SDL and MoltenVK */,
 				2AB674AA3FA04ACF896B4B77 /* Remove Retired Mesa Libraries */,
 				1A80F092276EBF170032A70A /* Sources */,
 				1A80F2C9276EBF170032A70A /* Frameworks */,
@@ -1114,6 +1114,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7135DCA3264EBCD0005D6AA6 /* Build configuration list for PBXNativeTarget "BoxedwineTest" */;
 			buildPhases = (
+				A07312030000000000000004 /* Prepare Pinned SDL */,
 				7135DC11264EBCD0005D6AA6 /* Sources */,
 				7135DC96264EBCD0005D6AA6 /* Frameworks */,
 				7135DC9E264EBCD0005D6AA6 /* Resources */,
@@ -3596,17 +3597,29 @@
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
 		};
-		A07312030000000000000001 /* Prepare Pinned MoltenVK */ = {
+		A07312030000000000000001 /* Prepare Pinned SDL and MoltenVK */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py");
-			name = "Prepare Pinned MoltenVK";
-			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib");
+			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py", "$(SRCROOT)/../../../resources/sdl3.lock.json", "$(SRCROOT)/../fetch_sdl.py");
+			name = "Prepare Pinned SDL and MoltenVK";
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib", "$(SRCROOT)/../../../lib/mac/SDL3.framework");
 			alwaysOutOfDate = 1;
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
+			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
+		};
+		A07312030000000000000004 /* Prepare Pinned SDL */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../../../resources/sdl3.lock.json", "$(SRCROOT)/../fetch_sdl.py");
+			name = "Prepare Pinned SDL";
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/SDL3.framework");
+			alwaysOutOfDate = 1;
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n";
 		};
 
 	};

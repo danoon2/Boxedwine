@@ -61,10 +61,10 @@ build the `BoxedwineUI` scheme. Its engine target automatically prepares the
 pinned SDL and MoltenVK dependencies, downloading them if no verified copy is
 available. Alternatively, run `project/mac-xcode/buildNative.sh` from a
 terminal; it uses the same Xcode build phase. An uncached first build requires
-network access. Other Mac packaging scripts may prepare additional legacy
-dependencies themselves.
+network access. The test and automation targets also prepare their own pinned
+dependencies, so they can build independently in a fresh checkout.
 
-See the [native macOS build instructions](docs/How-To-Build-Boxedwine.md#macos) for a local build and engine overrides. The `BoxedwineUI` scheme and build script build the native UI and the `Boxedwine` emulator with the old Mac UI disabled, targeting Apple Silicon and macOS 15+. All Mac targets use native OpenGL and omit software Mesa and its dependency libraries; the downloaded dependency archive may still contain these unused build inputs. Debug enables unsandboxed debugging; the `Boxedwine` scheme waits to attach to a launched emulator, and `BoxedwineUI-Sandbox` tests sandbox behavior. Debug, Sandbox, and Release builds run the [native bundle audit](project/mac-xcode/Boxedwine/BoxedwineUI/Tools/audit-native-bundle.py).
+See the [native macOS build instructions](docs/How-To-Build-Boxedwine.md#macos) for a local build and engine overrides. The `BoxedwineUI` scheme and build script build the native UI and the `Boxedwine` emulator with the old Mac UI disabled, targeting Apple Silicon and macOS 15+. All Mac targets use native OpenGL and omit software Mesa and its dependency libraries. Debug enables unsandboxed debugging; the `Boxedwine` scheme waits to attach to a launched emulator, and `BoxedwineUI-Sandbox` tests sandbox behavior. Debug, Sandbox, and Release builds run the [native bundle audit](project/mac-xcode/Boxedwine/BoxedwineUI/Tools/audit-native-bundle.py).
 
 The native macOS engine launches through `NSWorkspace` with its own sandbox and file-picker permissions. See [the engine launch protocol](project/mac-xcode/ENGINE-LAUNCH.md) for third-party frontends and launch regression tests.
 

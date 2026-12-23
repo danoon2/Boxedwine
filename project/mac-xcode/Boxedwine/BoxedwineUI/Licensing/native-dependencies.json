@@ -4,12 +4,6 @@
   "scope": "Native Mac dependencies; guest Wine filesystems remain a separate work item.",
   "artifacts": [
     {
-      "file": "maclib-4.zip",
-      "url": "https://boxedwine.org/v/depend/mac/4/maclib.zip",
-      "bytes": 66632222,
-      "sha256": "060d52bacf869e99111cbf16a98087acc2f3d0ee55013a84088e1b08845040d1"
-    },
-    {
       "file": "SDL3-3.4.22.dmg",
       "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
       "bytes": 28602568,
@@ -72,11 +66,6 @@
     "verification": "The universal Mac slice of SDL3.xcframework matches the official distribution byte for byte. hidapi is statically included, from the source bundled with this SDL release. Xcode re-signs copies for distribution.",
     "buildRecipe": "Official macOS slice from the pinned SDL3 disk image. Original producer flags are not independently reproduced.",
     "frameworkTreeSHA256": "75170c7afcaa70e2bb866b401ff6965ada27ee74e2018da131035d0bc41a961b"
-  },
-  "macArchive": {
-    "urlVersion": 4,
-    "embeddedVersion": 3,
-    "verification": "Legacy dependency bootstrap archive. Native builds replace SDL and MoltenVK from their separate checksum pins before linking."
   },
   "moltenvk": {
     "version": "1.4.2",
