@@ -1284,6 +1284,47 @@ void testWasmJitMultipleLoops() {
     }
 }
 
+void testWasmJitSideExitTargetChange() {
+#ifdef BOXEDWINE_WASM_JIT
+    // A side exit's target is outside the block, so replacing the target's
+    // code must not leave the block pointing at the old decoded instruction.
+    testNewInstruction(0);
+    auto& context = testContext();
+    CPU* cpu = context.cpu;
+    constexpr U32 TARGET = TEST_CODE_ADDRESS + 0x200;
+    testPushCode8(0x85); testPushCode8(0xc0); // test eax,eax
+    testPushCode8(0x0f); testPushCode8(0x84); testPushCode32(TARGET - context.codeIp - 4); // jz TARGET
+    emitMov(3, 0x1111);
+    testPushCode8(0xcd); testPushCode8(0x97);
+    while (context.codeIp < TARGET) testPushCode8(0x90);
+    emitMov(3, 0x2222);
+    testPushCode8(0xcd); testPushCode8(0x97);
+    cpu->getOp(TARGET, 0); // decoded before the block is compiled
+    auto run = [&](U32 eax) {
+        cpu->reg[0].u32 = eax;
+        cpu->reg[3].u32 = 0;
+        cpu->eip.u32 = TEST_CODE_ADDRESS - cpu->seg[CS].address;
+        cpu->nextOp = cpu->getNextOp();
+        while (cpu->nextOp && cpu->nextOp->inst != TestEnd) cpu->run();
+        return cpu->reg[3].u32;
+    };
+    U32 fallThrough = run(1);
+    U32 before = run(0);
+    DecodedOp* entry = context.memory->getDecodedOp(TEST_CODE_ADDRESS);
+    if (fallThrough != 0x1111 || before != 0x2222 || !entry || !entry->pfnJitCode) {
+        testFail("side exit target change requires a compiled block (%x %x)", fallThrough, before);
+        return;
+    }
+    context.memory->writed(TARGET + 1, 0x3333);
+    if (context.memory->getDecodedOp(TEST_CODE_ADDRESS) != entry || !entry->pfnJitCode) {
+        testFail("changing a side exit target must keep the block");
+    }
+    U32 after = run(0);
+    if (after != 0x3333) testFail("side exit ran its old target (%x)", after);
+    cpu->nextOp = nullptr;
+#endif
+}
+
 void testWasmJitConditionalSideExits() {
     // A taken side exit and the continuing fall-through must both retain
     // dirty GP/XMM/x87 state and incoming flags, with a nonzero CS base.

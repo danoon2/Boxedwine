@@ -411,6 +411,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testWasmJitLoopReachability, "Test WASM JIT loop reachability and cleanup jumps"},
     {testWasmJitMultipleLoops, "Test WASM JIT multiple separate loops"},
     {testWasmJitConditionalSideExits, "Test WASM JIT conditional side exits"},
+    {testWasmJitSideExitTargetChange, "Test WASM JIT side exit target change"},
     {testWasmJitSseCompareConditions, "Test WASM JIT SSE compare conditions"},
     {testWasmJitFpuCache, "Test WASM JIT x87 stack cache"},
     {testWasmJitFpuMemory, "Test WASM JIT x87 cache memory paths"},
