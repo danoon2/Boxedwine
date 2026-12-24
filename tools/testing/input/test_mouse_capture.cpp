@@ -3,6 +3,7 @@
 #include "boxedwine.h"
 #include <SDL3/SDL.h>
 #include "knativesystem.h"
+#include "sdlEvents.h"
 #define private public
 #include "knativeinputSDL.h"
 #include "knativescreenSDL.h"
@@ -84,6 +85,64 @@ static void focus(KNativeInputSDL& input, U32 id, bool gained) {
     assert(input.handlSdlEvent(&e));
 }
 
+static void testBrowserMouseEvents() {
+    SDL_Event e = {};
+    for (auto id : {SDL_MouseID(1), SDL_TOUCH_MOUSEID, SDL_PEN_MOUSEID}) {
+        e.motion.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.which = id;
+        assert(handledByBrowserMouse(e) == (id == 1));
+        e.button.which = id;
+        for (auto type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
+            e.button.type = type;
+            assert(handledByBrowserMouse(e) == (id == 1));
+        }
+    }
+    e.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.which = 1;
+    assert(!handledByBrowserMouse(e));
+}
+
+static void testClippedRecording(KNativeScreenSDL& screen) {
+    const auto folder = std::filesystem::temp_directory_path() /
+        ("boxedwine-recorder-clip-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(!Recorder::instance && std::filesystem::create_directory(folder));
+    // This harness doesn't initialize a guest filesystem.
+    const BString separator = Fs::nativePathSeperator;
+    Fs::nativePathSeperator = (char)std::filesystem::path::preferred_separator;
+    Recorder::start(BString::copy(folder.string().c_str()));
+    screen.clear();
+    screen.present();
+
+    SDL_Event e = {};
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = -3;
+    e.button.y = -2;
+    assert(SDL_PushEvent(&e));
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.x = 4;
+    e.button.y = 5;
+    assert(SDL_PushEvent(&e));
+    e.key.type = SDL_EVENT_KEY_UP;
+    e.key.key = SDLK_F11;
+    assert(SDL_PushEvent(&e));
+    Recorder::instance->takeScreenShot();
+    Recorder::instance->close();
+    delete Recorder::instance;
+    Recorder::instance = nullptr;
+    Fs::nativePathSeperator = separator;
+
+    std::ifstream script(folder / RECORDER_SCRIPT);
+    std::string line;
+    assert(std::getline(script, line) && std::getline(script, line));
+    assert(line.starts_with("SCREENSHOT=0,0,4,5,screenshot1.bmp"));
+    script.close();
+    SDL_Surface* saved = SDL_LoadBMP((folder / "screenshot1.bmp").string().c_str());
+    assert(saved && saved->w == 4 && saved->h == 5);
+    SDL_DestroySurface(saved);
+    std::filesystem::remove_all(folder);
+}
+
 static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     const auto video = KSystem::videoOption;
     KSystem::videoOption = VIDEO_HIDE_WINDOW;
@@ -138,12 +197,17 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     // even when the saved frame has zero alpha in the guest image.
     screen.startRecorderScreenShot();
     assert(screen.screenCopyTexture);
+    // A captured drag can start outside the window. Only (0,0) overlaps.
+    screen.drawRectOnPushedSurfaceAndDisplay(-1, -1, 2, 2, 255, 255, 255, 255);
+    assert(rgb(0, 0) == 0xffffff && rgb(1, 0) != 0xffffff && rgb(0, 1) != 0xffffff);
     screen.drawRectOnPushedSurfaceAndDisplay(7, 9, 2, 2, 255, 255, 255, 128);
+    assert(rgb(0, 0) == pixels[3]);
     assert(rgb(7, 9) != pixels[0]);
     screen.drawRectOnPushedSurfaceAndDisplay(10, 9, 4, 1, 255, 255, 255, 128);
     assert(rgb(7, 9) == pixels[0] && rgb(10, 9) != 0xff0000);
     screen.finishRecorderScreenShot();
     assert(rgb(10, 9) == 0xff0000);
+    testClippedRecording(screen);
     screen.destroyTextureCache();
     SDL_DestroyRenderer(screen.renderer);
     screen.renderer = nullptr;
@@ -1200,6 +1264,7 @@ int main() {
     testUngrabbedMouseLook(input);
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);
+    testBrowserMouseEvents();
     testHiddenDesktopCapture(screen);
     testFreshPlaybackFrame(screen);
     testScreenshotRecovery(screen);

@@ -184,13 +184,19 @@ public:
 #ifdef __EMSCRIPTEN__
 	void drainStream() {
 		int available = SDL_GetAudioStreamAvailable(this->stream);
-		if (available > 0) {
-			this->streamBuffer.resize(available);
-			int bytes = SDL_GetAudioStreamData(this->stream, this->streamBuffer.data(), available);
-			int frames = bytes / (sizeof(float) * want.channels);
-			if (frames > 0 && bw_audio_queue(webDevice, streamBuffer.data(), frames) != frames) {
-				kwarn("AudioWorklet PCM queue rejected a write");
-			}
+		if (available <= 0) {
+			if (available < 0) kwarn_fmt("SDL_GetAudioStreamAvailable failed: %s", SDL_GetError());
+			return;
+		}
+		this->streamBuffer.resize(available);
+		int bytes = SDL_GetAudioStreamData(this->stream, this->streamBuffer.data(), available);
+		if (bytes <= 0) {
+			if (bytes < 0) kwarn_fmt("SDL_GetAudioStreamData failed: %s", SDL_GetError());
+			return;
+		}
+		int frames = bytes / ((int)sizeof(float) * want.channels);
+		if (frames > 0 && bw_audio_queue(webDevice, streamBuffer.data(), frames) != frames) {
+			kwarn("AudioWorklet PCM queue rejected a write");
 		}
 	}
 #endif

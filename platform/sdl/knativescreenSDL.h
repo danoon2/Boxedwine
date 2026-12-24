@@ -104,7 +104,7 @@ public:
 #ifdef BOXEDWINE_RECORDER
     void startRecorderScreenShot() override;
     void finishRecorderScreenShot() override;
-    void drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
+    void drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
 #endif
 
     bool partialScreenShot(const BString& filepath, U32 x, U32 y, U32 w, U32 h, U8* buffer, U32 bufferlen) override;

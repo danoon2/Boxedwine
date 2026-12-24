@@ -52,7 +52,7 @@ public:
 #ifdef BOXEDWINE_RECORDER
 	virtual void startRecorderScreenShot() = 0;
 	virtual void finishRecorderScreenShot() = 0;
-	virtual void drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) = 0;
+	virtual void drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) = 0;
 #endif
 
 	virtual bool partialScreenShot(const BString& filepath, U32 x, U32 y, U32 w, U32 h, U8* buffer, U32 bufferlen) = 0;

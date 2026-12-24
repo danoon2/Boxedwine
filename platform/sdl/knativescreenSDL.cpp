@@ -766,7 +766,7 @@ void KNativeScreenSDL::finishRecorderScreenShot() {
     BOXEDWINE_MUTEX_UNLOCK(drawingMutex);
 }
 
-void KNativeScreenSDL::drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) {
+void KNativeScreenSDL::drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) {
     if (screenCopyTexture) SDL_RenderTexture(renderer, screenCopyTexture, nullptr, nullptr);
 
     SDL_FRect rect = {(float)x, (float)y, (float)w, (float)h};

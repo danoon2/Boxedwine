@@ -1278,6 +1278,9 @@ static bool cdromMenuHotkeyDown;
 }
 
 bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
+#ifdef __EMSCRIPTEN__
+    if (handledByBrowserMouse(*e)) return true;
+#endif
     if (e->type == mouseConfinementEvent()) {
         updateMouseConfinement(sdlStatusBarInputWindow(SDL_GetKeyboardFocus()));
         return true;
@@ -1410,7 +1413,11 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
         const int ticks = sdlWheelTicks(e->wheel.y, wheelRemainder);
         if (ticks) {
             int x, y;
+#ifdef __EMSCRIPTEN__
+            getEmscriptenMousePosition(&x, &y);
+#else
             sdlMouseState(&x, &y);
+#endif
             if (!mouseWheel(ticks, x, y)) {
                 onMouseWheel(ticks);
             }
