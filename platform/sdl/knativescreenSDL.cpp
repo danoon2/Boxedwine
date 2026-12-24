@@ -601,8 +601,9 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
         }
 
         SDL_FRect dstrect;
-        dstrect.x = (float)(dstX * (int)input->scaleX / 100 + input->scaleXOffset);
-        dstrect.y = (float)(dstY * (int)input->scaleY / 100 + input->scaleYOffset);
+        // Keep partially offscreen origins signed until SDL converts to floats.
+        dstrect.x = (float)(dstX * (int)input->scaleX / 100 + (int)input->scaleXOffset);
+        dstrect.y = (float)(dstY * (int)input->scaleY / 100 + (int)input->scaleYOffset);
         dstrect.w = (float)(wnd->sdlTextureWidth * (int)input->scaleX / 100);
         dstrect.h = (float)(wnd->sdlTextureHeight * (int)input->scaleY / 100);
         SDL_RenderTexture(renderer, wnd->sdlTexture, nullptr, &dstrect);

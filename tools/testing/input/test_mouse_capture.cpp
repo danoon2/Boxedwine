@@ -124,10 +124,13 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     screen.clear();
     screen.putBitsOnWnd(900, (U8*)pixels, 32, 8, 7, 9, 2, 2, nullptr, true);
     screen.putBitsOnWnd(901, (U8*)rgb565, 16, 4, 10, 9, 4, 1, nullptr, true);
+    // Wine positions maximized window borders outside the desktop.
+    screen.putBitsOnWnd(902, (U8*)pixels, 32, 8, -1, -1, 2, 2, nullptr, true);
     screen.present();
     auto rgb = [&](int x, int y) {
         return ((const U32*)((const U8*)host->pixels + y * host->pitch))[x] & 0xffffff;
     };
+    assert(rgb(0, 0) == pixels[3]);
     assert(rgb(7, 9) == pixels[0] && rgb(8, 10) == pixels[3]);
     assert(rgb(10, 9) == 0xff0000 && rgb(11, 9) == 0x00ff00 && rgb(12, 9) == 0x0000ff);
 
