@@ -33,6 +33,7 @@
 
 #ifdef BOXEDWINE_MSVC
 #include <Windows.h>
+#include <SDL3/SDL_hints.h>
 #endif
 
 #if defined(BOXEDWINE_NATIVE_RUNTIME) && defined(__APPLE__)
@@ -108,15 +109,17 @@ int boxedmain(int argc, const char **argv) {
     }
     
 #ifdef BOXEDWINE_MSVC
-#ifdef BOXEDWINE_DISABLE_UI    
-    if (startupArgs.dpiAware) {
-        SetProcessDPIAware();
-    }
-#else
-    if (startupArgs.shouldStartUI() || startupArgs.dpiAware) {
-        SetProcessDPIAware();
-    }
+    bool dpiAware = startupArgs.dpiAware;
+#ifndef BOXEDWINE_DISABLE_UI
+    dpiAware = dpiAware || startupArgs.shouldStartUI();
 #endif
+    if (dpiAware) {
+        SetProcessDPIAware();
+    } else {
+        // SDL3 defaults to per-monitor awareness. Let Windows scale legacy
+        // games unless the user explicitly opted into native resolution.
+        SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "unaware");
+    }
 #endif
 
 #ifdef _DEBUG

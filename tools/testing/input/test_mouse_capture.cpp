@@ -130,6 +130,17 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     };
     assert(rgb(7, 9) == pixels[0] && rgb(8, 10) == pixels[3]);
     assert(rgb(10, 9) == 0xff0000 && rgb(11, 9) == 0x00ff00 && rgb(12, 9) == 0x0000ff);
+
+    // Moving the recorder selection must restore the previous rectangle,
+    // even when the saved frame has zero alpha in the guest image.
+    screen.startRecorderScreenShot();
+    assert(screen.screenCopyTexture);
+    screen.drawRectOnPushedSurfaceAndDisplay(7, 9, 2, 2, 255, 255, 255, 128);
+    assert(rgb(7, 9) != pixels[0]);
+    screen.drawRectOnPushedSurfaceAndDisplay(10, 9, 4, 1, 255, 255, 255, 128);
+    assert(rgb(7, 9) == pixels[0] && rgb(10, 9) != 0xff0000);
+    screen.finishRecorderScreenShot();
+    assert(rgb(10, 9) == 0xff0000);
     screen.destroyTextureCache();
     SDL_DestroyRenderer(screen.renderer);
     screen.renderer = nullptr;

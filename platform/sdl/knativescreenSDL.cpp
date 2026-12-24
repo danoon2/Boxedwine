@@ -749,6 +749,9 @@ void KNativeScreenSDL::startRecorderScreenShot() {
     BOXEDWINE_MUTEX_LOCK(drawingMutex);
     if (SDL_Surface* src = SDL_RenderReadPixels(renderer, nullptr)) {
         screenCopyTexture = SDL_CreateTextureFromSurface(renderer, src);
+        // The saved GDI frame can contain zero alpha. Replace the entire
+        // previous selection before drawing the next translucent rectangle.
+        if (screenCopyTexture) SDL_SetTextureBlendMode(screenCopyTexture, SDL_BLENDMODE_NONE);
         SDL_DestroySurface(src);
     }
 }
