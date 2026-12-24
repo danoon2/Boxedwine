@@ -47,6 +47,8 @@ public:
     void closeWindow(U32 nativeId) override;
     bool warpMouse(S32 x, S32 y) override;
     void restoreInput();
+    void restoreQuitHint();
+    bool restoreAutoQuit = false;
     U32 savedWidth = 0, savedHeight = 0, savedScaleX = 0, savedScaleY = 0, savedOffsetX = 0, savedOffsetY = 0;
     std::weak_ptr<XWindow> inputWindow;
     struct NativeWindow {
@@ -60,7 +62,17 @@ public:
 };
 
 KVulkdanSDLImpl::~KVulkdanSDLImpl() {
-    screen->input->runOnUiThread([this]() { surfaces.clear(); });
+    screen->input->runOnUiThread([this]() {
+        surfaces.clear();
+        restoreQuitHint();
+    });
+}
+
+void KVulkdanSDLImpl::restoreQuitHint() {
+    if (restoreAutoQuit) {
+        SDL_ResetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE);
+        restoreAutoQuit = false;
+    }
 }
 
 void KVulkdanSDLImpl::resizeWindow(const XWindowPtr& wnd) {
@@ -105,7 +117,6 @@ void KVulkdanSDLImpl::focusWindow(U32 nativeId) {
 }
 
 void KVulkdanSDLImpl::closeWindow(U32 nativeId) {
-    // SDL does not emit SDL_EVENT_QUIT while the hidden software window still exists.
     for (const auto& entry : surfaces) if (SDL_GetWindowID(entry.second->window) == nativeId) {
         auto server = XServer::getServer(true);
         auto guest = entry.second->guest.lock();
@@ -151,7 +162,10 @@ void KVulkdanSDLImpl::destroyVulkanSurface(U64 surface) {
         if (window.use_count() == 1 && XServer::getServer(true))
             XServer::getServer()->clearFakeFullScreenWindow(window->guest.lock());
         window.reset();
-        if (surfaces.empty()) screen->showWindow(true);
+        if (surfaces.empty()) {
+            restoreQuitHint();
+            screen->showWindow(true);
+        }
     });
 }
 
@@ -187,6 +201,12 @@ U64 KVulkdanSDLImpl::createVulkanSurface(const XWindowPtr& wnd, void* instance) 
             kwarn_fmt("Failed to create Vulkan surface: %s", SDL_GetError());
             result = 0;
             return;
+        }
+        // SDL3 ignores the hidden software window when counting visible
+        // windows. A synthetic QUIT after CLOSE_REQUESTED would kill the
+        // process before it could answer WM_DELETE_WINDOW.
+        if (surfaces.empty() && SDL_GetHintBoolean(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, true)) {
+            restoreAutoQuit = SDL_SetHintWithPriority(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0", SDL_HINT_OVERRIDE);
         }
         surfaces[(U64)result] = window;
         screen->showWindow(false);

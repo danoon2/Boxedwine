@@ -920,8 +920,10 @@ void KNativeInputSDL::updateRelativeMouseMode() {
 #ifndef __EMSCRIPTEN__
     // Browser pointer lock is controlled by a user gesture, not X11 grabs.
     XServer* server = XServer::getServer(true);
-    SDL_Window* target = sdlStatusBarInputWindow(SDL_GetKeyboardFocus());
-    bool wanted = !mouseCaptureReleased && server && server->wantsRelativeMouse() && target;
+    // An embedded guest receives the events, but SDL activates relative mode
+    // only on the window with keyboard focus (the outer host on Windows).
+    SDL_Window* target = SDL_GetKeyboardFocus();
+    bool wanted = !mouseCaptureReleased && server && server->wantsRelativeMouse() && sdlStatusBarInputWindow(target);
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) wanted = false;
 #endif

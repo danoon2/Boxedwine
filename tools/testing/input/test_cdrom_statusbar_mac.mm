@@ -73,6 +73,7 @@ void testCocoaFullscreenButton(SDL_Window* guest, SDL_Window* host) {
 
 void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) {
     bool sawQuit = false;
+    bool sawGuestClose = false;
     auto pump = [&]() {
         Uint32 until = SDL_GetTicks() + 100;
         do {
@@ -84,7 +85,8 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
                     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) fprintf(stderr, "button %u %u %.0f,%.0f\n", event.type, event.button.windowID, event.button.x, event.button.y);
                     if ((event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) fprintf(stderr, "window %u %u\n", event.window.windowID, event.type);
                 }
-                sdlStatusBarEvent(event);
+                if (!sdlStatusBarEvent(event) && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+                        event.window.windowID == SDL_GetWindowID(guest)) sawGuestClose = true;
             }
             sdlStatusBarTick();
             SDL_Delay(5);
@@ -138,7 +140,11 @@ void testCocoaStatusBar(SDL_Window* guest, SDL_Window* host, SDL_Window* popup) 
     assert(!parent.isMiniaturized && child.isVisible);
     [NSApp sendAction:close.action to:close.target from:close];
     pump();
-    assert(sawQuit);
+    if (SDL_GetWindowFlags(guest) & SDL_WINDOW_VULKAN) {
+        assert(sawGuestClose && !sawQuit);
+    } else {
+        assert(sawQuit && !sawGuestClose);
+    }
     click(host, 100, 495); assert(visible());
     puts("Cocoa popup input, hierarchy, focus, movement, and standard Close/Minimize checks passed");
 }

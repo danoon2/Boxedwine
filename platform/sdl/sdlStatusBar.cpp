@@ -1178,13 +1178,20 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
             return true;
         }
     }
-    if (!sdlStatusBarOwns(target)) {
-        // Alt+F4 can target the focused child. SDL no longer synthesizes QUIT
-        // automatically because the host and popup are additional windows.
-        if (target == owner() && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            SDL_Event quit = {}; quit.type = SDL_EVENT_QUIT; SDL_PushEvent(&quit);
-            return true;
+    if (target && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && (target == owner() || target == bar.window)) {
+        // Alt+F4 can target either half of an embedded window. Vulkan guests
+        // must get a chance to handle the close request or cancel it.
+        SDL_Window* guest = owner();
+        if (guest && (SDL_GetWindowFlags(guest) & SDL_WINDOW_VULKAN)) {
+            event.window.windowID = SDL_GetWindowID(guest);
+            return false;
         }
+        SDL_Event quit = {};
+        quit.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&quit);
+        return true;
+    }
+    if (!sdlStatusBarOwns(target)) {
         if (target == owner() && (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)) dirty = true;
         if (target == owner() && event.type == SDL_EVENT_WINDOW_RESIZED && runtimeFullscreen >= 0) {
             // X11, Wayland and Cocoa may apply a fullscreen size after the
@@ -1220,9 +1227,6 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
         if (event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) dirty = true;
         if (target == menu.window && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) closeMenu(false);
         if (target == bar.window && event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !opened) focusGuest();
-        if (target == bar.window && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            SDL_Event quit = {}; quit.type = SDL_EVENT_QUIT; SDL_PushEvent(&quit);
-        }
     } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) && event.button.button == SDL_BUTTON_LEFT) {
         int width, height;
         SDL_GetWindowSize(target, &width, &height);
