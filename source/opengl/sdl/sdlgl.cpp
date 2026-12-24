@@ -105,6 +105,18 @@ static SDL_GLContext toSDLGLContext(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context) {
     return (SDL_GLContext)(uintptr_t)context;
 }
 
+// Emscripten's GL.deleteContext removes every input handler from the
+// associated canvas. Detach only the retiring record before letting the SDK
+// release its handle. Keep canvas resize operations pointed at a live record.
+EM_JS(void, boxedwineDetachMainCanvasContext, (int handle, int replacement), {
+    var record = GL.contexts[handle];
+    var canvas = record.GLctx.canvas;
+    if (canvas.GLctxObject === record) {
+        canvas.GLctxObject = replacement ? GL.contexts[replacement] : undefined;
+    }
+    record.GLctx = { canvas: {} };
+});
+
 EM_JS(bool, boxedwineNeedsInitialVertexArrayReset, (), {
     var gl = GL.currentContext && GL.currentContext.GLctx;
     if (!gl) {
@@ -593,20 +605,16 @@ KOpenGLSdl::~KOpenGLSdl() {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(contextMutex);
 #ifdef __EMSCRIPTEN__
         std::unordered_set<SDL_GLContext> deletedContexts;
-        if (mainCanvasContext) {
-            BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_destroy_context(toWebGLContext(mainCanvasContext)));
-            mainCanvasContext = nullptr;
-        }
 #endif
         for (auto& context : contextsById) {
 #ifdef __APPLE__
             macOpenGLDestroyContext(context.value->context);
 #elif defined(__EMSCRIPTEN__)
-            // Only SDL-created contexts belong to SDL. The main WebGL context
-            // was released above. Worker canvases and their WebGL handles
-            // belong to the workers and cannot be deleted from the UI thread.
-            if (!context.value->webglContext && context.value->context &&
-                    deletedContexts.insert(context.value->context).second) {
+            // Worker canvases and their handles belong to the workers.
+            if (context.value->threadCanvas || !context.value->context) continue;
+            if (context.value->webglContext) {
+                BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_destroy_context(toWebGLContext(context.value->context)));
+            } else if (deletedContexts.insert(context.value->context).second) {
                 BOXEDWINE_PROFILE_WEBGL_BINDING(SDL_GL_DestroyContext(context.value->context));
             }
 #else
@@ -838,18 +846,28 @@ void KOpenGLSdl::glDestroyContext(KThread* thread, U32 contextId) {
         if (thread && thread->currentContext == contextId) {
             BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_make_context_current(0));
         }
-        if (!context->sharedThreadCanvas) {
+        if (!context->threadCanvas) {
+            EMSCRIPTEN_WEBGL_CONTEXT_HANDLE replacement = 0;
+            for (auto& entry : contextsById) {
+                if (entry.value != context && entry.value->webglContext && !entry.value->threadCanvas) {
+                    replacement = toWebGLContext(entry.value->context);
+                    break;
+                }
+            }
+            auto handle = toWebGLContext(context->context);
+            KNativeSystem::getCurrentInput()->runOnUiThread([handle, replacement]() {
+                boxedwineDetachMainCanvasContext(handle, replacement);
+                BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_destroy_context(handle));
+            });
+        } else if (!context->sharedThreadCanvas) {
             BOXEDWINE_PROFILE_WEBGL_BINDING(emscripten_webgl_destroy_context(toWebGLContext(context->context)));
         }
         if (context->threadCanvas && !context->sharedThreadCanvas && context->canvasSelector.length()) {
             boxedwineUnregisterThreadWebGLCanvas(context->canvasSelector.c_str());
         }
     }
-    /* SDL's Emscripten backend, and our shared worker canvas path, may hand
-     * multiple Wine GL context records the same underlying WebGL context.
-     * Deleting one temporary Wine context can destroy the browser context
-     * currently used by a later WineD3D caps context. Only destroy direct
-     * WebGL contexts that own a private worker canvas. */
+    // SDL's EGL shim and shared worker canvases can still alias handles.
+    // Do not destroy those when a temporary WineD3D probe exits.
 #else
     if (context) {
 #ifdef __APPLE__
@@ -1602,15 +1620,10 @@ bool KOpenGLSdl::glMakeCurrent(KThread* thread, const std::shared_ptr<XDrawable>
             }
             if (!context->context) {
                 KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
-                    // Deleting a WebGL context unregisters the canvas's input
-                    // handlers. Keep #canvas and its WebGL2 context alive across
-                    // guest probes, including when no guest context is bound.
-                    if (!mainCanvasContext) {
-                        mainCanvasContext = toSDLGLContext(createWebGLContext(window->major, window->minor));
-                    }
-                    context->context = mainCanvasContext;
+                    // The browser shares the canvas and WebGL object. Each guest
+                    // needs its own Emscripten handle for FULL_ES3 client arrays.
+                    context->context = toSDLGLContext(createWebGLContext(window->major, window->minor));
                     });
-                context->sharedThreadCanvas = context->context != nullptr;
                 context->webglContext = context->context != nullptr;
             }
             if (!context->context) {

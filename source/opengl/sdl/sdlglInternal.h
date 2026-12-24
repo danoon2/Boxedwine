@@ -96,7 +96,6 @@ public:
     // GDI presentation runs on the UI thread. Query this without taking the
     // context lock, which a guest thread may hold while awaiting a UI callback.
     static std::atomic<bool> hasContexts;
-    SDL_GLContext mainCanvasContext = nullptr;
 #endif
 
     static BOXEDWINE_MUTEX windowMutex;
