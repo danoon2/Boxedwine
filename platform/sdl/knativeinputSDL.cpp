@@ -626,9 +626,12 @@ bool KNativeInputSDL::mouseWheel(int amount, int x, int y) {
 
     XServer* server = XServer::getServer(true);
     if (server) {
-        U32 btn = amount > 0 ? 4 : 5;
-        server->mouseButton(btn, x, y, true, &host);
-        server->mouseButton(btn, x, y, false, &host);
+        const U32 btn = amount > 0 ? 4 : 5;
+        while (amount != 0) {
+            server->mouseButton(btn, x, y, true, &host);
+            server->mouseButton(btn, x, y, false, &host);
+            amount += amount > 0 ? -1 : 1;
+        }
         return true;
     }
     return false;
@@ -1402,11 +1405,13 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
             onMouseButtonUp(button);
         }
     } else if (e->type == SDL_EVENT_MOUSE_WHEEL) {
-        // Handle up/down mouse wheel movements
-        int x, y;
-        sdlMouseState(&x, &y);
-        if (!mouseWheel((int)(e->wheel.y * 80), x, y)) {
-            onMouseWheel((int)e->wheel.y);
+        const int ticks = sdlWheelTicks(e->wheel.y, wheelRemainder);
+        if (ticks) {
+            int x, y;
+            sdlMouseState(&x, &y);
+            if (!mouseWheel(ticks, x, y)) {
+                onMouseWheel(ticks);
+            }
         }
     } else if (e->type == SDL_EVENT_KEY_DOWN) {
         if (!BOXEDWINE_RECORDER_HANDLE_KEY_DOWN(e->key.scancode, e->key.key == SDLK_F11)) {

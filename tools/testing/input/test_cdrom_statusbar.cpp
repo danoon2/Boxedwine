@@ -967,6 +967,24 @@ int main(int argc, char** argv) {
         assert(mouseButton(host, SDL_EVENT_MOUSE_BUTTON_UP, 500, 495));
         assert(!popupVisible());
         openFromBar();
+        // Two half-ticks should scroll by one row. Remove the top visible
+        // entry to verify the actual selection, not just event consumption.
+        std::vector<BString> discs;
+        for (int i = 0; i < 10; ++i) discs.push_back(root + "/disc" + BString::valueOf(i) + ".iso");
+        cdromInit(discs, B("/mnt/cdrom"), B(""));
+        SDL_Delay(110); sdlStatusBarTick();
+        SDL_Event wheel = {};
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        wheel.wheel.windowID = SDL_GetWindowID(popup);
+        wheel.wheel.y = -0.5f;
+        assert(sdlStatusBarEvent(wheel));
+        assert(sdlStatusBarEvent(wheel));
+        assert(mouseButton(popup, SDL_EVENT_MOUSE_BUTTON_DOWN, 420, 52));
+        assert(mouseButton(popup, SDL_EVENT_MOUSE_BUTTON_UP, 420, 52));
+        discs.erase(discs.begin() + 1);
+        assert(cdromGetState().discs == discs);
+        wheel.wheel.y = 1.0f;
+        assert(sdlStatusBarEvent(wheel));
         // Removal is available immediately, keeps the menu open, and requires
         // pressing and releasing the same control, not just the same row.
         const BString unused = root + "/unused.iso";

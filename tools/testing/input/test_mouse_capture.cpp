@@ -117,6 +117,19 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
         assert((result[(9 + y) * frame.width + 7 + x] & 0xffffff) == pixels[y * 2 + x]);
     }
+    // Check the actual SDL destination, not just the recorder's source buffer.
+    // RGB565 conversion and guest XRGB both leave the high byte zero.
+    KSystem::videoOption = VIDEO_NORMAL;
+    U16 rgb565[] = {0xf800, 0x07e0, 0x001f, 0xffff};
+    screen.clear();
+    screen.putBitsOnWnd(900, (U8*)pixels, 32, 8, 7, 9, 2, 2, nullptr, true);
+    screen.putBitsOnWnd(901, (U8*)rgb565, 16, 4, 10, 9, 4, 1, nullptr, true);
+    screen.present();
+    auto rgb = [&](int x, int y) {
+        return ((const U32*)((const U8*)host->pixels + y * host->pitch))[x] & 0xffffff;
+    };
+    assert(rgb(7, 9) == pixels[0] && rgb(8, 10) == pixels[3]);
+    assert(rgb(10, 9) == 0xff0000 && rgb(11, 9) == 0x00ff00 && rgb(12, 9) == 0x0000ff);
     screen.destroyTextureCache();
     SDL_DestroyRenderer(screen.renderer);
     screen.renderer = nullptr;
@@ -145,6 +158,29 @@ static void testMouseLookScaling(KNativeInputSDL& input) {
     server->setFakeFullScreenWindow(game);
     server->setMouseFocused(true);
     server->setMouseCursorVisible(false);
+    auto wheel = [&](float dy, int ticks) {
+        SDL_Event event = {};
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.windowID = 3;
+        event.wheel.x = 1.0f; // Horizontal motion alone must never click button 5.
+        event.wheel.y = dy;
+        display->eventQueue.clear();
+        assert(input.handlSdlEvent(&event));
+        assert(display->eventQueue.size() == 2u * std::abs(ticks));
+        bool press = true;
+        for (const auto& click : display->eventQueue) {
+            assert(click.type == (press ? ButtonPress : ButtonRelease));
+            assert(click.xbutton.button == (ticks > 0 ? 4 : 5));
+            press = !press;
+        }
+    };
+    wheel(0, 0);
+    wheel(0.25f, 0);
+    wheel(0.75f, 1);
+    wheel(-0.5f, 0);
+    wheel(-1.75f, -2);
+    wheel(0.25f, 0);
+    wheel(2.0f, 2);
     const U32 sensitivity = KSystem::relativeMouseSensitivity;
     const bool forceRelative = KSystem::forceRelativeMouse;
     for (int mode = 0; mode < 5; ++mode) {

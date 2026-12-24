@@ -83,6 +83,7 @@ private:
 	void updateRelativeMouseMode();
 	U32 relativeMouseWindowId = 0;
     SDL_FPoint relativeRemainder = {};
+    float wheelRemainder = 0;
 #ifdef __EMSCRIPTEN__
     std::atomic<U32> emscriptenMouseButtons{0};
     std::atomic<U64> emscriptenMousePosition{~(U64)0};

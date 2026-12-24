@@ -23,6 +23,14 @@ inline int sdlSwapInterval() {
     return interval;
 }
 
+// Keep partial ticks separate for the guest and the disc menu. SDL's
+// integer_y is shared across targets and unavailable before SDL 3.2.12.
+inline int sdlWheelTicks(float delta, float& remainder) {
+    float ticks;
+    remainder = SDL_modff(remainder + delta, &ticks);
+    return static_cast<int>(ticks);
+}
+
 inline SDL_MouseButtonFlags sdlMouseState(int* x, int* y) {
     float fx, fy;
     SDL_MouseButtonFlags buttons = SDL_GetMouseState(&fx, &fy);

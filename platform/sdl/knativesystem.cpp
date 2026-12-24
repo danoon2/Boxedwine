@@ -239,10 +239,10 @@ void KNativeSystem::showWindow(const XWindowPtr & wnd, bool bShow) {
             return;
         }
 #if !defined(BOXEDWINE_MULTI_THREADED)
-        // WineD3D can map the non-GL parent window after the GL drawable is
-        // active. In the single-threaded build that software window shares the
-        // browser canvas stack, so showing it can cover the real GL frame.
-        if (gl && gl->isActive() && !screen->isVisible() && wnd) {
+        // WineD3D may map the non-GL parent after the first GL swap. Both
+        // presenters now share a visible SDL window, so use the drawable's
+        // state to protect the frame until GL releases it.
+        if (wnd && gl && gl->isActive()) {
             return;
         }
 #endif

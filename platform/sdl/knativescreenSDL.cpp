@@ -485,8 +485,13 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
     if (!wnd->sdlTexture) {
         if (KSystem::videoOption != VIDEO_NO_WINDOW && !skipRenderer && ensureRenderer()) {
             wnd->sdlTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
-            if (wnd->sdlTexture) SDL_SetTextureScaleMode(wnd->sdlTexture,
-                scaleQuality == "0" || scaleQuality == "nearest" || !scaleQuality.length() ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            if (wnd->sdlTexture) {
+                // GDI pixels are opaque. The high byte is padding, including
+                // after RGB565 conversion, not an SDL alpha channel.
+                SDL_SetTextureBlendMode(wnd->sdlTexture, SDL_BLENDMODE_NONE);
+                SDL_SetTextureScaleMode(wnd->sdlTexture,
+                    scaleQuality == "0" || scaleQuality == "nearest" || !scaleQuality.length() ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            }
             wnd->sdlTextureDirty = true;
         }
         wnd->sdlTextureHeight = height;

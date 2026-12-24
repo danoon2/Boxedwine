@@ -82,6 +82,7 @@ bool pressedMenuRemove = false;
 U32 dismissedButtons = 0;
 bool enabled = false;
 int hover = -1, firstDisc = 0;
+float menuWheelRemainder = 0;
 int guestHeight = 0;
 bool embedded = false;
 bool wayland = false, waylandBarShown = false;
@@ -1040,6 +1041,7 @@ void sdlStatusBarOpen() {
     macStatusBarSetOwner(menu.window, embedded ? bar.window : owner());
 #endif
     firstDisc = std::max(0, state.index - maxDiscs + 1);
+    menuWheelRemainder = 0;
     opened = true;
     hover = 0;
     positionSurfaces();
@@ -1247,8 +1249,11 @@ bool sdlStatusBarEvent(SDL_Event& event, bool* releaseCapture) {
         hover = (int)(event.motion.y - 4) / rowHeight;
         dirty = true;
     } else if (event.type == SDL_EVENT_MOUSE_WHEEL && target == menu.window) {
-        firstDisc = std::max(0, std::min(firstDisc - (int)event.wheel.y, std::max(0, (int)state.discs.size() - maxDiscs)));
-        dirty = true;
+        const int ticks = sdlWheelTicks(event.wheel.y, menuWheelRemainder);
+        if (ticks) {
+            firstDisc = std::clamp(firstDisc - ticks, 0, std::max(0, (int)state.discs.size() - maxDiscs));
+            dirty = true;
+        }
     } else if (event.type == SDL_EVENT_KEY_DOWN) {
         if (event.key.key == SDLK_ESCAPE) closeMenu(true);
         else if (event.key.key == SDLK_DOWN) {
