@@ -1,7 +1,7 @@
 // dear imgui: Platform Binding for SDL3
 // This needs to be used along with a Renderer (e.g. DirectX11, OpenGL3, Vulkan..)
 // (Info: SDL3 is a cross-platform general purpose library for handling windows, inputs, graphics context creation, etc.)
-// (Requires: SDL 2.0. Prefer SDL 2.0.4+ for full feature support.)
+// Requires SDL 3.2 or newer.
 
 // Implemented features:
 //  [X] Platform: Mouse cursor shape and visibility. Disable with 'io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange'.
@@ -56,6 +56,7 @@
 
 // Data
 static SDL_Window*  g_Window = NULL;
+static SDL_Gamepad* g_Gamepad = NULL;
 static Uint64       g_Time = 0;
 static bool         g_MousePressed[3] = { false, false, false };
 static SDL_Cursor*  g_MouseCursors[ImGuiMouseCursor_COUNT] = {};
@@ -213,8 +214,17 @@ bool ImGui_ImplSDL3_InitForMetal(SDL_Window* window)
     return ImGui_ImplSDL3_Init(window);
 }
 
+static void ImGui_ImplSDL3_CloseGamepad()
+{
+    if (g_Gamepad)
+        SDL_CloseGamepad(g_Gamepad);
+    g_Gamepad = NULL;
+    ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+}
+
 void ImGui_ImplSDL3_Shutdown()
 {
+    ImGui_ImplSDL3_CloseGamepad();
     g_Window = NULL;
 
     // Destroy last known clipboard data
@@ -297,24 +307,27 @@ static void ImGui_ImplSDL3_UpdateGamepads()
 {
     ImGuiIO& io = ImGui::GetIO();
     memset(io.NavInputs, 0, sizeof(io.NavInputs));
-    if ((io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) == 0)
+    const bool enabled = (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) != 0;
+    if (g_Gamepad && (!enabled || !SDL_GamepadConnected(g_Gamepad)))
+        ImGui_ImplSDL3_CloseGamepad();
+    if (!enabled)
         return;
 
-    // Get gamepad
-    int count = 0;
-    SDL_JoystickID* gamepads = SDL_GetGamepads(&count);
-    SDL_Gamepad* game_controller = count ? SDL_OpenGamepad(gamepads[0]) : nullptr;
-    SDL_free(gamepads);
-    if (!game_controller)
+    if (!g_Gamepad && SDL_HasGamepad())
     {
-        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
-        return;
+        int count = 0;
+        SDL_JoystickID* gamepads = SDL_GetGamepads(&count);
+        if (gamepads && count > 0)
+            g_Gamepad = SDL_OpenGamepad(gamepads[0]);
+        SDL_free(gamepads);
     }
+    if (!g_Gamepad)
+        return;
 
     // Update gamepad inputs
-    #define MAP_BUTTON(NAV_NO, BUTTON_NO)       { io.NavInputs[NAV_NO] = (SDL_GetGamepadButton(game_controller, BUTTON_NO) != 0) ? 1.0f : 0.0f; }
-    #define MAP_ANALOG(NAV_NO, AXIS_NO, V0, V1) { float vn = (float)(SDL_GetGamepadAxis(game_controller, AXIS_NO) - V0) / (float)(V1 - V0); if (vn > 1.0f) vn = 1.0f; if (vn > 0.0f && io.NavInputs[NAV_NO] < vn) io.NavInputs[NAV_NO] = vn; }
-    const int thumb_dead_zone = 8000;           // SDL_gamecontroller.h suggests using this value.
+    #define MAP_BUTTON(NAV_NO, BUTTON_NO)       { io.NavInputs[NAV_NO] = (SDL_GetGamepadButton(g_Gamepad, BUTTON_NO) != 0) ? 1.0f : 0.0f; }
+    #define MAP_ANALOG(NAV_NO, AXIS_NO, V0, V1) { float vn = (float)(SDL_GetGamepadAxis(g_Gamepad, AXIS_NO) - V0) / (float)(V1 - V0); if (vn > 1.0f) vn = 1.0f; if (vn > 0.0f && io.NavInputs[NAV_NO] < vn) io.NavInputs[NAV_NO] = vn; }
+    const int thumb_dead_zone = 8000;
     MAP_BUTTON(ImGuiNavInput_Activate,      SDL_GAMEPAD_BUTTON_SOUTH);               // Cross / A
     MAP_BUTTON(ImGuiNavInput_Cancel,        SDL_GAMEPAD_BUTTON_EAST);               // Circle / B
     MAP_BUTTON(ImGuiNavInput_Menu,          SDL_GAMEPAD_BUTTON_WEST);               // Square / X
@@ -335,7 +348,6 @@ static void ImGui_ImplSDL3_UpdateGamepads()
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     #undef MAP_BUTTON
     #undef MAP_ANALOG
-    SDL_CloseGamepad(game_controller);
 }
 
 void ImGui_ImplSDL3_NewFrame(SDL_Window* window)

@@ -573,7 +573,7 @@ void KNativeInputSDL::setMouseConfinement(bool confined) {
         // Do not wait for SDL while the guest may hold X server locks.
         SDL_Event event = {};
         event.type = mouseConfinementEvent();
-        if (SDL_PushEvent(&event) != 1) {
+        if (!SDL_PushEvent(&event)) {
             klog_fmt("Failed to queue mouse confinement: %s", SDL_GetError());
         }
     }

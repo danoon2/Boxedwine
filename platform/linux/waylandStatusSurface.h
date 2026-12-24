@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <SDL3/SDL.h>
-#include <SDL3/SDL.h>
 #include <memory>
 
 // SDL windows created hidden have no shell role. Keep them hidden to retain

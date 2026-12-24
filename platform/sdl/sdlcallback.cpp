@@ -82,7 +82,7 @@ U32 sdlDispatch(std::function<U32()> p) {
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(callback->cond);
         callback->completed = false;
-        if (SDL_PushEvent(&event) != 1) {
+        if (!SDL_PushEvent(&event)) {
             callback->pfn = nullptr;
             freeSdlCallback(callback);
             kpanic("Failed to queue SDL callback");
