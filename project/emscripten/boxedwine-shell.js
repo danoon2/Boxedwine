@@ -2224,7 +2224,8 @@
               Atomics.store(presentState, 0, 0);
             }
           }
-          return function(width, height, buffer, presentState) {
+          // The RGBA frame starts at offset in buffer.
+          return function(width, height, buffer, presentState, offset) {
             if (!canvas) {
               canvas = document.getElementById('boxedwine-webgl-canvas-0');
             }
@@ -2247,7 +2248,7 @@
               context = canvas.getContext("2d");
             }
             if (context) {
-              context.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
+              context.putImageData(new ImageData(new Uint8ClampedArray(buffer, offset || 0, width * height * 4), width, height), 0, 0);
             }
             finishPresent(presentState);
           };

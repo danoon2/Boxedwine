@@ -53,50 +53,60 @@
 EM_JS_DEPS(boxedwine_present_software_frame_deps, "$bwCallHandlerCmd");
 #endif
 
-EM_JS(void, boxedwinePresentSoftwareFrame, (const U32* pixels, int width, int height), {
-    var presentState = null;
-    if (typeof SharedArrayBuffer !== 'undefined' && typeof Atomics !== 'undefined') {
-        if (!Module.__boxedwineSoftwarePresentState) {
-            Module.__boxedwineSoftwarePresentState = new Int32Array(new SharedArrayBuffer(4));
-        }
-        presentState = Module.__boxedwineSoftwarePresentState;
-        if (Atomics.compareExchange(presentState, 0, 0, 1) !== 0) {
-            return;
-        }
-    }
-    var count = width * height;
-    var rgba;
+// Sends a frame of canvas (RGBA) pixels to the page. Returns 0 without sending it if the
+// page has not drawn the previous one yet.
+EM_JS(int, boxedwinePresentSoftwareFrame, (const U32* pixels, int width, int height), {
     if (typeof document !== 'undefined') {
-        // The frame is drawn before this returns, so one buffer serves every frame. A new
+        // The page draws the frame before this returns, so it reads it in place. A new
         // frame sized buffer each time stalls the browser for a full garbage collection
         // every second or so, long enough to break up audio.
-        rgba = Module.__boxedwineSoftwareFrame;
-        if (!rgba || rgba.length !== count * 4) {
-            rgba = Module.__boxedwineSoftwareFrame = new Uint8ClampedArray(count * 4);
-        }
-    } else {
-        rgba = new Uint8ClampedArray(count * 4); // transferred to the main thread
+        Module.boxedwinePresentSoftwareFrame(width, height, HEAPU8.buffer, null, pixels);
+        return 1;
     }
-    var source = pixels >>> 2;
-    // Refresh the heap view once per frame, avoiding a memory-growth check per pixel.
-    var softwareHeap = HEAPU32;
-    for (var i = 0, j = 0; i < count; ++i, j += 4) {
-        var pixel = softwareHeap[source + i];
-        rgba[j] = (pixel >> 16) & 0xff;
-        rgba[j + 1] = (pixel >> 8) & 0xff;
-        rgba[j + 2] = pixel & 0xff;
-        rgba[j + 3] = 0xff;
+    var presentState = Module.__boxedwineSoftwarePresentState;
+    if (!presentState) {
+        presentState = Module.__boxedwineSoftwarePresentState = new Int32Array(new SharedArrayBuffer(4));
     }
-    if (typeof document !== 'undefined') {
-        Module.boxedwinePresentSoftwareFrame(width, height, rgba.buffer, presentState);
-    } else {
-        postMessage({
-            cmd: bwCallHandlerCmd,
-            handler: 'boxedwinePresentSoftwareFrame',
-            args: [width, height, rgba.buffer, presentState]
-        }, [rgba.buffer]);
+    if (Atomics.compareExchange(presentState, 0, 0, 1) !== 0) {
+        return 0;
     }
+    var frame = HEAPU8.slice(pixels, pixels + width * height * 4).buffer; // transferred to the main thread
+    postMessage({
+        cmd: bwCallHandlerCmd,
+        handler: 'boxedwinePresentSoftwareFrame',
+        args: [width, height, frame, presentState, 0]
+    }, [frame]);
+    return 1;
 });
+
+// Canvas pixels are R, G, B, A bytes; guest pixels are 0x00RRGGBB.
+static inline U32 toCanvasPixel(U32 pixel) {
+    return 0xff000000 | ((pixel & 0xff) << 16) | (pixel & 0xff00) | ((pixel >> 16) & 0xff);
+}
+
+// These loops are simple enough for the compiler to vectorize in SIMD builds.
+static void convertRow32(U32* __restrict dst, const U32* __restrict src, U32 count) {
+    for (U32 i = 0; i < count; i++) {
+        dst[i] = toCanvasPixel(src[i]);
+    }
+}
+
+static void convertRow16(U32* __restrict dst, const U16* __restrict src, U32 count) {
+    for (U32 i = 0; i < count; i++) {
+        U32 pixel = src[i];
+        // Exactly c * 255 / 31 for red and blue and c * 255 / 63 for green.
+        U32 r = ((pixel >> 11) * 1053) >> 7;
+        U32 g = (((pixel >> 5) & 0x3f) * 259 + 3) >> 6;
+        U32 b = ((pixel & 0x1f) * 1053) >> 7;
+        dst[i] = 0xff000000 | (b << 16) | (g << 8) | r;
+    }
+}
+
+static void convertRow8(U32* __restrict dst, const U8* __restrict src, U32 count, const U32* __restrict colors) {
+    for (U32 i = 0; i < count; i++) {
+        dst[i] = colors[src[i]];
+    }
+}
 #endif
 
 #if defined(__EMSCRIPTEN__)
@@ -421,26 +431,72 @@ void KNativeScreenSDL::clear() {
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
     const bool skipRenderer = skipHiddenRenderer(visible, showOnDraw);
     if (!renderer && !emscriptenSoftwareDisabled && useEmscriptenSoftwareRenderer(skipRenderer)) {
-        U32 size = screenWidth() * screenHeight() * 4;
-        if (emscriptenSoftwareBufferSize < size) {
+        // The guest can change the screen size from another thread, so the whole frame
+        // uses the size read here.
+        emscriptenSoftwareWidth = screenWidth();
+        emscriptenSoftwareHeight = screenHeight();
+        U32 count = emscriptenSoftwareWidth * emscriptenSoftwareHeight;
+        if (emscriptenSoftwareBufferCount < count) {
             delete[] emscriptenSoftwareBuffer;
-            emscriptenSoftwareBuffer = new U8[size];
-            emscriptenSoftwareBufferSize = size;
+            emscriptenSoftwareBuffer = new U32[count];
+            emscriptenSoftwareBufferCount = count;
         }
-        U32* pixels = (U32*)emscriptenSoftwareBuffer;
-        U32 count = screenWidth() * screenHeight();
-        for (U32 i = 0; i < count; ++i) {
-            pixels[i] = (58 << 16) | (110 << 8) | 165;
-        }
+        std::fill_n(emscriptenSoftwareBuffer, count, toCanvasPixel((58 << 16) | (110 << 8) | 165));
         emscriptenSoftwareDirty = true;
     }
 #endif
 }
 
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
+// Converts the visible part of the window straight into the canvas frame. This costs
+// about as much as copying cached pixels, so there is no cached copy of the window.
+void KNativeScreenSDL::composeSoftwareWindow(const U8* bits, U32 bitsPerPixel, U32 srcPitch, S32 dstX, S32 dstY, U32 width, U32 height, const U32* palette) {
+    if (renderer || emscriptenSoftwareDisabled || !emscriptenSoftwareBuffer || !useEmscriptenSoftwareRenderer(skipHiddenRenderer(visible, showOnDraw))) {
+        return;
+    }
+    ensureEmscriptenCanvasSize(emscriptenSoftwareWidth, emscriptenSoftwareHeight);
+    lastUpdateTime = KSystem::getMilliesSinceStart();
+
+    S32 left = std::max(dstX, 0);
+    S32 top = std::max(dstY, 0);
+    S32 right = std::min(dstX + (S32)width, (S32)emscriptenSoftwareWidth);
+    S32 bottom = std::min(dstY + (S32)height, (S32)emscriptenSoftwareHeight);
+    if (!bits || left >= right || top >= bottom) {
+        return;
+    }
+    U32 colors[256];
+    if (bitsPerPixel == 8) {
+        if (!palette) {
+            return;
+        }
+        convertRow32(colors, palette, 256);
+    }
+    U32 count = right - left;
+    for (S32 y = top; y < bottom; y++) {
+        U32* dst = emscriptenSoftwareBuffer + y * emscriptenSoftwareWidth + left;
+        const U8* src = bits + (y - dstY) * srcPitch + (left - dstX) * (bitsPerPixel / 8);
+        if (bitsPerPixel == 8) {
+            convertRow8(dst, src, count, colors);
+        } else if (bitsPerPixel == 16) {
+            convertRow16(dst, (const U16*)src, count);
+        } else if (bitsPerPixel == 32) {
+            convertRow32(dst, (const U32*)src, count);
+        }
+    }
+    emscriptenSoftwareDirty = true;
+}
+#endif
+
 void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcPitch, S32 dstX, S32 dstY, U32 width, U32 height, U32* palette, bool isDirty) {
     if (!bitsPerPixel || !srcPitch) {
         return;
     }
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
+    composeSoftwareWindow(bits, bitsPerPixel, srcPitch, dstX, dstY, width, height, palette);
+#if !defined(BOXEDWINE_RECORDER) && !defined(BOXEDWINE_SCREEN_CAPTURE)
+    return; // the rest is for SDL textures and captures
+#endif
+#endif
     U8* srcBits = bits;
     U32 originalSrcPitch = srcPitch;
     WndCachePtr wnd;
@@ -600,50 +656,6 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
         dstrect.h = wnd->sdlTextureHeight * (int)input->scaleY / 100;
         SDL_RenderCopy(renderer, wnd->sdlTexture, nullptr, &dstrect);
     }
-#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
-    if (!renderer && !emscriptenSoftwareDisabled && useEmscriptenSoftwareRenderer(skipRenderer)) {
-        U32 bufferSize = screenWidth() * screenHeight() * 4;
-        if (emscriptenSoftwareBufferSize < bufferSize) {
-            delete[] emscriptenSoftwareBuffer;
-            emscriptenSoftwareBuffer = new U8[bufferSize];
-            emscriptenSoftwareBufferSize = bufferSize;
-            memset(emscriptenSoftwareBuffer, 0, emscriptenSoftwareBufferSize);
-        }
-
-        S32 copyX = dstX;
-        S32 copyY = dstY;
-        S32 srcX = 0;
-        S32 srcY = 0;
-        S32 copyW = width;
-        S32 copyH = height;
-        if (copyX < 0) {
-            srcX = -copyX;
-            copyW += copyX;
-            copyX = 0;
-        }
-        if (copyY < 0) {
-            srcY = -copyY;
-            copyH += copyY;
-            copyY = 0;
-        }
-        if (copyX + copyW > (S32)screenWidth()) {
-            copyW = screenWidth() - copyX;
-        }
-        if (copyY + copyH > (S32)screenHeight()) {
-            copyH = screenHeight() - copyY;
-        }
-        if (copyW > 0 && copyH > 0) {
-            U32 softwareSrcPitch = bitsPerPixel == 32 ? srcPitch : dstPitch;
-            for (S32 y = 0; y < copyH; ++y) {
-                U8* srcLine = bits + (srcY + y) * softwareSrcPitch + srcX * 4;
-                U8* dstLine = emscriptenSoftwareBuffer + ((copyY + y) * screenWidth() + copyX) * 4;
-                memcpy(dstLine, srcLine, copyW * 4);
-            }
-            lastUpdateTime = KSystem::getMilliesSinceStart();
-            emscriptenSoftwareDirty = true;
-        }
-    }
-#endif
 }
 
 void KNativeScreenSDL::present() {
@@ -678,7 +690,11 @@ void KNativeScreenSDL::present() {
             showWindow(true);
         }
         if (emscriptenSoftwareDirty) {
-            boxedwinePresentSoftwareFrame((const U32*)emscriptenSoftwareBuffer, screenWidth(), screenHeight());
+            emscriptenSoftwareShown = boxedwinePresentSoftwareFrame(emscriptenSoftwareBuffer, emscriptenSoftwareWidth, emscriptenSoftwareHeight) != 0;
+            if (!emscriptenSoftwareShown) {
+                // Draw again soon, or the last frame of a burst might never be seen.
+                if (XServer* server = XServer::getServer(true)) server->isDisplayDirty = true;
+            }
             emscriptenSoftwareDirty = false;
             presented = true;
         }
@@ -712,6 +728,19 @@ void KNativeScreenSDL::warpMouse(int x, int y) {
             SDL_WarpMouseInWindow(window, x, y);
         }
     DISPATCH_MAIN_THREAD_BLOCK_END
+}
+
+bool KNativeScreenSDL::canKeepFrame() {
+    // With threads the guest can draw to a window while its dirty flag is being cleared,
+    // and only asks for a redraw when something changed.
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL) && !defined(BOXEDWINE_MULTI_THREADED) && !defined(BOXEDWINE_RECORDER) && !defined(BOXEDWINE_SCREEN_CAPTURE)
+    if (skipHiddenRenderer(visible, showOnDraw)) {
+        emscriptenSoftwareShown = false; // GL draws to the same canvas
+    }
+    return emscriptenSoftwareShown && visible && !showOnDraw && emscriptenSoftwareWidth == screenWidth() && emscriptenSoftwareHeight == screenHeight();
+#else
+    return false;
+#endif
 }
 
 bool KNativeScreenSDL::isVisible() {
