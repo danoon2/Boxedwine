@@ -80,11 +80,11 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 67 at
-`/v2/67/`. Archives and validation records are in `tmp/filesystem-v67-release`.
-Revision 67 fixes half-speed speech when the OSS device requires a lower
-sample rate. It retains the F-22 Raptor MIDI fix, the System Shock 2 intro
-fix and the Diablo II, The Real Deal and SimTower window fixes.
+The shared native UI catalog on master pins Wine 11.0 filesystem 68 at
+`/v2/68/`. Archives and validation records are in `tmp/filesystem-v68-release`.
+Revision 68 fixes the black screen at the Rise of Nations main menu.
+It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
+intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
 from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
 The package preserves the DirectSound8, captured-cursor, installer-dialog and

@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-FILESYSTEM_URL = "https://boxedwine.org/v2/67/TinyCore15Wine11.0.zip"
+FILESYSTEM_URL = "https://boxedwine.org/v2/68/TinyCore15Wine11.0.zip"
 TESTS_URL = "https://boxedwine.org/v2/1/wine_tests_v4.zip"
 TESTS_CACHE_NAME = "wine_tests_v4.zip"
 TEST_EXECUTABLES = {

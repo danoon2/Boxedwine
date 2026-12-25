@@ -573,6 +573,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_quartz_disconnected_autoshow.patch",
+      "reason": "Keep disconnected DirectShow video renderers from showing an empty window and taking focus from fullscreen games"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_builtin_module_alias.patch",
       "reason": "Preserve GetModuleHandle lookup for builtin modules reused through different WinSxS assembly paths"
     },

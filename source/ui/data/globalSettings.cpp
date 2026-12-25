@@ -35,7 +35,7 @@
 #define FILE_SYSTEMS_FOLDER "FileSystems2"
 #define CONTAINERS_FOLDER "Containers2"
 #define GL_FOLDER "OpenGL"
-#define WINE_FILESYSTEM_REVISION "67"
+#define WINE_FILESYSTEM_REVISION "68"
 #define DEFAULT_FILE_LIST_URL "https://boxedwine.org/v2/" WINE_FILESYSTEM_REVISION "/filesV2.xml"
 
 static BString fileListCacheName(const BString& url) {

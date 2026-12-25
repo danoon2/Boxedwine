@@ -1,3 +1,5 @@
+v68 Dec 25, 2026 Fix the black screen at the Rise of Nations main menu. Disconnected DirectShow video renderers no longer open an empty window that takes focus from the game.
+
 v67 Dec 19, 2026 Fix half-speed voices in Spherejongg, F-22 Raptor and F-16 Multirole Fighter. Wine now converts audio when the OSS device cannot play the requested sample rate.
 
 v66 Dec 14, 2026 Fix a crash in F-22 Raptor when changing music after a flight. Wine now removes failed MIDI streams from its lookup table before freeing them.

@@ -15,13 +15,18 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 68 fixes the black screen at the Rise of Nations main menu.
+[Disconnected DirectShow renderers](#directshow-renderer-windows) no longer
+open a window that takes focus from the game. Only `quartz.dll.so`,
+`version.txt` and `changes.txt` differ from revision 67.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/68/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v68-release`.
+
 Revision 67 fixes half-speed speech in Spherejongg, F-22 Raptor and F-16
 Multirole Fighter. The [OSS format negotiation fix](#oss-format-negotiation)
 lets Wine convert audio to the sample rate supported by the device.
 Only `wineoss.so`, `version.txt` and `changes.txt` differ from revision 66.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/67/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v67-release`.
 
 Revision 66 backports [Wine's MIDI stream cleanup](https://github.com/wine-mirror/wine/commit/0e7224e8522e8dab5aab43c73b94778891c035c8).
 When the MIDI output cannot open, Wine must remove the stream from its ID
@@ -1289,6 +1294,30 @@ tmp_oss/        staged OSS header tree
 ```
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
+
+## DirectShow renderer windows
+
+Rise of Nations disconnects the video renderer and sends its menu movie to
+a sample grabber. Wine 11 still initializes the disconnected renderer when
+the graph starts. Showing its empty window takes focus from the game and
+causes the fullscreen Direct3D 8 device to lose access to the display.
+
+The [Quartz patch](patches/wine11_quartz_disconnected_autoshow.patch) checks
+the input connection before the classic renderer, VMR7 or VMR9 automatically
+shows its window. Rebuild `dlls/quartz/quartz.dll.so` for both filesystems.
+
+Build the [window visibility probe](probes/quartz-autoshow.c) with the
+command in its header and run it under Boxedwine. Each renderer should report
+zero failures. The unpatched build shows all three windows during Pause and
+leaves them visible during Run. For connected playback, run the
+[ASF graph probe](probes/movies-writer-stub/reader-graph-probe.c) with a
+short WMV containing audio and video. Check that the renderer appears and
+both passes report a completion event.
+
+For the game test, keep `art/iface_bg_movie.wmv` in place, set
+`FullScreen=1` and `BackVidAsSlideShow=0` in the test profile's `rise2.ini`,
+and start `rise.exe`. Verify the moving background, open Solo Game and
+return to the main menu. The initial profile prompt appears on first launch.
 
 ## DirectShow movie shutdown
 
