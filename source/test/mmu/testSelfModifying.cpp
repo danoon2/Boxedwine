@@ -505,7 +505,7 @@ void testLinearMemoryMmuFallbackBoundaries() {
                 // instead of faulting as it would with the old RAM guards.
                 RamPage pages[] = {ramPageAllocNative(backing), ramPageAllocNative(backing + K_PAGE_SIZE * 2)};
                 getMemData(testMemory)->allocPages(testContext().thread, base >> K_PAGE_SHIFT, 2,
-                    K_PROT_READ | K_PROT_WRITE, -1, 0, nullptr, pages);
+                    PAGE_READ | PAGE_WRITE | PAGE_MAPPED, -1, 0, nullptr, pages);
                 for (RamPage page : pages) ramPageRelease(page);
                 testMemory->writed(base + K_PAGE_SIZE - 1, initial);
                 cpu->reg[0].u32 = operand;
@@ -538,7 +538,11 @@ void testLinearMemoryMmuFallbackBoundaries() {
                         break;
                     }
                 }
-                testMemory->unmap(base, K_PAGE_SIZE * 2);
+                if (testMemory->unmap(base, K_PAGE_SIZE * 2) ||
+                    ramPageUseCount(pages[0]) || ramPageUseCount(pages[1])) {
+                    failed("linear MMU fallback retained native backing after unmap");
+                    return;
+                }
             }
         }
     }
