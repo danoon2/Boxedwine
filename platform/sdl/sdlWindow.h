@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <SDL3/SDL.h>
+#include "sdlStatusBar.h"
 
 inline SDL_Window* createSdlWindow(const char* title, int x, int y, int width, int height, SDL_WindowFlags flags, bool customRole = false) {
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -40,6 +41,13 @@ inline SDL_MouseButtonFlags sdlMouseState(int* x, int* y) {
 }
 
 inline void warpSdlMouse(SDL_Window* window, float x, float y) {
+#ifndef __EMSCRIPTEN__
+    // Alice keeps recentering even after the host loses keyboard focus.
+    // SDL can still move the desktop pointer without a grab. Only allow the
+    // focused window or its embedded guest to move it.
+    SDL_Window* focused = SDL_GetKeyboardFocus();
+    if (!focused || (window != focused && window != sdlStatusBarInputWindow(focused))) return;
+#endif
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
     // SDL's X11 backend skips window-relative warps while an XFixes
     // barrier is active. Keep the window grab, lifting only the rectangle

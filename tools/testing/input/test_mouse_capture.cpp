@@ -572,15 +572,22 @@ static void testUngrabbedMouseLook(KNativeInputSDL& input) {
     assert(server->setInputFocus(nullptr, game->id, RevertToParent, 0) == Success);
     warp(); assert(!grabbed);
     warp(); assert(grabbed == focused);
-    // Background warps cannot acquire capture, nor survive loss of host focus.
+    // A background game can keep recentering even though there is no SDL
+    // grab. It must not pull the host pointer back while the bar says free.
     SDL_Window* previousFocus = focused;
     focused = nullptr;
     focus(input, SDL_GetWindowID(previousFocus), false);
+    const int beforeBackground = warpCount;
     warp(); warp(); assert(!grabbed);
+    assert(warpCount == beforeBackground);
+    focused = window(2); // A different drawable now owns focus.
+    input.setMousePos(400, 300);
+    assert(warpCount == beforeBackground);
     focused = previousFocus;
     focus(input, SDL_GetWindowID(focused), true);
     assert(!grabbed);
     warp(); assert(!grabbed);
+    assert(warpCount == beforeBackground + 1);
     warp(); assert(grabbed == focused);
     server->resetCapturedMouse(); // Resize or replacement of the presented window.
     input.processEvents(); assert(!grabbed);
