@@ -80,9 +80,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 68 at
-`/v2/68/`. Archives and validation records are in `tmp/filesystem-v68-release`.
-Revision 68 fixes the black screen at the Rise of Nations main menu.
+The shared native UI catalog on master pins Wine 11.0 filesystem 69 at
+`/v2/69/`. Archives and validation records are in `tmp/filesystem-v69-release`.
+Revision 69 restores music and sound effects in Rise of Nations and keeps
+the main menu fix from revision 68.
 It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
 intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support

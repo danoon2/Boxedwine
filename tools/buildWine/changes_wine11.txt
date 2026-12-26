@@ -1,3 +1,5 @@
+v69 Dec 25, 2026 Restore music and sound effects in Rise of Nations. DirectMusic now decodes Microsoft ADPCM audio before sending it to DirectSound.
+
 v68 Dec 25, 2026 Fix the black screen at the Rise of Nations main menu. Disconnected DirectShow video renderers no longer open an empty window that takes focus from the game.
 
 v67 Dec 19, 2026 Fix half-speed voices in Spherejongg, F-22 Raptor and F-16 Multirole Fighter. Wine now converts audio when the OSS device cannot play the requested sample rate.

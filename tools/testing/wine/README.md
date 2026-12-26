@@ -165,14 +165,14 @@ do not validate the application's preloader-bypass mode.
 The inputs are:
 
 - BoxedWine Wine 11 filesystem:
-  `https://boxedwine.org/v2/68/TinyCore15Wine11.0.zip`
+  `https://boxedwine.org/v2/69/TinyCore15Wine11.0.zip`
 - Wine 11 tests:
   `https://boxedwine.org/v2/1/wine_tests_v4.zip`
 - Prepared local graphics-test bundle:
   `tools/testing/wine/wine_tests_v6.zip`
 
 They are cached in
-`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/wineTests`. The default `/v2/68/`
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/wineTests`. The default `/v2/69/`
 download and explicit `/latest/` URLs request cache revalidation on every run. If the
 download fails, the run fails instead of falling back to an older filesystem.
 The downloaded archive is stored by SHA-256 so each run keeps using the same
@@ -243,7 +243,7 @@ Other useful overrides are:
 
 ```text
 --cache-dir PATH       Download and run cache directory
---filesystem-url URL   BoxedWine Wine 11 filesystem ZIP (default: /v2/68/)
+--filesystem-url URL   BoxedWine Wine 11 filesystem ZIP (default: /v2/69/)
 --tests-url URL        Wine 11 test ZIP
 --timeout SECONDS      Per-group timeout (default: 180)
 ```

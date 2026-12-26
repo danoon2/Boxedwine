@@ -581,6 +581,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_dmusic_adpcm.patch",
+      "reason": "Decode Microsoft ADPCM wave segments to PCM for DirectSound playback in Rise of Nations"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_builtin_module_alias.patch",
       "reason": "Preserve GetModuleHandle lookup for builtin modules reused through different WinSxS assembly paths"
     },

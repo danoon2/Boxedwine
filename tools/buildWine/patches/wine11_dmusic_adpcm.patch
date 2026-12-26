@@ -1,0 +1,167 @@
+Subject: [PATCH] dmusic: Decode Microsoft ADPCM waves before DirectSound playback
+
+Rise of Nations loads its soundtrack and effects as compressed WAVE segments.
+DirectSound rejects these buffers with E_NOTIMPL. Use the existing ACM codec
+to fill a 16-bit PCM buffer at the original sample rate and channel count.
+The same wave.c is compiled by dmime, dmusic and dswave.
+
+diff --git a/dlls/dmime/Makefile.in b/dlls/dmime/Makefile.in
+--- a/dlls/dmime/Makefile.in
++++ b/dlls/dmime/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dmime.dll
+-IMPORTS   = dxguid uuid dsound ole32 user32 advapi32
++IMPORTS   = dxguid uuid msacm32 dsound ole32 user32 advapi32
+ PARENTSRC = ../dmusic
+
+ SOURCES = \
+diff --git a/dlls/dmusic/Makefile.in b/dlls/dmusic/Makefile.in
+--- a/dlls/dmusic/Makefile.in
++++ b/dlls/dmusic/Makefile.in
+@@ -1,4 +1,4 @@
+ MODULE    = dmusic.dll
+-IMPORTS   = dxguid uuid ole32 advapi32 dsound user32 winmm
++IMPORTS   = dxguid uuid msacm32 ole32 advapi32 dsound user32 winmm
+
+ SOURCES = \
+diff --git a/dlls/dswave/Makefile.in b/dlls/dswave/Makefile.in
+--- a/dlls/dswave/Makefile.in
++++ b/dlls/dswave/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dswave.dll
+-IMPORTS   = dxguid uuid ole32 advapi32
++IMPORTS   = dxguid uuid msacm32 ole32 advapi32
+ PARENTSRC = ../dmusic
+
+ SOURCES = \
+diff --git a/dlls/dmusic/wave.c b/dlls/dmusic/wave.c
+--- a/dlls/dmusic/wave.c
++++ b/dlls/dmusic/wave.c
+@@ -18,6 +18,8 @@
+
+ #include "dmusic_private.h"
+ #include "soundfont.h"
++#include "mmreg.h"
++#include "msacm.h"
+
+ WINE_DEFAULT_DEBUG_CHANNEL(dmusic);
+
+@@ -145,8 +147,15 @@
+         switch (MAKE_IDTYPE(chunk.id, chunk.type))
+         {
+         case mmioFOURCC('f','m','t',' '):
++            if (chunk.size < sizeof(PCMWAVEFORMAT)) return DMUS_E_INVALIDFILE;
++            free(This->format);
+             if (!(This->format = malloc(chunk.size))) return E_OUTOFMEMORY;
+-            hr = stream_chunk_get_data(stream, &chunk, This->format, chunk.size);
++            if (FAILED(hr = stream_chunk_get_data(stream, &chunk, This->format, chunk.size))) return hr;
++            if (!This->format->nAvgBytesPerSec) return DMUS_E_INVALIDFILE;
++            if (This->format->wFormatTag == WAVE_FORMAT_ADPCM && (chunk.size < sizeof(WAVEFORMATEX)
++                    || This->format->cbSize > chunk.size - sizeof(WAVEFORMATEX)
++                    || This->format->cbSize < 2 * sizeof(WORD) + 7 * sizeof(ADPCMCOEFSET)))
++                return DMUS_E_INVALIDFILE;
+             break;
+
+         case mmioFOURCC('d','a','t','a'):
+@@ -473,6 +482,91 @@
+     return hr;
+ }
+
++/* DirectSound only mixes uncompressed samples. Keep the original stream
++ * intact for other downloads and decode complete MS ADPCM blocks with ACM. */
++static HRESULT download_adpcm(struct wave *wave, IDirectSound *dsound, IDirectSoundBuffer **ret)
++{
++    const ADPCMWAVEFORMAT *adpcm = (const ADPCMWAVEFORMAT *)wave->format;
++    WAVEFORMATEX *src = wave->format, pcm = {0};
++    ACMSTREAMHEADER header = { .cbStruct = sizeof(header) };
++    DSBUFFERDESC desc = { .dwSize = sizeof(desc), .lpwfxFormat = &pcm };
++    IDirectSoundBuffer *buffer;
++    HACMSTREAM stream;
++    DWORD size, read;
++    MMRESULT result;
++    HRESULT hr;
++    void *data;
++
++    if (!src->nChannels || src->nChannels > 2 || src->wBitsPerSample != 4
++            || !src->nSamplesPerSec || src->nSamplesPerSec > DSBFREQUENCY_MAX
++            || src->nBlockAlign <= 7 * src->nChannels || adpcm->wNumCoef != 7
++            || adpcm->wSamplesPerBlock != 2 * src->nBlockAlign / src->nChannels - 12
++            || !wave->data_size || wave->data_size % src->nBlockAlign)
++        return DSERR_BADFORMAT;
++
++    pcm.wFormatTag = WAVE_FORMAT_PCM;
++    pcm.nChannels = src->nChannels;
++    pcm.nSamplesPerSec = src->nSamplesPerSec;
++    pcm.wBitsPerSample = 16;
++    pcm.nBlockAlign = 2 * pcm.nChannels;
++    pcm.nAvgBytesPerSec = pcm.nBlockAlign * pcm.nSamplesPerSec;
++
++    if (wave->data_size / src->nBlockAlign > DSBSIZE_MAX / pcm.nBlockAlign / adpcm->wSamplesPerBlock)
++        return DSERR_BADFORMAT;
++    desc.dwBufferBytes = wave->data_size / src->nBlockAlign * adpcm->wSamplesPerBlock * pcm.nBlockAlign;
++
++    if ((result = acmStreamOpen(&stream, NULL, src, &pcm, NULL, 0, 0, ACM_STREAMOPENF_NONREALTIME)))
++    {
++        WARN("Failed to open MS ADPCM decoder, result %u\n", result);
++        return DSERR_BADFORMAT;
++    }
++
++    header.cbSrcLength = wave->data_size;
++    if (!(header.pbSrc = malloc(header.cbSrcLength)))
++    {
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    hr = wave_read_data(wave, header.pbSrc, &read);
++    if (FAILED(hr)) goto done;
++    if (read != header.cbSrcLength)
++    {
++        hr = E_FAIL;
++        goto done;
++    }
++
++    if (FAILED(hr = IDirectSound_CreateSoundBuffer(dsound, &desc, &buffer, NULL))) goto done;
++    if (SUCCEEDED(hr = IDirectSoundBuffer_Lock(buffer, 0, desc.dwBufferBytes, &data, &size, NULL, NULL, 0)))
++    {
++        header.pbDst = data;
++        header.cbDstLength = size;
++        if (!(result = acmStreamPrepareHeader(stream, &header, 0)))
++        {
++            result = acmStreamConvert(stream, &header, ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_END);
++            acmStreamUnprepareHeader(stream, &header, 0);
++        }
++        hr = IDirectSoundBuffer_Unlock(buffer, data, size, NULL, 0);
++        if (result || header.cbSrcLengthUsed != header.cbSrcLength || header.cbDstLengthUsed != desc.dwBufferBytes)
++        {
++            WARN("MS ADPCM conversion failed, result %u, read %lu, wrote %lu\n", result,
++                    header.cbSrcLengthUsed, header.cbDstLengthUsed);
++            hr = E_FAIL;
++        }
++    }
++
++    if (FAILED(hr)) IDirectSoundBuffer_Release(buffer);
++    else
++    {
++        TRACE("ADPCM decoded %lu to %lu PCM bytes\n", header.cbSrcLength, desc.dwBufferBytes);
++        *ret = buffer;
++    }
++
++done:
++    acmStreamClose(stream, 0);
++    free(header.pbSrc);
++    return hr;
++}
++
+ HRESULT wave_download_to_dsound(IDirectMusicObject *iface, IDirectSound *dsound, IDirectSoundBuffer **ret_iface)
+ {
+     struct wave *This = impl_from_IDirectMusicObject(iface);
+@@ -489,6 +583,9 @@
+
+     TRACE("%p, %p, %p\n", This, dsound, ret_iface);
+
++    if (This->format->wFormatTag == WAVE_FORMAT_ADPCM)
++        return download_adpcm(This, dsound, ret_iface);
++
+     if (FAILED(hr = IDirectSound_CreateSoundBuffer(dsound, &desc, &buffer, NULL)))
+     {
+         WARN("Failed to create direct sound buffer, hr %#lx\n", hr);

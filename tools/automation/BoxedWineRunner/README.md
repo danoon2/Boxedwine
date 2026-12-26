@@ -135,9 +135,9 @@ It reuses the runner, recordings and references from automation102.
 python tools/automation/BoxedWineRunner/package_assets.py automation102.zip automation103.zip --runner BoxedWineRunner.jar
 ```
 
-Jenkins on master uses the checkout's filesystem 68 pin at `/v2/68/` for
+Jenkins on master uses the checkout's filesystem 69 pin at `/v2/69/` for
 both native and browser automation. The standalone automation104 archive
-retains the automation103 pin. To use revision 68 with that archive, copy
+retains the automation103 pin. To use revision 69 with that archive, copy
 the checkout's `filesystem.properties` into the extracted `automation/` directory.
 
 Automation104 gives Tropico's installer 600 seconds to finish copying files.

@@ -15,13 +15,17 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 69 restores music and sound effects in Rise of Nations. The
+[DirectMusic fix](#directmusic-adpcm-playback) decodes Microsoft ADPCM
+waves with Wine's existing codec before sending them to DirectSound.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/69/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v69-release`.
+
 Revision 68 fixes the black screen at the Rise of Nations main menu.
 [Disconnected DirectShow renderers](#directshow-renderer-windows) no longer
 open a window that takes focus from the game. Only `quartz.dll.so`,
 `version.txt` and `changes.txt` differ from revision 67.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/68/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v68-release`.
 
 Revision 67 fixes half-speed speech in Spherejongg, F-22 Raptor and F-16
 Multirole Fighter. The [OSS format negotiation fix](#oss-format-negotiation)
@@ -1294,6 +1298,24 @@ tmp_oss/        staged OSS header tree
 ```
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
+
+## DirectMusic ADPCM playback
+
+Rise of Nations uses 22.05 kHz Microsoft ADPCM waves for its soundtrack,
+voices and effects. DirectSound rejects the compressed format with
+`E_NOTIMPL`. The [DirectMusic patch](patches/wine11_dmusic_adpcm.patch)
+uses Wine's existing ACM codec to decode each wave into a 16-bit PCM buffer
+at the original sample rate and channel count. Rebuild `dmime.dll.so`,
+`dmusic.dll.so` and `dswave.dll.so` together because they share
+`dlls/dmusic/wave.c`.
+
+Build the [ADPCM probe](probes/dmusic-adpcm.c) using its header command.
+It downloads silent mono and stereo blocks to a DirectMusic audio path.
+Check the track result directly because Wine's segment download can return
+success even when a track fails. Both cases should return zero. Revision 68
+returns `0x80004001` for both. For a game check, enable sound, open Solo Game
+and return to the main menu. Check the music and button sounds. With
+`WINEDEBUG=+dmusic`, successful conversions log `ADPCM decoded`.
 
 ## DirectShow renderer windows
 

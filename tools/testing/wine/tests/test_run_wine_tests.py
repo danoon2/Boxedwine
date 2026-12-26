@@ -1281,7 +1281,7 @@ class CommandLineTests(unittest.TestCase):
 
         self.assertEqual(
             arguments.filesystem_url,
-            "https://boxedwine.org/v2/68/TinyCore15Wine11.0.zip",
+            "https://boxedwine.org/v2/69/TinyCore15Wine11.0.zip",
         )
 
     def test_default_graphics_filesystem_uses_demo_version_3(self) -> None:
