@@ -1694,14 +1694,29 @@ archives must be validated when published and kept unchanged at their versioned
 URLs. Locally supplied runtime files are hashed and their copies are checked.
 
 `demos/apps/demos.json` selects the demos shown by Jenkins and local builds.
-The shared catalog now contains the same 53 demos as `boxedwine.org/test/`.
-The current and per-build demo pages sort by displayed title, ignoring case,
-regardless of archive filename or manifest order.
-The 25 added browser overlays and screenshots are byte-identical copies of the
-test site's published assets. `demos.example.json` records all 53 launch recipes,
-including the test site's program, arguments, renderer, resolution, color depth,
-environment and Wine override settings. Asset base URLs point to the Jenkins
-shared directory, and newly generated pages use the pinned web filesystem 59.
+The shared and per-build galleries use the Family PC theme in `demo_site/`.
+Click a screenshot to try ST-JIT, or use the four direct links to compare
+runners. List view shows the archive name and program. Search, type, sort
+and layout are saved in the page URL. Older manifests inherit missing
+`type` (Games, Apps or Benchmarks), `genre`, `year` and optional `displayTitle`
+from `demos.example.json`. The active manifest still controls launch settings.
+
+The generated player caches complete ZIP downloads in browser Cache Storage
+on HTTPS or localhost. Branches, builds and runner modes under the same
+origin and demos directory share entries. Each filesystem key includes the
+pinned version and SHA-256. Multiple versions can coexist, even with the
+same ZIP filename. Each demo key includes the filename, size and a revision
+derived from ZIP member names, sizes and CRCs. The server reads only the ZIP
+directory when collecting this metadata. No payload transfer is needed for
+publication. Use a new filename when replacing a published demo so historical
+builds can still download the original.
+
+The player leaves saved games, JIT modules, disc media and range requests
+alone. If storage is blocked or full, the demo can still run. To force a
+fresh download, remove the relevant entry under `boxedwine-jenkins-v1:` in
+the browser's Cache Storage inspector. Run the cache tests with
+`node --test tools/jenkins/test_demo_cache.mjs` on Node 18 or newer.
+
 Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archives
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.

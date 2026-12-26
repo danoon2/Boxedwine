@@ -59,7 +59,7 @@ class LocalBuildWorkflowTests(unittest.TestCase):
             path.chmod(0o755)
         self.project = self.root / "project/emscripten"
         self.project.mkdir(parents=True)
-        for name in ("boxedwine.css", "boxedwine-shell.js"):
+        for name in ("boxedwine.css", "boxedwine-shell.js", "fsfs.js"):
             (self.project / name).write_text("fixture")
         self.sdk = self.root / "SDK with spaces"
         self.sdk.mkdir()
@@ -100,7 +100,7 @@ class LocalBuildWorkflowTests(unittest.TestCase):
         for phase in ("site-sync", "root-download", "root-validation", "site-generation"):
             self.assertRegex(output, rf"BUILD_TIMING phase={phase} seconds=\d+")
         for folder in ("SingleThreaded", "MultiThreaded", "SingleThreadedJit", "MultiThreadedJit"):
-            for name in ("boxedwine.html", "boxedwine.js", "boxedwine.wasm", "boxedwine.css", "boxedwine-shell.js"):
+            for name in ("boxedwine.html", "boxedwine.js", "boxedwine.wasm", "boxedwine.css", "boxedwine-shell.js", "fsfs.js"):
                 self.assertTrue((self.project / "Deploy/Web" / folder / name).is_file())
 
     def test_clean_build_is_explicit(self):

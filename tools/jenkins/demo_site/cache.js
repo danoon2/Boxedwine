@@ -1,0 +1,121 @@
+// Intercept only full ZIP reads from this build's launch URLs. The shell still
+// owns saves, JIT modules, CD images, custom URLs and partial requests.
+function installDemoCache(config, report) {
+  const params = new URLSearchParams(location.search);
+  const assets = new Map();
+  // .../demos/build/<branch>/<number>/<mode>/boxedwine.html
+  const scope = new URL('../../../../', location.href);
+  const cacheName = 'boxedwine-jenkins-v1:' + scope.pathname;
+  const fetch = window.fetch.bind(window);
+  for (const param of ['app', 'overlay', 'root']) {
+    const system = param === 'root';
+    const records = system ? config.roots : config.apps;
+    for (const name of (params.get(param) || '').split(';')) {
+      const entry = records[name];
+      if (!entry?.bytes || !(system ? entry.sha256 : entry.revision)) continue;
+      const url = new URL(encodeURIComponent(name), new URL(entry.base || './', location.href));
+      // The directory and build ID can change without changing the ZIP.
+      const kind = system ? 'filesystem' : 'demo';
+      const key = new URL('cache/' + kind + '/' + encodeURIComponent(name), scope);
+      if (system) key.searchParams.set('version', entry.version);
+      key.searchParams.set('revision', system ? entry.sha256 : entry.revision);
+      key.searchParams.set('bytes', entry.bytes);
+      assets.set(url.href, {...entry, name, kind, key: key.href});
+    }
+  }
+
+  async function validZip(blob, entry) {
+    if (blob.size !== entry.bytes) return false;
+    const prefix = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+    return prefix[0] === 80 && prefix[1] === 75 && prefix[2] === 3 && prefix[3] === 4;
+  }
+
+  async function load(entry, input, options) {
+    let cache;
+    try {
+      cache = await window.caches.open(cacheName);
+      const hit = await cache.match(entry.key);
+      if (hit) {
+        const blob = await hit.blob();
+        if (hit.status === 200 && await validZip(blob, entry)) {
+          report(entry, 'Cached', blob.size);
+          return new Response(blob);
+        }
+        await cache.delete(entry.key);
+      }
+    } catch {
+      // Storage may be unavailable on HTTP, in private mode or under policy.
+      cache = null;
+    }
+    report(entry, 'Downloading', 0);
+    const response = await fetch(input, {...options, cache: 'no-store'});
+    if (response.status !== 200) {
+      report(entry, 'HTTP ' + response.status, 0);
+      return response;
+    }
+    let body = response;
+    if (response.body && typeof TransformStream === 'function') {
+      let bytes = 0, last = 0;
+      body = new Response(response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          controller.enqueue(chunk);
+          bytes += chunk.byteLength;
+          if (performance.now() - last >= 200) {
+            last = performance.now();
+            report(entry, 'Downloading', bytes);
+          }
+        }
+      })));
+    }
+    // Use one disk-backed Blob rather than teeing an entire game into memory.
+    const blob = await body.blob();
+    if (await validZip(blob, entry)) {
+      if (entry.sha256 && window.crypto?.subtle) {
+        const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+        const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+        if (sha256 !== entry.sha256) throw new Error('Wrong filesystem revision for ' + entry.name);
+      }
+      if (cache) {
+        try {
+          await cache.put(entry.key, new Response(blob));
+        } catch {
+          // Quota exhaustion must not prevent this launch or repeat the download.
+        }
+      }
+    } else if (entry.kind === 'filesystem') {
+      throw new Error('Invalid filesystem download for ' + entry.name);
+    }
+    // An old build may still link to a shared demo that has since been replaced.
+    // Let the shell open it, but never store it under the old size.
+    report(entry, 'Ready', blob.size);
+    return new Response(blob);
+  }
+
+  window.fetch = async (input, options) => {
+    const request = input instanceof Request ? input : null;
+    const url = new URL(request ? request.url : input, location.href);
+    const entry = assets.get(url.href);
+    if (!entry || (options?.method || request?.method || 'GET') !== 'GET' ||
+        new Headers(options?.headers || request?.headers).has('Range')) {
+      return fetch(input, options);
+    }
+    try {
+      // Serialize the lookup and fill across player tabs for just this archive.
+      if (navigator.locks) {
+        let started = false;
+        try {
+          return await navigator.locks.request(entry.key, () => {
+            started = true;
+            return load(entry, input, options);
+          });
+        } catch (error) {
+          if (started) throw error;
+        }
+      }
+      return await load(entry, input, options);
+    } catch (error) {
+      report(entry, 'Failed', 0);
+      throw error;
+    }
+  };
+}

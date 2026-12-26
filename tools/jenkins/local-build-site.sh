@@ -305,6 +305,7 @@ copy_web_build() {
     run cp "$build_dir/boxedwine.html" "$destination_dir/"
     run cp "$EMSCRIPTEN_DIR/boxedwine.css" "$destination_dir/"
     run cp "$EMSCRIPTEN_DIR/boxedwine-shell.js" "$destination_dir/"
+    run cp "$EMSCRIPTEN_DIR/fsfs.js" "$destination_dir/"
     run cp "$build_dir/boxedwine.js" "$destination_dir/"
     run cp "$build_dir/boxedwine.wasm" "$destination_dir/"
 

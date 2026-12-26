@@ -635,22 +635,35 @@ class DemoBuildIdentityTests(unittest.TestCase):
                 runtime.mkdir()
                 for name in build_site.webgl_build_identity.RUNTIME_FILES:
                     (runtime / name).write_text(mode + '-' + name)
+                (runtime / 'boxedwine.html').write_text('<head></head><body>' + mode + '</body>')
                 runners.append({'mode': mode, 'label': mode, 'source': runtime})
             root_id = build_site.webgl_build_identity.root_identity(root)
             reports = {root.name: {'archive': root_id['archive'],
                        'dlls': {'wined3d.dll': root_id['webgl_wined3d']}}}
             identities = build_site.demo_build_identities(source, runners, reports, commit='a' * 40)
             demos = build_site.discover_demos(source)
+            demos[0]['filesystemVersion'] = '53'
             build_site.update_demos(base / 'site', 'branch', 'branch', '1', source,
                                    runners, 5, demos=demos, build_identities=identities)
             self.assertNotIn('buildIdentities', demos[0], 'Do not mutate the caller\'s input manifest')
             output = base / 'site/demos/build/branch/1'
             stored = json.loads((output / 'graphics-builds.json').read_text())['builds']
             self.assertEqual(identities, stored)
-            page = (output / 'index.html').read_text()
-            latest = (base / 'site/demos/index.html').read_text()
+            page = (output / 'index.html').read_text(encoding='utf-8')
+            latest = (base / 'site/demos/index.html').read_text(encoding='utf-8')
+            for html in (page, latest):
+                self.assertIn('id="demo-search"', html)
+                self.assertIn('FS 53', html)
+                self.assertNotIn('@@', html)
+                self.assertEqual(4, html.count('<a data-mode="'))
+            self.assertTrue((base / 'site/demos/fonts/DMSans400.woff2').is_file())
+            script = (output / 'demo-player.js').read_text(encoding='utf-8')
+            self.assertIn(root_id['archive']['sha256'], script)
+            self.assertIn(demos[0]['archive']['revision'], script)
             for runner in runners:
                 mode = runner['mode']
+                self.assertIn('../demo-player.js', (output / mode / 'boxedwine.html').read_text())
+                self.assertNotIn('demo-player.js', (runner['source'] / 'boxedwine.html').read_text())
                 value = stored[mode][root.name]
                 self.assertIn('buildid=' + value['id'], page)
                 self.assertIn('buildid=' + value['id'], latest)
