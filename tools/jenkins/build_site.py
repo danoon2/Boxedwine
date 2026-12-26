@@ -835,25 +835,42 @@ DEMO_THEME = Path(__file__).with_name("demo_site")
 WEB_FONTS = REPO_ROOT / "project/emscripten/web-release/www/assets"
 
 
-def demo_player_html(source):
-    # Decorate only the site copy. Keep the release, automation and raw build
-    # ZIP players independent of the Jenkins theme and cache.
-    page = (Path(source) / "boxedwine.html").read_bytes()
-    return page.replace(b'</head>', b'<meta name="viewport" content="width=device-width,initial-scale=1">'
-                        b'<link rel="stylesheet" href="../demo-player.css">'
-                        b'<script src="../demo-player.js"></script></head>', 1)
+def demo_template(name):
+    return (DEMO_THEME / name).read_text(encoding="utf-8")
+
+
+def demo_styles(name, fonts):
+    return demo_template("theme.css").replace("@@FONTS@@", fonts) + demo_template(name)
+
+
+def demo_player_pages(source):
+    # Keep the engine in its own document, in the same directory as its Wasm,
+    # workers and local archives. Attach the bridge after Module is declared
+    # and before the async Emscripten script can begin downloading archives.
+    runner = (Path(source) / "boxedwine.html").read_bytes()
+    runner, count = re.subn(rb'(<script\b[^>]*\bboxedwine-shell\.js[^>]*>\s*</script>)',
+                            rb'\1<script src="../demo-bridge.js"></script>', runner, count=1)
+    if not count and b'<script' in runner:
+        raise ValueError(f"Missing boxedwine-shell.js script in {source}/boxedwine.html")
+    # The existing graphics identity hashes boxedwine.html. Include the exact
+    # runner's digest in its URL so the identity still covers the built HTML.
+    name = "runner-" + hashlib.sha256(runner).hexdigest() + ".html"
+    page = demo_template("player.html").replace("@@NIGHT@@", demo_template("night.html"))
+    return page.replace("@@RUNTIME@@", name).encode("utf-8"), name, runner
 
 
 def demo_runtime_identity(source):
     runtime = webgl_build_identity.runtime_identity(source)
-    page = demo_player_html(source)
+    page, _, _ = demo_player_pages(source)
     runtime["boxedwine.html"] = {"bytes": len(page), "sha256": hashlib.sha256(page).hexdigest()}
     return runtime
 
 
 def copy_demo_runner(source, target):
     copy_tree_contents(source, target, skip_zip=True)
-    (target / "boxedwine.html").write_bytes(demo_player_html(source))
+    page, name, runner = demo_player_pages(source)
+    (target / name).write_bytes(runner)
+    (target / "boxedwine.html").write_bytes(page)
 
 
 def write_demo_player(build_dir, branch, number, demos, identities):
@@ -866,14 +883,14 @@ def write_demo_player(build_dir, branch, number, demos, identities):
         if root in by_root:
             roots[root] = {**by_root[root]["filesystem"]["archive"],
                            "version": demo.get("filesystemVersion"), "base": demo.get("rootBase", "")}
-        if demo.get("archive"):
-            apps[demo["zip"]] = {**demo["archive"], "base": demo.get("archiveBase", ""),
-                                 "title": demo.get("displayTitle") or demo["title"]}
+        apps[demo["zip"]] = {**(demo.get("archive") or {}), "base": demo.get("archiveBase", ""),
+                             **demo_presentation(demo)}
     config = {"branch": branch, "build": str(number), "roots": roots, "apps": apps}
-    cache = (DEMO_THEME / "cache.js").read_text(encoding="utf-8")
-    player = (DEMO_THEME / "player.js").read_text(encoding="utf-8").replace("/*@@ARCHIVES@@*/{}", json.dumps(config))
-    (build_dir / "demo-player.js").write_text("(() => {\n" + cache + "\n" + player + "\n})();\n", encoding="utf-8")
-    shutil.copy2(DEMO_THEME / "player.css", build_dir / "demo-player.css")
+    player = demo_template("player.js").replace("/*@@ARCHIVES@@*/{}", json.dumps(config))
+    bridge = demo_template("cache.js") + "\n" + demo_template("bridge.js")
+    (build_dir / "demo-player.js").write_text(player, encoding="utf-8")
+    (build_dir / "demo-bridge.js").write_text("(() => {\n" + bridge + "\n})();\n", encoding="utf-8")
+    (build_dir / "demo-player.css").write_text(demo_styles("player.css", "../../../fonts/"), encoding="utf-8")
 
 
 def demo_display_fields(name, entry, defaults):
@@ -881,6 +898,21 @@ def demo_display_fields(name, entry, defaults):
     # Only use presentation metadata from the example, never launch settings.
     fallback = defaults.get(name, {})
     return {k: entry.get(k, fallback.get(k)) for k in ("type", "year", "genre", "displayTitle")}
+
+
+def demo_presentation(demo):
+    # Older titles include a year and graphics API. Keep those searchable.
+    raw = demo["title"]
+    match = re.search(r" \(((?:19|20)\d{2})\s*([^)]*)\)$", raw)
+    name = raw[:match.start()] if match else raw
+    return {
+        "title": demo.get("displayTitle") or re.sub(r" (Demo|Trial)$", "", name) or raw,
+        "year": demo.get("year") or (int(match[1]) if match else 0),
+        "api": match[2] if match else "",
+        "type": demo.get("type") or "Games",
+        "genre": demo.get("genre"),
+        "description": demo.get("description", ""),
+    }
 
 
 def render_demos_html(site_dir, branch, branch_slug, build_number, demos, runners):
@@ -912,15 +944,11 @@ def render_demo_cards(demos, url_builder, runners):
         image_url = demo.get("imageUrl") or f"images/{quote(demo['stem'], safe='')}.png"
         if demo.get("imageVersion"):
             image_url += "?v=" + demo["imageVersion"]
-        raw_title = demo["title"]
-        # Older titles include a year and graphics API. Keep those searchable.
-        match = re.search(r" \(((?:19|20)\d{2})\s*([^)]*)\)$", raw_title)
-        year = demo.get("year") or (int(match[1]) if match else 0)
-        title = raw_title[:match.start()] if match else raw_title
-        title = html.escape(demo.get("displayTitle") or re.sub(r" (Demo|Trial)$", "", title) or raw_title)
-        category = demo.get("type") or "Games"
-        meta = " · ".join(str(x) for x in (year, demo.get("genre") or category) if x)
-        details = " · ".join(filter(None, (match[2] if match else "", demo["zip"],
+        display = demo_presentation(demo)
+        title = html.escape(display["title"])
+        category, year = display["type"], display["year"]
+        meta = " · ".join(str(x) for x in (year, display["genre"] or category) if x)
+        details = " · ".join(filter(None, (display["api"], demo["zip"],
                                             demo["program"] or "Select executable")))
         actions = "\n".join(
             f'            <a data-mode="{r["mode"]}" title="{html.escape(r["label"])}" '
@@ -954,10 +982,11 @@ def render_demo_page(branch, build_number, demos, back_href, fonts, cards):
         "FS": " &middot; FS " + html.escape(", ".join(versions)) if versions else "",
         "REDIRECT": https_redirect_script(), "BACK": back_href, "CARDS": cards,
         "COUNT": f'{len(demos)} demo' + ('' if len(demos) == 1 else 's'),
-        "CSS": (DEMO_THEME / "demos.css").read_text(encoding="utf-8").replace("@@FONTS@@", fonts),
-        "SCRIPT": (DEMO_THEME / "demos.js").read_text(encoding="utf-8"),
+        "NIGHT": demo_template("night.html"),
+        "CSS": demo_styles("demos.css", fonts),
+        "SCRIPT": demo_template("demos.js"),
     }
-    return re.sub(r"@@([A-Z]+)@@", lambda m: fields[m[1]], (DEMO_THEME / "index.html").read_text(encoding="utf-8"))
+    return re.sub(r"@@([A-Z]+)@@", lambda m: fields[m[1]], demo_template("index.html"))
 
 
 def demo_launch_url(branch_slug, build_number, mode, demo):

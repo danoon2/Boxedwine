@@ -23,7 +23,7 @@ function browser() {
   }}};
   function launch({path = 'master/42/st-jit', version = '67', root = zip('a'),
                    app = zip('x'), revision = '1', type = 'app', shared = false,
-                   fetch, storage = true} = {}) {
+                   fetch, storage = true, onReport} = {}) {
     const location = new URL('https://example.org/builds/demos/build/' + path +
       '/boxedwine.html?root=system.zip&' + type + '=game.zip');
     const appBase = shared ? '/builds/demos/apps/' : '';
@@ -44,7 +44,10 @@ function browser() {
     install({
       roots: {'system.zip': {version, base: rootBase, sha256: sha(root), bytes: root.length}},
       apps: {'game.zip': {revision, base: appBase, bytes: app.length}},
-    }, (entry, status) => events.push([entry.kind, status]));
+    }, (entry, status) => {
+      events.push([entry.kind, status]);
+      onReport?.();
+    });
     return {game: () => window.fetch(appBase + 'game.zip'), system: () => window.fetch(rootBase + 'system.zip'),
       fetch: window.fetch};
   }
@@ -120,4 +123,18 @@ test('replace a damaged cache entry on the next launch', async () => {
   assert.equal(await (await launch().game()).text(), zip('x').toString());
   await launch().game();
   assert.equal(calls.length, 2);
+});
+
+test('report a cached filesystem early and consume the prefetched response once', {timeout: 3000}, async () => {
+  const {launch, events, calls} = browser();
+  await launch().system();
+  events.length = 0;
+  let next;
+  await new Promise(resolve => {
+    next = launch({path: 'other/12/mt-jit', shared: true, onReport: resolve});
+  });
+  assert.deepEqual(events, [['filesystem', 'Cached']]);
+  const reads = await Promise.all([next.system(), next.system()]);
+  for (const result of reads) assert.equal(await result.text(), zip('a').toString());
+  assert.equal(calls.length, 1);
 });

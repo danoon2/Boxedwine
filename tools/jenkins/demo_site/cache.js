@@ -3,7 +3,7 @@
 function installDemoCache(config, report) {
   const params = new URLSearchParams(location.search);
   const assets = new Map();
-  // .../demos/build/<branch>/<number>/<mode>/boxedwine.html
+  // .../demos/build/<branch>/<number>/<mode>/runner-<digest>.html
   const scope = new URL('../../../../', location.href);
   const cacheName = 'boxedwine-jenkins-v1:' + scope.pathname;
   const fetch = window.fetch.bind(window);
@@ -30,23 +30,42 @@ function installDemoCache(config, report) {
     return prefix[0] === 80 && prefix[1] === 75 && prefix[2] === 3 && prefix[3] === 4;
   }
 
-  async function load(entry, input, options) {
-    let cache;
+  const storage = (async () => {
     try {
-      cache = await window.caches.open(cacheName);
-      const hit = await cache.match(entry.key);
-      if (hit) {
-        const blob = await hit.blob();
-        if (hit.status === 200 && await validZip(blob, entry)) {
-          report(entry, 'Cached', blob.size);
-          return new Response(blob);
-        }
-        await cache.delete(entry.key);
-      }
+      return await window.caches.open(cacheName);
     } catch {
       // Storage may be unavailable on HTTP, in private mode or under policy.
-      cache = null;
+      return null;
     }
+  })();
+
+  async function read(entry) {
+    const cache = await storage;
+    if (!cache) return null;
+    try {
+      const hit = await cache.match(entry.key);
+      if (hit?.status !== 200) return null;
+      const blob = await hit.blob();
+      if (await validZip(blob, entry)) {
+        report(entry, 'Cached', blob.size);
+        return new Response(blob);
+      }
+    } catch {
+      // A successful download can replace an unreadable entry.
+    }
+    return null;
+  }
+
+  // Check the filesystem while the engine starts. Otherwise the estimate for
+  // a new game would include system files already stored by a previous build.
+  for (const entry of assets.values()) {
+    if (entry.kind === 'filesystem') entry.initial = read(entry);
+  }
+
+  async function load(entry, input, options) {
+    const hit = await read(entry);
+    if (hit) return hit;
+    const cache = await storage;
     report(entry, 'Downloading', 0);
     const response = await fetch(input, {...options, cache: 'no-store'});
     if (response.status !== 200) {
@@ -100,6 +119,12 @@ function installDemoCache(config, report) {
       return fetch(input, options);
     }
     try {
+      const initial = entry.initial;
+      entry.initial = null;
+      if (initial) {
+        const hit = await initial;
+        if (hit) return hit;
+      }
       // Serialize the lookup and fill across player tabs for just this archive.
       if (navigator.locks) {
         let started = false;

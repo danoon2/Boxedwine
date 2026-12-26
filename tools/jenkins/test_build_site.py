@@ -1,3 +1,4 @@
+import hashlib
 import json
 import io
 import re
@@ -635,7 +636,9 @@ class DemoBuildIdentityTests(unittest.TestCase):
                 runtime.mkdir()
                 for name in build_site.webgl_build_identity.RUNTIME_FILES:
                     (runtime / name).write_text(mode + '-' + name)
-                (runtime / 'boxedwine.html').write_text('<head></head><body>' + mode + '</body>')
+                (runtime / 'boxedwine.html').write_text(
+                    '<head></head><body>' + mode +
+                    '<script src=boxedwine-shell.js></script><script src=boxedwine.js async></script></body>')
                 runners.append({'mode': mode, 'label': mode, 'source': runtime})
             root_id = build_site.webgl_build_identity.root_identity(root)
             reports = {root.name: {'archive': root_id['archive'],
@@ -660,10 +663,22 @@ class DemoBuildIdentityTests(unittest.TestCase):
             script = (output / 'demo-player.js').read_text(encoding='utf-8')
             self.assertIn(root_id['archive']['sha256'], script)
             self.assertIn(demos[0]['archive']['revision'], script)
+            self.assertTrue((output / 'demo-player.css').is_file())
+            self.assertTrue((output / 'demo-bridge.js').is_file())
             for runner in runners:
                 mode = runner['mode']
-                self.assertIn('../demo-player.js', (output / mode / 'boxedwine.html').read_text())
-                self.assertNotIn('demo-player.js', (runner['source'] / 'boxedwine.html').read_text())
+                player = (output / mode / 'boxedwine.html').read_text(encoding='utf-8')
+                self.assertIn('../demo-player.js', player)
+                self.assertIn('id="demo-progress"', player)
+                self.assertIn('id="system-progress"', player)
+                self.assertNotIn('@@', player)
+                frame = next((output / mode).glob('runner-*.html'))
+                digest = hashlib.sha256(frame.read_bytes()).hexdigest()
+                self.assertIn(f'data-runtime="runner-{digest}.html"', player)
+                content = frame.read_text(encoding='utf-8')
+                self.assertLess(content.index('boxedwine-shell.js'), content.index('../demo-bridge.js'))
+                self.assertLess(content.index('../demo-bridge.js'), content.index('boxedwine.js async'))
+                self.assertNotIn('demo-bridge.js', (runner['source'] / 'boxedwine.html').read_text())
                 value = stored[mode][root.name]
                 self.assertIn('buildid=' + value['id'], page)
                 self.assertIn('buildid=' + value['id'], latest)

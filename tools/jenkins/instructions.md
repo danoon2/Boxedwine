@@ -1701,6 +1701,15 @@ and layout are saved in the page URL. Older manifests inherit missing
 `type` (Games, Apps or Benchmarks), `genre`, `year` and optional `displayTitle`
 from `demos.example.json`. The active manifest still controls launch settings.
 
+Each mode's `boxedwine.html` opens the Family PC player. It forwards the
+original query to a same-origin frame, keeping the runner beside its Wasm,
+workers and local ZIP files. The frame's filename contains the SHA-256 of the
+generated runner HTML, so changes to that HTML affect the graphics build ID.
+The bridge runs between `boxedwine-shell.js` and `boxedwine.js` and reports
+downloads, window creation, errors and log output to the surrounding page.
+Open **Troubleshooting** for the console and **Launch settings** to inspect
+the build parameters or open the original runner with its own controls.
+
 The generated player caches complete ZIP downloads in browser Cache Storage
 on HTTPS or localhost. Branches, builds and runner modes under the same
 origin and demos directory share entries. Each filesystem key includes the

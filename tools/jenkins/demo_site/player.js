@@ -1,46 +1,287 @@
+// Family PC player for a Jenkins build. The selected mode and launch URL
+// come from this build's gallery, including local and versioned ZIP bases.
 const config = /*@@ARCHIVES@@*/{};
-const params = new URLSearchParams(location.search);
-const app = params.get('app') || params.get('overlay');
-const root = config.roots[params.get('root')];
-const mode = location.pathname.split('/').at(-2).toUpperCase();
-const title = config.apps[app]?.title || app || 'Boxedwine';
-const header = document.createElement('header');
-header.className = 'demo-heading';
-header.innerHTML = '<a href="../">← Demos</a><strong></strong><small></small>';
-header.querySelector('strong').textContent = title;
-header.querySelector('small').textContent = config.branch + ' #' + config.build + ' · ' + mode +
-  (root?.version ? ' · FS ' + root.version : '');
-const downloads = document.createElement('div');
-downloads.className = 'demo-downloads';
-const rows = new Map();
-
-function progress(entry, status, bytes) {
-  let row = rows.get(entry.key);
-  if (!row) {
-    row = document.createElement('label');
-    row.innerHTML = '<span></span><progress></progress><small></small>';
-    row.querySelector('span').textContent = entry.kind === 'filesystem' ? 'System files' : 'Demo files';
-    row.title = entry.name;
-    row.started = performance.now();
-    downloads.append(row);
-    rows.set(entry.key, row);
+(() => {
+  const stage=document.querySelector('#player-stage');
+  const loading=document.querySelector('#player-loading');
+  const status=document.querySelector('#player-status');
+  const detail=document.querySelector('#player-status-detail');
+  const downloads=document.querySelector('#downloads');
+  const rows={demo:document.querySelector('#demo-download'),system:document.querySelector('#system-download')};
+  const output=document.querySelector('#player-console');
+  const restart=document.querySelector('#restart-demo');
+  const fullscreen=document.querySelector('#fullscreen-demo');
+  const capture=document.querySelector('#capture-mouse');
+  const captureStatus=document.querySelector('#capture-status');
+  const settings=document.querySelector('#launch-settings');
+  const params=new URLSearchParams(location.search);
+  const app=params.get('app')||params.get('overlay');
+  const demo=config.apps[app];
+  const root=config.roots[params.get('root')];
+  const mode=location.pathname.split('/').at(-2);
+  const runtime=new URL(stage.dataset.runtime,location.href);
+  runtime.search=location.search;
+  const buildLabel=config.branch+' #'+config.build+' · '+mode.toUpperCase()+(root?.version?' · FS '+root.version:'');
+  let frame, started=false, failed=false, windowReady=false, slowTimer;
+  const systemBytes=root?.bytes||0;
+  let systemCached=false,transfer,rateTimer;
+  const logLimit=100000;
+  function size(bytes) {
+    if(bytes<1000000)return Math.round(bytes/1000)+' KB';
+    return (bytes/1000000).toFixed(1)+' MB';
   }
-  const bar = row.querySelector('progress');
-  row.classList.toggle('downloading', status === 'Downloading');
-  bar.max = entry.bytes;
-  bar.value = bytes;
-  let text = (entry.bytes / 1048576).toFixed(1) + ' MB · ' + status;
-  if (status === 'Downloading' && bytes) {
-    const speed = bytes * 1000 / Math.max(1, performance.now() - row.started);
-    text = Math.floor(bar.position * 100) + '% · ' + (speed / 1048576).toFixed(1) + ' MB/s · ' +
-      Math.ceil(Math.max(0, entry.bytes - bytes) / speed) + 's left';
+  function remaining(seconds) {
+    const s=Math.ceil(seconds);
+    if(s<60)return s+' sec';
+    if(s<3600)return Math.floor(s/60)+' min'+(s%60?' '+s%60+' sec':'');
+    return Math.floor(s/3600)+' hr '+Math.floor(s%3600/60)+' min';
   }
-  row.querySelector('small').textContent = text;
-}
-
-installDemoCache(config, progress);
-document.addEventListener('DOMContentLoaded', () => {
-  document.title = title + ' · ' + mode + ' · Boxedwine';
-  document.body.prepend(header);
-  document.querySelector('#loading').append(downloads);
-});
+  function drawRow(kind,loaded,total,state) {
+    const row=rows[kind],bar=row.querySelector('progress');
+    row.dataset.state=state;
+    const waiting=state==='waiting',done=state==='done';
+    const percent=done?100:waiting?0:total?Math.min(99,Math.floor(100*loaded/total)):null;
+    if(percent===null)bar.removeAttribute('value');
+    else bar.value=percent;
+    row.querySelector('.download-percent').textContent=percent===null?'…':percent+'%';
+    const amount=row.querySelector('.download-size');
+    if(waiting)amount.textContent=total?size(total):'Waiting';
+    else if(done||!total)amount.textContent=size(loaded);
+    else if(total<1000000)amount.textContent=Math.round(loaded/1000)+' / '+size(total);
+    else amount.textContent=(loaded/1000000).toFixed(1)+' / '+size(total);
+  }
+  function stopRate() {
+    clearInterval(rateTimer);
+    transfer=null;
+  }
+  function updateRate() {
+    if(!transfer)return;
+    const now=performance.now(),{history,loaded,total,kind}=transfer;
+    history.push({now,loaded});
+    while(history.length>1&&now-history[1].now>=4000)history.shift();
+    const elapsed=now-history[0].now;
+    // Short cache reads finish before we publish a speed. Include idle
+    // seconds in the rolling average so stalled downloads don't keep an ETA.
+    if(elapsed<950)return;
+    const rate=(loaded-history[0].loaded)*1000/elapsed;
+    if(!rate){
+      if(elapsed>=4000)detail.textContent='Waiting for more data…';
+      return;
+    }
+    const pending=kind==='demo'&&!systemCached?systemBytes:0;
+    const eta=total>loaded&&(kind==='system'||systemCached||pending)?(total-loaded+pending)/rate:0;
+    detail.textContent=size(rate)+'/s'+(eta?' · About '+remaining(eta)+' left':'');
+  }
+  function trackDownload({kind,loaded,total,done,cached=false}) {
+    if(started||failed||!(kind==='demo'||kind==='system'))return;
+    if(kind==='system'&&!total)total=systemBytes;
+    drawRow(kind,loaded,total,done?'done':'active');
+    if(cached)rows[kind].querySelector('.download-size').textContent='Cached';
+    if(kind==='system')systemCached=cached;
+    if(systemCached&&kind==='system'){
+      // The lookup can finish before, during or after the demo download.
+      if(rows.demo.dataset.state!=='done')return;
+    }
+    clearTimeout(slowTimer);
+    if(done){
+      stopRate();
+      if(kind==='demo'&&!systemCached)detail.textContent='Preparing system files…';
+      else {
+        status.textContent=`Starting ${demo.title}…`;
+        detail.textContent='Downloads complete.';
+      }
+    }else if(transfer?.kind!==kind){
+      stopRate();
+      transfer={kind,loaded,total,history:[{now:performance.now(),loaded:0}]};
+      detail.textContent=kind==='demo'?'Downloading demo files…':'Downloading system files…';
+      rateTimer=setInterval(updateRate,500);
+    }else transfer.loaded=loaded;
+  }
+  function syncMouseCapture() {
+    const doc=frame?.contentDocument;
+    const canvas=doc?.querySelector('#canvas');
+    const locked=!!canvas&&doc.pointerLockElement===canvas;
+    capture.checked=locked;
+    const pointer=doc?.querySelector('#pointerLock');
+    if(pointer) pointer.checked=locked;
+    const supported=typeof canvas?.requestPointerLock==='function';
+    capture.disabled=!started||!windowReady||failed||!supported;
+    captureStatus.textContent=locked?'Mouse captured. Press Esc to release.':
+      started&&windowReady&&!failed&&!supported?'Mouse capture is unavailable in this browser.':'';
+  }
+  function releaseMouseCapture() {
+    const doc=frame?.contentDocument;
+    const pointer=doc?.querySelector('#pointerLock');
+    if(pointer) pointer.checked=false;
+    capture.checked=false;
+    capture.disabled=true;
+    captureStatus.textContent='';
+    if(doc?.pointerLockElement) doc.exitPointerLock();
+  }
+  function captureFailed(playerFrame) {
+    if(playerFrame!==frame||!started||failed) return;
+    syncMouseCapture();
+    if(!capture.checked) captureStatus.textContent='Mouse capture was blocked. Click Capture mouse to try again.';
+  }
+  function watchMouseCapture(playerFrame) {
+    const doc=playerFrame.contentDocument;
+    doc.addEventListener('pointerlockchange',()=>{
+      if(playerFrame===frame) syncMouseCapture();
+    });
+    doc.addEventListener('pointerlockerror',()=>captureFailed(playerFrame));
+    syncMouseCapture();
+  }
+  function showError(message) {
+    failed=true;
+    stopRate();
+    downloads.hidden=true;
+    fullscreen.disabled=true;
+    releaseMouseCapture();
+    clearTimeout(slowTimer);
+    loading.hidden=false;
+    loading.classList.add('is-error');
+    status.textContent=message;
+    detail.textContent='Try restarting the demo. More details are available under Troubleshooting.';
+  }
+  function revealWindow() {
+    windowReady=true;
+    if(!started||failed)return;
+    clearTimeout(slowTimer);
+    loading.hidden=true;
+    fullscreen.disabled=!document.fullscreenEnabled;
+    syncMouseCapture();
+  }
+  function launch() {
+    started=false;failed=false;windowReady=false;systemCached=false;
+    stopRate();
+    drawRow('demo',0,demo.bytes,'waiting');
+    drawRow('system',0,systemBytes,'waiting');
+    downloads.hidden=false;
+    releaseMouseCapture();
+    if(frame) frame.remove();
+    output.value='';
+    document.querySelector('#copy-status').textContent='';
+    loading.hidden=false;loading.classList.remove('is-error');
+    status.textContent=`Loading ${demo.title}…`;
+    detail.textContent='Loading the emulator…';
+    fullscreen.disabled=true;
+    frame=document.createElement('iframe');
+    frame.title=`${demo.title} — interactive demo`;
+    frame.allow='autoplay; fullscreen';
+    frame.allowFullscreen=true;
+    const playerFrame=frame;
+    frame.addEventListener('load',()=>{
+      if(playerFrame!==frame) return;
+      if(!playerFrame.contentDocument?.getElementById('canvas')) {
+        showError('The emulator could not be loaded.');
+        return;
+      }
+      watchMouseCapture(playerFrame);
+    });
+    frame.boxedwineConfig=config;
+    frame.src=runtime.href;
+    stage.prepend(frame);
+    restart.disabled=false;
+    clearTimeout(slowTimer);
+    slowTimer=setTimeout(()=>{if(!started&&!failed) detail.textContent='Still loading. Large demos can take longer. You can check Troubleshooting for details or try Restart.';},60000);
+  }
+  window.addEventListener('message',event=>{
+    if(!frame||event.source!==frame.contentWindow||event.origin!==location.origin||event.data?.source!=='boxedwine-player') return;
+    const {type,text}=event.data;
+    if(type==='download')trackDownload(text);
+    if(type==='manual'&&!failed) {
+      stopRate();
+      clearTimeout(slowTimer);
+      loading.hidden=true;
+    }
+    if(type==='log'&&typeof text==='string') {
+      output.value=(output.value+text).slice(-logLimit);
+      if(document.querySelector('#player-troubleshooting').open) output.scrollTop=output.scrollHeight;
+      // Boxedwine emits the same signal used by its desktop launcher when SDL
+      // shows the first window. Emscripten postRun can be much earlier.
+      if(!windowReady && /^Showing Window\r?$/m.test(text))revealWindow();
+    }
+    if(type==='error') showError(started?'The demo stopped unexpectedly.':'This demo could not start.');
+    if(type==='status'&&!failed&&!started&&/^Extracting /.test(text)) {
+      detail.textContent='Extracting demo files…';
+    }
+    if(type==='started'&&!failed) {
+      started=true;
+      stopRate();
+      downloads.hidden=true;
+      clearTimeout(slowTimer);
+      if(windowReady)revealWindow();
+      else {
+        status.textContent=`Starting ${demo.title}…`;
+        detail.textContent='Waiting for the first window to open.';
+        // A build that omits the window log must never leave the screen covered.
+        slowTimer=setTimeout(revealWindow,30000);
+      }
+    }
+    if(type==='ended'&&!failed) {
+      clearTimeout(slowTimer);
+      stopRate();
+      downloads.hidden=true;
+      started=false;
+      releaseMouseCapture();
+      fullscreen.disabled=true;
+      loading.hidden=false;
+      loading.classList.add('is-error');
+      status.textContent='The demo has closed.';
+      detail.textContent='Choose Restart to run it again, or return to Demos.';
+    }
+  });
+  restart.addEventListener('click',()=>{
+    if(started&&!failed&&!window.confirm('Restart this demo? Any unsaved progress will be lost.')) return;
+    launch();
+  });
+  fullscreen.addEventListener('click',async()=>{
+    try {const target=frame.contentDocument.querySelector('#dropzone');await target.requestFullscreen();frame.contentDocument.querySelector('#canvas').focus();}
+    catch {document.querySelector('#copy-status').textContent='Fullscreen is unavailable in this browser.';document.querySelector('#player-troubleshooting').open=true;}
+  });
+  capture.addEventListener('change',()=>{
+    const playerFrame=frame;
+    const doc=playerFrame?.contentDocument;
+    const canvas=doc?.querySelector('#canvas');
+    if(!started||!windowReady||failed||typeof canvas?.requestPointerLock!=='function') {syncMouseCapture();return;}
+    const pointer=doc.querySelector('#pointerLock');
+    if(pointer) pointer.checked=capture.checked;
+    if(!capture.checked) {doc.exitPointerLock();return;}
+    capture.checked=false;
+    capture.disabled=true;
+    captureStatus.textContent='Capturing mouse…';
+    try {
+      // Request synchronously during this click, before its user activation expires.
+      canvas.focus();
+      const request=canvas.requestPointerLock();
+      request?.catch(()=>captureFailed(playerFrame));
+    } catch {captureFailed(playerFrame);}
+  });
+  document.querySelector('#copy-console').addEventListener('click',async()=>{
+    try {await navigator.clipboard.writeText(`${demo.title} · ${buildLabel}\n${output.value}`);document.querySelector('#copy-status').textContent='Log copied.';}
+    catch {output.focus();output.select();document.querySelector('#copy-status').textContent='Select the log and copy it using your keyboard.';}
+  });
+  // A bare runner or an ad hoc archive still has the full file picker and
+  // shell controls. Preserve the caller's exact query string in both paths.
+  if(!demo?.title) {
+    location.replace(runtime.href);
+    return;
+  }
+  document.title=demo.title+' · '+buildLabel+' · Boxedwine';
+  document.querySelector('#player-title').textContent=demo.title;
+  document.querySelector('#build-label').textContent=buildLabel;
+  document.querySelector('#player-category').textContent=
+    [demo.year,demo.genre||demo.type,demo.api].filter(Boolean).join(' · ');
+  document.querySelector('#player-description').textContent=demo.description;
+  if(demo.type!=='Games') document.querySelector('.control-hint').firstChild.textContent='Click inside to use the keyboard. Press ';
+  document.querySelector('#launch-config').textContent=JSON.stringify({
+    branch:config.branch, build:config.build, mode, filesystem:root?.version,
+    params:Object.fromEntries(params)
+  },null,2);
+  document.querySelector('#original-runner').href=runtime.href;
+  settings.hidden=false;
+  document.querySelector('#player-troubleshooting').addEventListener('toggle',()=>{
+    output.scrollTop=output.scrollHeight;
+  });
+  launch();
+})();
