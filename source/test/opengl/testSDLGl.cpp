@@ -17,6 +17,32 @@
 #include <thread>
 #include "../../x11/x11.h"
 #include "knativesystem.h"
+#include "platformOpenGL.h"
+
+void testSDLGlWindowCreationFailure() {
+    extern bool doMainLoop();
+    // Make SDL's temporary context window fail without exhausting host handles.
+    if (SDL_WasInit(SDL_INIT_VIDEO) || !initBoxedwineEvents()) {
+        testFail("GL window failure test requires an idle video backend");
+        return;
+    }
+    const char* driver = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
+    std::string previous = driver ? driver : "";
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "boxedwine-missing-driver", SDL_HINT_OVERRIDE);
+    U32 result = 1;
+    std::thread ui([&]() {
+        doMainLoop();
+        if (!KNativeSystem::getScreen()) KNativeSystem::initWindow(640, 480, 32, 100, 100, B("0"), 0, 0);
+        KOpenGLSdl gl;
+        result = gl.glCreateContext(nullptr, std::make_shared<GLPixelFormat>(), 0, 0, 0, 0, 0);
+    });
+    ui.join();
+    SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+    if (!previous.empty()) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, previous.c_str());
+    KNativeSystem::shutdown();
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+    if (result) testFail("GL context creation succeeded without a window");
+}
 
 void testSDLGlConcurrentInitialization() {
     extern std::atomic<int> platformThreadCount;

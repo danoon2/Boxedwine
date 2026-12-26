@@ -94,12 +94,14 @@ void testX11WindowAttributes();
 void testX11QueryTree();
 void testX11ConfigureStacking();
 void testX11PointerGrabOwnership();
+void testX11CursorLifetime();
 void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
 void testX11RelativeMouseCoordinates();
 void testX11RaisedTransientWindow();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
+void testSDLGlWindowCreationFailure();
 void testSDLGlConcurrentInitialization();
 void testSDLGlThreadExitReleasesBinding();
 #endif
@@ -1289,8 +1291,10 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11QueryTree, "Test X11 query tree across clients and reparenting"},
     {testX11ConfigureStacking, "Test X11 sibling and conditional stacking"},
     {testX11PointerGrabOwnership, "Test X11 pointer grab ownership across clients"},
+    {testX11CursorLifetime, "Test X11 cursor lifetime after XFreeCursor"},
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
+    {testSDLGlWindowCreationFailure, "Test SDL GL temporary window creation failure", TEST_ENTRY_SERIAL},
     {testSDLGlConcurrentInitialization, "Test SDL GL concurrent initialization", TEST_ENTRY_SERIAL},
     {testSDLGlThreadExitReleasesBinding, "Test SDL GL thread exit releases binding", TEST_ENTRY_SERIAL},
 #endif

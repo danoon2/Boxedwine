@@ -1768,13 +1768,18 @@ static void x11_DefineCursor(CPU* cpu) {
         EAX = BadWindow;
         return;
     }
-    window->cursor = server->getCursor(ARG3);
+    XCursorPtr cursor = server->getCursor(ARG3);
+    if (ARG3 && !cursor) {
+        EAX = BadCursor;
+        return;
+    }
+    std::atomic_store(&window->cursor, cursor);
     server->updateCursor(window);
     EAX = Success;
 }
 
 static void x11_FreeCursor(CPU* cpu) {
-    kwarn("x11_FreeCursor");
+    EAX = XServer::getServer()->removeCursor(ARG2);
 }
 
 // int XSetFunction(Display* display, GC gc, int function)
@@ -3103,7 +3108,6 @@ void x11_CursorImagesDestroy(CPU* cpu) {
 
 // Cursor XcursorImagesLoadCursor(Display* dpy, const XcursorImages* images)
 void x11_CursorImagesLoadCursor(CPU* cpu) {
-    KThread* thread = cpu->thread;
     KMemory* memory = cpu->memory;
     XServer* server = XServer::getServer();
     U32 address = ARG2;
@@ -3117,13 +3121,23 @@ void x11_CursorImagesLoadCursor(CPU* cpu) {
     if (images.nimage > 1) {
         klog("x11_CursorImagesLoadCursor animated cursors not supported, will use first frame");
     }
-    XCursorPtr cursor = std::make_shared<XCursor>(0);
-    server->addCursor(cursor);
-    EAX = cursor->id;
-
     XcursorImage frame;
     frame.read(memory, memory->readd(images.imagesAddress));
-    KNativeSystem::getScreen()->buildCursor(thread, cursor, frame.pixelsAddress, frame.width, frame.height, frame.xhot, frame.yhot);
+    if (!frame.width || !frame.height || frame.xhot >= frame.width || frame.yhot >= frame.height ||
+            (U64)frame.width * frame.height > 0xffffffffu / sizeof(U32)) {
+        EAX = 0;
+        return;
+    }
+    // The client can destroy its XcursorImage before the cursor is selected.
+    XCursorPtr cursor = std::make_shared<XCursor>(0);
+    cursor->x = frame.xhot;
+    cursor->y = frame.yhot;
+    cursor->width = frame.width;
+    cursor->height = frame.height;
+    cursor->pixels.resize(frame.width * frame.height);
+    memory->memcpy(cursor->pixels.data(), frame.pixelsAddress, frame.width * frame.height * sizeof(U32));
+    server->addCursor(cursor);
+    EAX = cursor->id;
 }
 
 // Cursor XcursorLibraryLoadCursor(Display* dpy, const char* file)

@@ -750,6 +750,14 @@ XCursorPtr XServer::getCursor(U32 id) {
 	return cursors.get(id);
 }
 
+int XServer::removeCursor(U32 id) {
+	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
+	if (!cursors.contains(id)) return BadCursor;
+	// Free the XID immediately. Windows that selected it retain their own references.
+	cursors.remove(id);
+	return Success;
+}
+
 void XServer::updateCursor(const XWindowPtr& wnd) {
 	XWindowPtr pointer = pointerWindow;
 	// Cursor=None inherits from the nearest ancestor with a cursor. Wine can
@@ -760,7 +768,7 @@ void XServer::updateCursor(const XWindowPtr& wnd) {
 			KNativeSystem::getScreen()->setCursor(pointer->getCursor());
 			return;
 		}
-		if (current->cursor) return; // This descendant overrides the changed ancestor.
+		if (std::atomic_load(&current->cursor)) return; // This descendant overrides the changed ancestor.
 	}
 }
 

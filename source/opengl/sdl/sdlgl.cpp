@@ -780,6 +780,9 @@ U32 KOpenGLSdl::glCreateContext(KThread* thread, const std::shared_ptr<GLPixelFo
     KNativeSystem::getCurrentInput()->runOnUiThread([&]() {
         window = SDLGlWindow::createWindow(pixelFormat, major, minor, profile, flags, 100, 100, nullptr);
         });
+    if (!window || !window->window) {
+        return 0;
+    }
 
     SDLGlContextPtr restoreContext;
     bool needToRestore = false;

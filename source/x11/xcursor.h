@@ -59,6 +59,9 @@ public:
 	U32 x = 0;
 	U32 y = 0;
 	U32 shape = 0;
+	U32 width = 0;
+	U32 height = 0;
+	std::vector<U32> pixels;
 };
 
 typedef std::shared_ptr<XCursor> XCursorPtr;

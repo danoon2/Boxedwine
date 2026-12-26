@@ -171,6 +171,7 @@ KNativeScreenSDL::KNativeScreenSDL(U32 cx, U32 cy, U32 bpp, int scaleX, int scal
 }
 
 KNativeScreenSDL::~KNativeScreenSDL() {
+    SDL_DestroyCursor(activeCursor);
     destroyMainWindow();
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
     delete[] emscriptenSoftwareBuffer;
@@ -934,25 +935,6 @@ bool KNativeScreenSDL::saveBmp(const BString& filepath, U8* buffer, U32 bpp, U32
     return true;
 }
 
-void KNativeScreenSDL::buildCursor(KThread* thread, const std::shared_ptr<XCursor>& cursor, U32 pixelsAddress, U32 width, U32 height, S32 xHot, S32 yHot) {
-    if (KSystem::videoOption == VIDEO_NO_WINDOW) {
-        return;
-    }
-    U8* buffer = thread->memory->lockReadOnlyMemory(pixelsAddress, width * height * 4);
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_GetPixelFormatForMasks(32, 0xff0000, 0xff00, 0xff, 0xff000000), buffer, width * 4);
-    SDL_Cursor* sdlCursor = SDL_CreateColorCursor(surface, xHot, yHot);
-
-    thread->memory->unlockMemory(buffer);
-    SDL_DestroySurface(surface);
-
-    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
-    SDL_Cursor* prev = cursors.get(cursor->id);
-    if (prev) {
-        SDL_DestroyCursor(prev);
-    }
-    cursors.set(cursor->id, sdlCursor);
-}
-
 static SDL_Cursor* createPixmapCursor(const XCursor& cursor) {
     const auto& source = cursor.pixmap;
     const auto& mask = cursor.mask;
@@ -983,89 +965,67 @@ static SDL_Cursor* createPixmapCursor(const XCursor& cursor) {
     return result;
 }
 
-void KNativeScreenSDL::setCursor(const std::shared_ptr<XCursor>& cursor) {
-    if (KSystem::videoOption == VIDEO_NO_WINDOW) {
-        return;
+static SDL_Cursor* createCursor(const XCursorPtr& cursor) {
+    if (!cursor) return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+    if (!cursor->pixels.empty()) {
+        SDL_Surface* surface = SDL_CreateSurfaceFrom(cursor->width, cursor->height, SDL_PIXELFORMAT_ARGB8888,
+            cursor->pixels.data(), cursor->width * 4);
+        if (!surface) return nullptr;
+        SDL_Cursor* result = SDL_CreateColorCursor(surface, cursor->x, cursor->y);
+        SDL_DestroySurface(surface);
+        return result;
     }
-    SDL_Cursor* sdlCursor;
-    bool cached;
+    switch (cursor->shape) {
+    case 0:
+        if (cursor->pixmap) return createPixmapCursor(*cursor);
+        if (!KSystem::disableHideCursor && cursor->fg.red == 0 && cursor->fg.blue == 0 && cursor->fg.green == 0 &&
+                cursor->bg.red == 0 && cursor->bg.green == 0 && cursor->bg.blue == 0) return nullptr;
+        break;
+    case 22: // XC_center_ptr
+    case 64: // XC_icon
+    case 68: // XC_left_ptr
+    case 92: // XC_question_arrow
+    case 132: // XC_top_left_arrow
+        break;
+    case 52: // XC_fleur
+    case 134: // XC_top_left_corner
+    case 136: // XC_top_right_corner
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+    case 60: // XC_hand2
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    case 88: // XC_pirate
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
+    case 108: // XC_sb_h_double_arrow
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+    case 116: // XC_sb_v_double_arrow
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+    case 130: // XC_tcross
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+    case 150: // XC_watch
+    case 1000: // left_ptr_watch
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
+    case 152: // XC_xterm
+        return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+    default:
+        klog_fmt("KNativeScreenSDL::setCursor cursor shape not defined for %d", cursor->shape);
+        break;
+    }
+    return SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+}
 
-    {
-        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
-        sdlCursor = cursors.get(cursor->id);
-        cached = cursors.contains(cursor->id);
-    }
-    if (!cached) {
-        switch (cursor->shape) {
-        case 0:
-            if (cursor->pixmap) {
-                sdlCursor = createPixmapCursor(*cursor);
-            } else if (!KSystem::disableHideCursor && cursor->fg.red == 0 && cursor->fg.blue == 0 && cursor->fg.green == 0 && cursor->bg.red == 0 && cursor->bg.green == 0 && cursor->bg.blue == 0) {
-                sdlCursor = nullptr;
-            } else {
-                sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            }
-            break;
-        case 22: // XC_center_ptr
-            // :TODO:
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            break;
-        case 52: // XC_fleur
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
-            break;
-        case 60: // XC_hand2
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
-            break;
-        case 64: // XC_icon
-            // :TODO:
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
-            break;
-        case 68: // XC_left_ptr
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            break;
-        case 88: // XC_pirate
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
-            break;
-        case 108: // XC_sb_h_double_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
-            break;
-        case 116: // XC_sb_v_double_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
-            break;
-        case 130: // XC_tcross
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
-            break;
-        case 132: // XC_top_left_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            break;
-        case 134: // XC_top_left_corner
-        case 136: // XC_top_right_corner
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
-            break;
-        case 150: // XC_watch
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
-            break;
-        case 152: // XC_xterm
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-            break;    
-        case 1000: // left_ptr_watch
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
-            break;
-        case 92: // XC_question_arrow
-            // :TODO:
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            break;
-        default:
-            klog_fmt("KNativeScreenSDL::setCursor cursor shape not defined for %d", cursor->shape);
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-            break;
-        }
-        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
-        cursors.set(cursor->id, sdlCursor);
-    }
-    if (XServer* server = XServer::getServer(true)) server->setMouseCursorVisible(sdlCursor != nullptr);
+void KNativeScreenSDL::setCursor(const XCursorPtr& cursor) {
+    if (KSystem::videoOption == VIDEO_NO_WINDOW) return;
     DISPATCH_MAIN_THREAD_BLOCK_THIS_BEGIN
-        input->setCursor(sdlCursor);
+        // SDL cursor operations belong on the UI thread. Replace the input's
+        // borrowed pointer before destroying the old cursor, even when released.
+        SDL_Cursor* previous = activeCursor;
+        if (!cursor || cursor->id != activeCursorId) {
+            activeCursor = createCursor(cursor);
+            activeCursorId = cursor ? cursor->id : 0;
+        }
+        if (XServer* server = XServer::getServer(true)) server->setMouseCursorVisible(activeCursor != nullptr);
+        input->setCursor(activeCursor);
+        if (previous != activeCursor) SDL_DestroyCursor(previous);
 #ifdef __APPLE__
         macCursorUpdate();
 #endif

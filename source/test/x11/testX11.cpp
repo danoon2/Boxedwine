@@ -1362,6 +1362,54 @@ void testX11RelativeMouseCoordinates() {
     server->closeDisplay(context.thread, display);
 }
 
+void testX11CursorLifetime() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    CPU* cpu = testContext().cpu;
+    auto memory = cpu->memory;
+    auto call = [&](U32 function, std::initializer_list<U32> args) {
+        U32 offset = 4;
+        for (U32 arg : args) {
+            memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + offset, arg);
+            offset += 4;
+        }
+        callX11(cpu, function);
+        return EAX;
+    };
+    auto root = server->getRoot();
+    auto window = server->createNewWindow(0, root, 8, 8, root->getDepth(), 0, 0, InputOutput, 0, root->getVisual());
+    auto child = server->createNewWindow(0, window, 4, 4, root->getDepth(), 0, 0, InputOutput, 0, root->getVisual());
+    U32 images = TEST_HEAP_ADDRESS, image = images + 16, pixels = image + 32;
+    XcursorImages::write(memory, images, 1, images + 12);
+    memory->writed(images + 12, image);
+    XcursorImage::write(memory, image, 2, 1, pixels);
+    memory->writed(image + 16, 1);
+    memory->writed(image + 20, 0);
+    memory->writed(pixels, 0xff123456);
+    memory->writed(pixels + 4, 0);
+    U32 id = call(X11_CURSOR_IMAGES_LOAD_CURSOR, {0, images});
+    memory->writed(pixels, 0); // The client owns and can reuse the image buffer.
+    std::weak_ptr<XCursor> selected = server->getCursor(id);
+    if (!id || call(X11_DEFINE_CURSOR, {0, window->id, id}) != Success ||
+            call(X11_FREE_CURSOR, {0, id}) != Success || server->getCursor(id))
+        testFail("XFreeCursor did not retire the selected cursor ID");
+    if (call(X11_FREE_CURSOR, {0, id}) != BadCursor || call(X11_DEFINE_CURSOR, {0, window->id, id}) != BadCursor)
+        testFail("A freed cursor ID was still usable");
+    {
+        auto inherited = child->getCursor();
+        if (!inherited || inherited != selected.lock() || inherited->x != 1 ||
+                inherited->pixels.size() != 2 || inherited->pixels[0] != 0xff123456)
+            testFail("A selected cursor lost its image or hotspot after XFreeCursor");
+    }
+    if (call(X11_DEFINE_CURSOR, {0, window->id, None}) != Success || !selected.expired())
+        testFail("Replacing the final window reference leaked a cursor");
+    server->destroyWindow(child->id);
+    server->destroyWindow(window->id);
+}
+
 void testX11PointerGrabOwnership() {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
     x11_init();

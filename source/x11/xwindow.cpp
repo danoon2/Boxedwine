@@ -1476,10 +1476,8 @@ XWindowPtr XWindow::getLeastCommonAncestor(const XWindowPtr& wnd) {
 }
 
 XCursorPtr XWindow::getCursor() {
-	if (cursor) {
-		return cursor;
-	}
-	return parent->getCursor();
+	XCursorPtr selected = std::atomic_load(&cursor);
+	return selected || !parent ? selected : parent->getCursor();
 }
 
 XWindowPtr XWindow::getTopMappedChild() {
