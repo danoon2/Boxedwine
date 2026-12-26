@@ -27,7 +27,7 @@ class ContainerBuildTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_archive_excludes_host_binaries_custom_libraries_and_git_metadata(self):
-        for relative in ('project/linux/Build/Release/boxedwine', 'project/linux/linux_build/lib/libSDL2.so',
+        for relative in ('project/linux/Build/Release/boxedwine', 'project/linux/linux_build/lib/libSDL3.so',
                          'project/linux/.git/config', 'project/linux/__pycache__/old.pyc',
                          'source/old.o', 'source/old.d', 'source/main.cpp', 'project/linux/makefile'):
             path = self.root / relative; path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,7 +69,7 @@ class ContainerBuildTests(unittest.TestCase):
         docker = container.run_command('docker', 'sha256:test', self.root, 'arm64', '1', 8)
         self.assertNotIn('--userns=keep-id', docker)
 
-    def run_build(self, fail=False, incomplete=False):
+    def run_build(self, fail=False, incomplete=False, test_only=False):
         commands = []
         def run(command, **kwargs):
             commands.append(command)
@@ -79,6 +79,8 @@ class ContainerBuildTests(unittest.TestCase):
                 self.assertFalse(kwargs['stdin'].closed)
                 if fail:
                     raise subprocess.CalledProcessError(1, command)
+                if '--test-only' in command:
+                    return subprocess.CompletedProcess(command, 0)
                 exported = Path(command[command.index('--volume') + 1].removesuffix(':/output:Z'))
                 (exported / 'boxedwine_26.1.0-1_arm64.deb').write_bytes(b'new')
                 if not incomplete:
@@ -91,8 +93,16 @@ class ContainerBuildTests(unittest.TestCase):
              patch.object(container.platform, 'machine', return_value='aarch64'), \
              patch.object(container, 'source_archive', side_effect=lambda p: p.write_bytes(b'tar fixture')), \
              patch.object(container.subprocess, 'run', side_effect=run):
-            result = container.build('podman', 'arm64', '1', 8)
+            result = container.build('podman', 'arm64', '1', 8, test_only=test_only)
         return result, commands
+
+    def test_unit_suite_runs_in_image_and_leaves_packages_alone(self):
+        _, commands = self.run_build(test_only=True)
+        self.assertIn('sha256:test', commands[-1])
+        self.assertEqual(commands[-1][-1], '--test-only')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_build(fail=True, test_only=True)
+        self.assertEqual((self.destination / 'previous.deb').read_bytes(), b'previous')
 
     def test_success_publishes_complete_output_using_built_image_id(self):
         result, commands = self.run_build()

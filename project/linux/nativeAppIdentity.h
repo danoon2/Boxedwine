@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -59,9 +59,9 @@ inline void initializeLinuxAppIcon() {
 inline void linuxAppSetWindowIcon(SDL_Window* window) {
     auto& icon = linuxAppIcon();
     if (!window || !icon.valid) return;
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(icon.pixels.data(), 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_BGRA32);
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(64, 64, SDL_PIXELFORMAT_BGRA32, icon.pixels.data(), 64 * 4);
     if (surface) {
         SDL_SetWindowIcon(window, surface);
-        SDL_FreeSurface(surface);
+        SDL_DestroySurface(surface);
     }
 }

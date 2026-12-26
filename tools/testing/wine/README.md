@@ -131,7 +131,7 @@ On Ubuntu or Debian, install the BoxedWine build dependencies and Python 3:
 
 ```bash
 sudo apt update
-sudo apt install build-essential libsdl2-dev libssl-dev libminizip-dev \
+sudo apt install build-essential libsdl3-dev libssl-dev libminizip-dev \
     libcurl4-openssl-dev python3 unzip
 ```
 

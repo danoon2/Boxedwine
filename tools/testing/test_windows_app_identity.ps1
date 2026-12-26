@@ -7,15 +7,16 @@ $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudi
 if (-not $installation) { throw 'Visual Studio C++ tools are required.' }
 $vcvars = Join-Path $installation 'VC\Auxiliary\Build\vcvarsall.bat'
 $target = switch ($Platform) { 'Win32' { 'x64_x86' } 'ARM64' { 'x64_arm64' } default { 'x64' } }
-$library = if ($Platform -eq 'Win32') { 'project\msvc\BoxedWine\Release\SDL2.lib' } else { "project\msvc\BoxedWine\$Platform\Release\SDL2.lib" }
-if (-not (Test-Path (Join-Path $repository $library))) { throw "Build Release SDL2 for $Platform first." }
+$sdk = "project\msvc\BoxedWine\Build\sdl3\$Platform\install\Release"
+$library = "$sdk\lib\SDL3-static.lib"
+if (-not (Test-Path (Join-Path $repository $library))) { throw "Build Release SDL3 for $Platform first." }
 $output = Join-Path $repository "tmp\windows-app-identity-checks\$Platform"
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $batch = Join-Path $output 'build.cmd'
 $commands = @(
     '@echo off', "call `"$vcvars`" $target >nul", 'if errorlevel 1 exit /b 1',
     "cd /d `"$output`"",
-    "cl /nologo /EHsc /std:c++17 /MT /I`"$repository\lib\sdl2\include`" `"$repository\tools\testing\test_windows_app_identity.cpp`" `"$repository\platform\windows\windowsAppIdentity.cpp`" /Feidentity.exe /link `"$repository\$library`" crypt32.lib user32.lib gdi32.lib winmm.lib imm32.lib ole32.lib oleaut32.lib setupapi.lib version.lib advapi32.lib shell32.lib uuid.lib",
+    "cl /nologo /EHsc /std:c++17 /MT /I`"$repository\$sdk\include`" `"$repository\tools\testing\test_windows_app_identity.cpp`" `"$repository\platform\windows\windowsAppIdentity.cpp`" /Feidentity.exe /link `"$repository\$library`" crypt32.lib user32.lib gdi32.lib winmm.lib imm32.lib ole32.lib oleaut32.lib setupapi.lib version.lib advapi32.lib shell32.lib uuid.lib dinput8.lib",
     'exit /b %errorlevel%'
 )
 [IO.File]::WriteAllLines($batch, $commands, [Text.Encoding]::Default)

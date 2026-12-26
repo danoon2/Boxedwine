@@ -16,7 +16,7 @@ install -Dm644 zenity/COPYING /app/share/licenses/zenity/COPYING
 
 cd project/linux
 # GLEW includes the optional GLU headers by default. The emulator only uses GL.
-make native-ui JOBS="$jobs" GCC_EXTRA_FLAGS=-DGLEW_NO_GLU
+make native-ui JOBS="$jobs" SDL3_ARCHIVE="$PWD/../../sdl3.tar.gz" GCC_EXTRA_FLAGS=-DGLEW_NO_GLU
 mkdir -p /app/lib/boxedwine
 cp -a Build/NativeUI/{boxedwine-ui,Runtime,ui} /app/lib/boxedwine/
 strip --strip-unneeded /app/lib/boxedwine/Runtime/boxedwine-engine

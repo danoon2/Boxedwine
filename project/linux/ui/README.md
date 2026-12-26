@@ -27,7 +27,7 @@ sudo dnf install python3-gobject gtk4 libadwaita
 ```
 
 The emulator also needs the existing Linux build dependencies from
-`project/linux/buildInstructions.txt` (C++20 compiler, SDL2, Wayland, OpenGL, zlib,
+`project/linux/buildInstructions.txt` (C++20 compiler, SDL3, Wayland, OpenGL, zlib,
 curl, and OpenSSL development packages).
 
 The CD-ROM status bar supports native Wayland and X11. On Wayland, the bar and
@@ -43,8 +43,8 @@ uses Wayland when the guest does, even if the launcher forces its own UI to X11.
 Run the status-bar lifecycle and input-routing checks in a desktop session:
 
 ```sh
-SDL_VIDEODRIVER=wayland make -C project/linux test-cdrom-statusbar
-SDL_VIDEODRIVER=x11 make -C project/linux test-cdrom-statusbar
+SDL_VIDEO_DRIVER=wayland make -C project/linux test-cdrom-statusbar
+SDL_VIDEO_DRIVER=x11 make -C project/linux test-cdrom-statusbar
 ```
 
 Add `STATUSBAR_TEST_ARGS=--native-picker` to the Wayland command to also open
@@ -272,7 +272,7 @@ python3 ui/build.py --prefix /usr --destdir /tmp/boxedwine-package
 ```
 
 Put the prefix's `bin` directory on PATH for desktop launchers. A package should
-declare its GTK, libadwaita, Python GObject, SDL2, OpenGL, curl, OpenSSL and zlib
+declare its GTK, libadwaita, Python GObject, OpenGL, curl, OpenSSL and zlib
 runtime dependencies. For Debian-family systems, prefer the `.deb` package.
 RPM and a signed APT update repository are not provided yet.
 

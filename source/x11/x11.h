@@ -223,7 +223,7 @@ typedef XID KeySym;
 #define ColormapChangeMask		(1L<<23)
 #define OwnerGrabButtonMask		(1L<<24)
 
-	/* Event names.  Used in "type" field in XEvent structures.  Not to be
+	/* Event names.  Used in "type" field in GuestXEvent structures.  Not to be
 	confused with event masks above.  They start from 2 because 0 and 1
 	are reserved in the protocol for errors and replies. */
 
@@ -756,7 +756,7 @@ struct XGenericEventCookie {
  * this union is defined so Xlib can always use the same sized
  * event structure internally, to avoid memory fragmentation.
  */
-union XEvent {
+union GuestXEvent {
 	S32 type;		/* must not be changed; first element */
 	XAnyEvent xany;
 	XKeyEvent xkey;
@@ -794,7 +794,7 @@ union XEvent {
 	U32 pad[24];
 };
 
-static_assert(sizeof(XEvent) == 96, "emulation expects sizeof(XEvent) to be 96");
+static_assert(sizeof(GuestXEvent) == 96, "emulation expects sizeof(GuestXEvent) to be 96");
 
 /* Property notification */
 

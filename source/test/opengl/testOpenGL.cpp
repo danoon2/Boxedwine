@@ -8,6 +8,7 @@
  */
 
 #include "boxedwine.h"
+#include "../../../platform/sdl/sdlWindow.h"
 
 #if defined(__TEST) && defined(BOXEDWINE_OPENGL)
 #include GLH
@@ -206,7 +207,7 @@ void testOpenGLMarshalPointerWidths() {
 
 #if defined(__TEST) && defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED) && defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_OPENGL_BOOTSTRAP_TEST_ONLY)
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include GLH
 
 #include "../../opengl/emscriptenGLProcAddress.h"
@@ -215,7 +216,7 @@ void testOpenGLMarshalPointerWidths() {
 #include "../cpu/testCPU.h"
 
 void testEmscriptenMtOpenGLProcAddressBootstrap() {
-    SDL_Window* window = SDL_CreateWindow(
+    SDL_Window* window = createSdlWindow(
         "BoxedWine OpenGL bootstrap test",
         SDL_WINDOWPOS_UNDEFINED,
         SDL_WINDOWPOS_UNDEFINED,

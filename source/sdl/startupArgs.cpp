@@ -1418,7 +1418,7 @@ bool StartUpArgs::parseStartupArgs(int argc, const char **argv) {
     }
     if (!this->root.length()) {
 #ifdef __ANDROID__
-        this->root=SDL_AndroidGetExternalStoragePath();
+        this->root=SDL_GetAndroidExternalStoragePath();
         this->root+="/root";
 #else
         this->root=KNativeSystem::getLocalDirectory()+"root";

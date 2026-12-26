@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 The Boxedwine Team
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Install the pinned SDL 2 Mac framework, preserving an existing install on failure."""
+"""Install a pinned Mac SDL framework, preserving an existing install on failure."""
 import argparse
 import fcntl
 import hashlib
@@ -15,8 +15,8 @@ import tempfile
 from fetch_moltenvk import digest, matches
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = ROOT / "resources/sdl-mac.lock.json"
-DESTINATION = ROOT / "lib/mac/SDL2.framework"
+LOCK = ROOT / "resources/sdl3.lock.json"
+DESTINATION = ROOT / "lib/mac/SDL3.framework"
 
 
 def framework_digest(framework):
@@ -42,7 +42,8 @@ def stage(archive, pin, staging):
         subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-quiet",
                         "-mountpoint", str(mount), str(archive.resolve())], check=True)
         try:
-            shutil.copytree(mount / "SDL2.framework", staging, symlinks=True)
+            framework = mount / "SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
+            shutil.copytree(framework, staging, symlinks=True)
         finally:
             subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", str(mount)], check=True)
     if framework_digest(staging) != pin["frameworkTreeSHA256"]:
@@ -80,7 +81,7 @@ def install(pin, destination, cache, archive=None, offline=False):
                     finally:
                         pending.unlink(missing_ok=True)
                 archive = cached
-            staging = temporary / "SDL2.framework"
+            staging = temporary / "SDL.framework"
             stage(archive, pin, staging)
             previous = temporary / "previous.framework"
             if destination.exists():
@@ -97,16 +98,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="use a previously downloaded pinned disk image")
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--output", type=Path, default=DESTINATION)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get(
         "BOXEDWINE_SDL_CACHE", str(Path.home() / "Library/Caches/BoxedwineBuild/sdl"))))
     args = parser.parse_args()
     try:
-        pin = json.loads(LOCK.read_text())
-        install(pin, args.output, args.cache, args.archive, args.offline)
+        lock = json.loads(LOCK.read_text())
+        pin = dict(lock["mac"], version=lock["version"])
+        destination = args.output or DESTINATION
+        install(pin, destination, args.cache, args.archive, args.offline)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"error: {error}\n")
-    print(f"SDL {pin['version']}: verified {args.output}")
+    print(f"SDL {pin['version']}: verified {destination}")
 
 
 if __name__ == "__main__":

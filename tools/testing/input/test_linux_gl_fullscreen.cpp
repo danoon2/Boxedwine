@@ -1,10 +1,11 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later. */
-// Run with make -C project/linux test-native-gl. Use SDL_VIDEODRIVER=wayland
-// or SDL_VIDEODRIVER=x11 (optionally SDL_VIDEO_X11_FORCE_EGL=1) for each backend.
+// Run with make -C project/linux test-native-gl. Use SDL_VIDEO_DRIVER=wayland
+// or SDL_VIDEO_DRIVER=x11 (optionally SDL_VIDEO_FORCE_EGL=1) for each backend.
 #include <GL/glx.h>
+#include "../../../platform/sdl/sdlWindow.h"
 #include <EGL/egl.h>
-#include <SDL.h>
-#include <SDL_opengl.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_opengl.h>
 #include "../../../platform/linux/linuxOpenGL.h"
 #include <cassert>
 #include <cstdio>
@@ -20,12 +21,11 @@ static void logMessage(void*, int, SDL_LogPriority priority, const char* message
 
 // Inspect the real window backbuffer immediately before presentation. Merely
 // checking GL errors or guest readback can pass even when the window is black.
-extern "C" void __real_SDL_GL_SwapWindow(SDL_Window* window);
-extern "C" void __wrap_SDL_GL_SwapWindow(SDL_Window* window) {
+extern "C" bool __real_SDL_GL_SwapWindow(SDL_Window* window);
+extern "C" bool __wrap_SDL_GL_SwapWindow(SDL_Window* window) {
     if (!checkPresentationPixels) {
         ++presentations;
-        __real_SDL_GL_SwapWindow(window);
-        return;
+        return __real_SDL_GL_SwapWindow(window);
     }
     EGLDisplay eglDisplay = eglGetCurrentDisplay();
     EGLSurface eglRead = EGL_NO_SURFACE, eglDraw = EGL_NO_SURFACE;
@@ -47,7 +47,7 @@ extern "C" void __wrap_SDL_GL_SwapWindow(SDL_Window* window) {
         assert(glXMakeContextCurrent(display, draw, draw, context));
     }
     int width, height;
-    SDL_GL_GetDrawableSize(window, &width, &height);
+    SDL_GetWindowSizeInPixels(window, &width, &height);
     auto logical = linuxOpenGLGetViewport(window);
     auto viewport = OpenGLViewport::fit(width, height, logical.guestWidth, logical.guestHeight,
         logical.x != 0 || logical.y != 0);
@@ -67,12 +67,12 @@ extern "C" void __wrap_SDL_GL_SwapWindow(SDL_Window* window) {
     if (eglContext != EGL_NO_CONTEXT) assert(eglMakeCurrent(eglDisplay, eglDraw, eglRead, eglContext));
     else assert(glXMakeContextCurrent(display, draw, read, context));
     ++presentations;
-    __real_SDL_GL_SwapWindow(window);
+    return __real_SDL_GL_SwapWindow(window);
 }
 
 int main(int argc, char**) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
@@ -81,12 +81,12 @@ int main(int argc, char**) {
     int flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
     int windowWidth = 640, windowHeight = 480;
     if (argc > 1) {
-        flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-        SDL_DisplayMode desktop;
-        assert(SDL_GetDesktopDisplayMode(0, &desktop) == 0);
-        windowWidth = desktop.w; windowHeight = desktop.h;
+        flags |= SDL_WINDOW_FULLSCREEN;
+        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        assert(desktop);
+        windowWidth = desktop->w; windowHeight = desktop->h;
     }
-    SDL_Window* window = SDL_CreateWindow("Fullscreen GL regression", 0, 0, windowWidth, windowHeight, flags);
+    SDL_Window* window = createSdlWindow("Fullscreen GL regression", 0, 0, windowWidth, windowHeight, flags);
     assert(window);
     // Production configures the window before creating/binding its GL context.
     assert(linuxOpenGLConfigureFullscreen(window, 160, 90, true));
@@ -95,7 +95,7 @@ int main(int argc, char**) {
     // SDL_GL_CONTEXT_EGL is a creation attribute, not the active backend.
     bool egl = eglGetCurrentContext() == context;
     std::printf("Driver: %s/%s\n", SDL_GetCurrentVideoDriver(), egl ? "EGL" : "GLX");
-    SDL_LogSetOutputFunction(logMessage, nullptr);
+    SDL_SetLogOutputFunction(logMessage, nullptr);
     if (argc > 1) {
         SDL_ShowWindow(window);
         SDL_Delay(100);
@@ -107,7 +107,7 @@ int main(int argc, char**) {
     }
     // Wine resets creation attributes while probing other pixel formats.
     // They must not determine the backend of this already-created context.
-    const SDL_GLattr creationAttributes[] = {SDL_GL_RED_SIZE, SDL_GL_GREEN_SIZE, SDL_GL_BLUE_SIZE,
+    const SDL_GLAttr creationAttributes[] = {SDL_GL_RED_SIZE, SDL_GL_GREEN_SIZE, SDL_GL_BLUE_SIZE,
         SDL_GL_ALPHA_SIZE, SDL_GL_DEPTH_SIZE, SDL_GL_STENCIL_SIZE, SDL_GL_DOUBLEBUFFER,
         SDL_GL_CONTEXT_MAJOR_VERSION, SDL_GL_CONTEXT_MINOR_VERSION, SDL_GL_CONTEXT_PROFILE_MASK};
     int creationValues[sizeof(creationAttributes) / sizeof(*creationAttributes)] = {};
@@ -218,11 +218,11 @@ int main(int argc, char**) {
         SDL_GL_MakeCurrent(window, context);
         linuxOpenGLDestroyWindow(window);
     }
-    SDL_GL_DeleteContext(context);
+    SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);
     // Start windowed, then switch while the guest keeps its context current.
     // The first swap must adopt the guest backing without another MakeCurrent.
-    window = SDL_CreateWindow("Runtime fullscreen GL regression", 20, 20, 160, 90,
+    window = createSdlWindow("Runtime fullscreen GL regression", 20, 20, 160, 90,
         SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     assert(window && linuxOpenGLPrepareWindow(window, 160, 90));
     context = SDL_GL_CreateContext(window);
@@ -234,8 +234,9 @@ int main(int argc, char**) {
     glClear(GL_COLOR_BUFFER_BIT);
     __real_SDL_GL_SwapWindow(window);
     linuxOpenGLEnableFullscreen(window);
-    assert(SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP) == 0);
-    SDL_Delay(250); SDL_PumpEvents();
+    assert(SDL_SetWindowFullscreen(window, true));
+    assert(SDL_SyncWindow(window));
+    SDL_PumpEvents();
     assert(linuxOpenGLSwapBuffers(window));
     expectedColor[0] = 255; expectedColor[1] = 0;
     for (int frame = 0; frame < 3; ++frame) {
@@ -251,9 +252,10 @@ int main(int argc, char**) {
     }
     checkPresentationPixels = true;
     assert(linuxOpenGLResizeFullscreen(window, 160, 90));
-    assert(SDL_SetWindowFullscreen(window, 0) == 0);
+    assert(SDL_SetWindowFullscreen(window, false));
     SDL_SetWindowSize(window, 320, 200);
-    SDL_Delay(250); SDL_PumpEvents();
+    assert(SDL_SyncWindow(window));
+    SDL_PumpEvents();
     assert(!linuxOpenGLResizeFullscreen(window, 320, 200));
     checkPresentationPixels = false;
     assert(linuxOpenGLSwapBuffers(window));
@@ -264,7 +266,7 @@ int main(int argc, char**) {
     assert(presentationErrors == 0 && glGetError() == GL_NO_ERROR);
     SDL_GL_MakeCurrent(window, context);
     linuxOpenGLDestroyWindow(window);
-    SDL_GL_DeleteContext(context);
+    SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);
     SDL_Quit();
     std::puts("PASS: fullscreen aspect/stretch, guest readback, swap, resize and cleanup");

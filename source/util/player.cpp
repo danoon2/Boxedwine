@@ -377,13 +377,13 @@ static void failAutomationTimeout(Player* player, KNativeScreenPtr screen, const
     KSystem::printStacks();
 #endif
     // These files live in the browser's memory filesystem and would otherwise
-    // disappear when emrun closes the failed test. Retain the whole desktop as
+    // disappear when the runner closes the browser. Retain the whole desktop as
     // well as the crop and diff so startup failures can be diagnosed in CI.
     MAIN_THREAD_EM_ASM({
-        if (typeof emrun_file_dump !== 'function') return;
+        if (typeof Module['boxedwineAutomationFileDump'] !== 'function') return;
         for (const name of ['failed.bmp', 'failed_diff.bmp', 'failed-screen.bmp']) {
             try {
-                emrun_file_dump(name, FS.readFile(name));
+                Module['boxedwineAutomationFileDump'](name, FS.readFile(name));
             } catch (error) {
                 console.error('Could not export automation screenshot ' + name + ': ' + error);
             }

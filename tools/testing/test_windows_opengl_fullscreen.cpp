@@ -1,8 +1,9 @@
 /* Copyright (C) 2012-2026 The BoxedWine Team. GPL-2.0-or-later. */
 #define SDL_MAIN_HANDLED
-#include <SDL.h>
-#include <SDL_opengl.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include "../../platform/sdl/sdlWindow.h"
+#include <SDL3/SDL_opengl.h>
+#include "../../platform/sdl/sdlNativeWindow.h"
 #include "../../platform/windows/windowsOpenGL.h"
 #include <cassert>
 #include <cstdio>
@@ -112,10 +113,9 @@ int main(int argc, char** argv) {
         assert(LoadLibraryW(library));
     }
     uiThread = GetCurrentThreadId();
-    SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
-    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
-    if (argc > 1 && SDL_GL_LoadLibrary(argv[1]) != 0) {
+    assert(SDL_Init(SDL_INIT_VIDEO));
+    if (argc > 1 && !SDL_GL_LoadLibrary(argv[1])) {
         std::fprintf(stderr, "Could not load OpenGL library: %s\n", SDL_GetError());
         return 1;
     }
@@ -123,28 +123,27 @@ int main(int argc, char** argv) {
     // and releasing a DC on other threads must not replace/invalidate it.
     // A common DC (the old SDL_RegisterApp default) violates that contract.
     {
-        auto window = SDL_CreateWindow("Native drawing handle", 0, 0, 100, 100, SDL_WINDOW_OPENGL | (lifetimeOnly ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN));
+        auto window = createSdlWindow("Native drawing handle", 0, 0, 100, 100, SDL_WINDOW_OPENGL | (lifetimeOnly ? SDL_WINDOW_HIDDEN : 0));
         assert(window);
-        SDL_SysWMinfo info = {};
-        SDL_VERSION(&info.version);
-        assert(SDL_GetWindowWMInfo(window, &info));
+        NativeWindow info = {};
+        assert(nativeWindow(window, &info));
         auto context = SDL_GL_CreateContext(window);
         assert(context);
-        assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+        assert(SDL_GL_MakeCurrent(nullptr, nullptr));
         for (int i = 0; i < 3; ++i) {
             std::thread borrower([&] {
-                auto dc = GetDC(info.info.win.window);
+                auto dc = GetDC(info.window);
                 assert(dc);
-                ReleaseDC(info.info.win.window, dc);
+                ReleaseDC(info.window, dc);
             });
             borrower.join();
-            auto dc = GetDC(info.info.win.window);
-            assert(dc == info.info.win.hdc);
-            ReleaseDC(info.info.win.window, dc);
-            assert(GetObjectType(info.info.win.hdc) == OBJ_DC);
-            assert(WindowFromDC(info.info.win.hdc) == info.info.win.window);
+            auto dc = GetDC(info.window);
+            assert(dc == info.dc);
+            ReleaseDC(info.window, dc);
+            assert(GetObjectType(info.dc) == OBJ_DC);
+            assert(WindowFromDC(info.dc) == info.window);
         }
-        SDL_GL_DeleteContext(context);
+        SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         std::puts("Native drawing handle survives borrowing and thread teardown.");
     }
@@ -160,7 +159,7 @@ int main(int argc, char** argv) {
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, doubleBuffer);
-        auto window = SDL_CreateWindow("Rendering thread exit", 0, 0, 100, 100, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        auto window = createSdlWindow("Rendering thread exit", 0, 0, 100, 100, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         assert(window);
         windowsOpenGLPrepareWindow(window, 100, 100, runOnUiThread);
         windowsOpenGLEnableFullscreen(window);
@@ -168,14 +167,14 @@ int main(int argc, char** argv) {
         assert(context);
         api.load();
         auto finish = reinterpret_cast<decltype(&::glFinish)>(SDL_GL_GetProcAddress("glFinish"));
-        assert(finish && SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+        assert(finish && SDL_GL_MakeCurrent(nullptr, nullptr));
         std::atomic<bool> finished{false};
         std::thread creator([&] {
             assert(windowsOpenGLMakeCurrent(window, context));
             api.glClearColor(0, 1, 0, 1);
             api.glClear(GL_COLOR_BUFFER_BIT);
             finish();
-            assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+            assert(SDL_GL_MakeCurrent(nullptr, nullptr));
             finished = true;
         });
         while (!finished) { pumpUiEvents(); SDL_Delay(1); }
@@ -183,8 +182,8 @@ int main(int argc, char** argv) {
         assert(windowsOpenGLMakeCurrent(window, context));
         api.glReadBuffer(doubleBuffer ? GL_BACK : GL_FRONT);
         pixel(0, 0, 0, 255, 0);
-        assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
-        SDL_GL_DeleteContext(context);
+        assert(SDL_GL_MakeCurrent(nullptr, nullptr));
+        SDL_GL_DestroyContext(context);
         windowsOpenGLDestroyWindow(window);
         SDL_DestroyWindow(window);
     }
@@ -195,7 +194,7 @@ int main(int argc, char** argv) {
     for (int doubleBuffer : {0, 1}) {
         SDL_GL_ResetAttributes();
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, doubleBuffer);
-        auto window = SDL_CreateWindow("Threaded fullscreen resize", 80, 90, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+        auto window = createSdlWindow("Threaded fullscreen resize", 80, 90, 640, 480, SDL_WINDOW_OPENGL);
         assert(window);
         windowsOpenGLPrepareWindow(window, 640, 480, runOnUiThread);
         auto resizeContext = SDL_GL_CreateContext(window);
@@ -205,9 +204,9 @@ int main(int argc, char** argv) {
         auto renderContext = SDL_GL_CreateContext(window);
         assert(resizeContext && renderContext);
         api.load();
-        assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+        assert(SDL_GL_MakeCurrent(nullptr, nullptr));
         for (bool full : {true, false}) {
-            assert(SDL_SetWindowFullscreen(window, full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0);
+            assert(SDL_SetWindowFullscreen(window, full));
             windowsOpenGLEnableFullscreen(window);
             for (auto size : {SDL_Point{1280, 720}, SDL_Point{640, 480}}) {
                 std::atomic<int> phase{0};
@@ -222,7 +221,7 @@ int main(int argc, char** argv) {
                     api.glClear(GL_COLOR_BUFFER_BIT);
                     assert(windowsOpenGLSwapBuffers(window));
                     assert(api.glGetError() == GL_NO_ERROR);
-                    assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+                    assert(SDL_GL_MakeCurrent(nullptr, nullptr));
                     phase = 3;
                 });
                 auto wait = [&](int value) {
@@ -240,20 +239,20 @@ int main(int argc, char** argv) {
                 api.glClearColor(1, 0, 0, 1);
                 api.glClear(GL_COLOR_BUFFER_BIT);
                 assert(windowsOpenGLSwapBuffers(window));
-                assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+                assert(SDL_GL_MakeCurrent(nullptr, nullptr));
                 phase = 2;
                 wait(3);
                 renderer.join();
-                assert(SDL_GL_MakeCurrent(window, resizeContext) == 0);
+                assert(SDL_GL_MakeCurrent(window, resizeContext));
                 auto fit = windowsOpenGLGetViewport(window);
                 api.glReadBuffer(GL_FRONT);
                 pixel(fit.x + fit.width / 2, fit.y + fit.height / 2, 0, 255);
                 api.glReadBuffer(doubleBuffer ? GL_BACK : GL_FRONT);
-                assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
+                assert(SDL_GL_MakeCurrent(nullptr, nullptr));
             }
         }
-        SDL_GL_DeleteContext(renderContext);
-        SDL_GL_DeleteContext(resizeContext);
+        SDL_GL_DestroyContext(renderContext);
+        SDL_GL_DestroyContext(resizeContext);
         windowsOpenGLDestroyWindow(window);
         SDL_DestroyWindow(window);
         std::puts("Threaded resolution changes survive fullscreen and returning to windowed mode.");
@@ -262,7 +261,7 @@ int main(int argc, char** argv) {
     // readback, context state and host presentation must survive both ways.
     {
         SDL_GL_ResetAttributes();
-        auto window = SDL_CreateWindow("Runtime fullscreen", 80, 90, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+        auto window = createSdlWindow("Runtime fullscreen", 80, 90, 640, 480, SDL_WINDOW_OPENGL);
         assert(window);
         windowsOpenGLPrepareWindow(window, 640, 480, runOnUiThread);
         auto context = SDL_GL_CreateContext(window);
@@ -277,7 +276,7 @@ int main(int argc, char** argv) {
         GLuint fbo = 0;
         genFramebuffers(1, &fbo);
         for (bool full : {true, false, true, false}) {
-            assert(SDL_SetWindowFullscreen(window, full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0);
+            assert(SDL_SetWindowFullscreen(window, full));
             if (!full) SDL_SetWindowSize(window, 640, 480);
             windowsOpenGLEnableFullscreen(window);
             assert(windowsOpenGLResizeFullscreen(window, 640, 480) == full);
@@ -298,8 +297,8 @@ int main(int argc, char** argv) {
             assert(viewport[0] == 2 && viewport[1] == 3 && viewport[2] == 630 && viewport[3] == 470);
             auto fit = windowsOpenGLGetViewport(window);
             assert(fit.valid() && fit.guestWidth == 640 && fit.guestHeight == 480);
-            assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
-            assert(SDL_GL_MakeCurrent(window, context) == 0);
+            assert(SDL_GL_MakeCurrent(nullptr, nullptr));
+            assert(SDL_GL_MakeCurrent(window, context));
             api.glReadBuffer(GL_FRONT);
             pixel(fit.x + fit.width / 2, fit.y + fit.height / 2, 0, 255);
             if (fit.x) pixel(0, fit.y + fit.height / 2, 0, 0);
@@ -309,7 +308,7 @@ int main(int argc, char** argv) {
         }
         deleteFramebuffers(1, &fbo);
         SDL_GL_MakeCurrent(nullptr, nullptr);
-        SDL_GL_DeleteContext(context);
+        SDL_GL_DestroyContext(context);
         windowsOpenGLDestroyWindow(window);
         SDL_DestroyWindow(window);
         std::puts("Runtime fullscreen transitions preserve guest pixels, GL state and input mapping.");
@@ -325,9 +324,9 @@ int main(int argc, char** argv) {
                 SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
                 SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
             }
-            Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
-            if (!major && aspect) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-            auto window = SDL_CreateWindow("Boxedwine fullscreen regression check", 20, 20, 800, 500, flags);
+            Uint32 flags = SDL_WINDOW_OPENGL;
+            if (!major && aspect) flags |= SDL_WINDOW_FULLSCREEN;
+            auto window = createSdlWindow("Boxedwine fullscreen regression check", 20, 20, 800, 500, flags);
             if (!window) {
                 std::fprintf(stderr, "Could not create OpenGL window: %s\n", SDL_GetError());
                 return 1;
@@ -363,7 +362,7 @@ int main(int argc, char** argv) {
                 assert(windowsOpenGLMakeCurrent(window, context));
                 auto viewport = windowsOpenGLGetViewport(window);
                 int hostWidth = 0, hostHeight = 0;
-                SDL_GL_GetDrawableSize(window, &hostWidth, &hostHeight);
+                SDL_GetWindowSizeInPixels(window, &hostWidth, &hostHeight);
                 auto expected = OpenGLViewport::fit(hostWidth, hostHeight, width, height, aspect);
                 assert(viewport.guestWidth == width && viewport.guestHeight == height);
                 assert(viewport.width == expected.width && viewport.height == expected.height);
@@ -401,8 +400,8 @@ int main(int argc, char** argv) {
                 api.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 assert(api.glGetError() == GL_NO_ERROR);
                 // Verify actual presentation pixels and letterboxing, not just math.
-                assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
-                assert(SDL_GL_MakeCurrent(window, context) == 0);
+                assert(SDL_GL_MakeCurrent(nullptr, nullptr));
+                assert(SDL_GL_MakeCurrent(window, context));
                 api.glReadBuffer(GL_FRONT);
                 pixel(viewport.x + viewport.width / 4, hostHeight / 2, 255, 0);
                 pixel(viewport.x + viewport.width * 3 / 4, hostHeight / 2, 0, 255);
@@ -439,8 +438,8 @@ int main(int argc, char** argv) {
                 assert(view[0] == 3 && view[1] == 4 && view[2] == 123 && view[3] == 234);
                 api.glReadBuffer(GL_FRONT);
                 pixel(100, 100, 64, 64, 64);
-                assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
-                assert(SDL_GL_MakeCurrent(window, context) == 0);
+                assert(SDL_GL_MakeCurrent(nullptr, nullptr));
+                assert(SDL_GL_MakeCurrent(window, context));
                 api.glReadBuffer(GL_FRONT);
                 auto fit = windowsOpenGLGetViewport(window);
                 pixel(fit.x + fit.width / 2, fit.y + fit.height / 2,
@@ -459,7 +458,7 @@ int main(int argc, char** argv) {
             pixel(2047, 1535, 0, 255);
             // An ordinary offscreen/windowed drawable must not inherit the
             // fullscreen mapping or be rebound by an old window's resize.
-            auto offscreen = SDL_CreateWindow("Offscreen", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS);
+            auto offscreen = createSdlWindow("Offscreen", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS);
             assert(offscreen && windowsOpenGLMakeCurrent(offscreen, context));
             assert(windowsOpenGLResizeFullscreen(window, 320, 240));
             api.glDisable(GL_SCISSOR_TEST);
@@ -470,7 +469,7 @@ int main(int argc, char** argv) {
             assert(!windowsOpenGLSwapBuffers(offscreen, false));
             assert(windowsOpenGLSwapBuffers(offscreen));
             SDL_GL_MakeCurrent(nullptr, nullptr);
-            SDL_GL_DeleteContext(context);
+            SDL_GL_DestroyContext(context);
             SDL_DestroyWindow(offscreen);
             windowsOpenGLDestroyWindow(window);
             SDL_DestroyWindow(window);
@@ -479,7 +478,7 @@ int main(int argc, char** argv) {
     // Single-buffered clients publish with glFlush instead of SwapBuffers.
     SDL_GL_ResetAttributes();
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 0);
-    auto window = SDL_CreateWindow("Single buffer", 20, 20, 800, 500, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+    auto window = createSdlWindow("Single buffer", 20, 20, 800, 500, SDL_WINDOW_OPENGL);
     auto context = SDL_GL_CreateContext(window);
     assert(window && context);
     api.load();
@@ -489,14 +488,14 @@ int main(int argc, char** argv) {
     api.glClearColor(0, 1, 0, 1);
     api.glClear(GL_COLOR_BUFFER_BIT);
     assert(windowsOpenGLSwapBuffers(window, false));
-    assert(SDL_GL_MakeCurrent(nullptr, nullptr) == 0);
-    assert(SDL_GL_MakeCurrent(window, context) == 0);
+    assert(SDL_GL_MakeCurrent(nullptr, nullptr));
+    assert(SDL_GL_MakeCurrent(window, context));
     api.glReadBuffer(GL_FRONT);
     pixel(400, 250, 0, 255);
     pixel(0, 250, 0, 0);
     assert(api.glGetError() == GL_NO_ERROR);
     SDL_GL_MakeCurrent(nullptr, nullptr);
-    SDL_GL_DeleteContext(context);
+    SDL_GL_DestroyContext(context);
     windowsOpenGLDestroyWindow(window);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -1,8 +1,9 @@
 /* Copyright (C) 2012-2026 The BoxedWine Team. GPL-2.0-or-later. */
 #define NOMINMAX
 #include <Windows.h>
-#include <SDL_syswm.h>
-#include <SDL_opengl.h>
+#include "../sdl/sdlWindow.h"
+#include "../sdl/sdlNativeWindow.h"
+#include <SDL3/SDL_opengl.h>
 #include "windowsOpenGL.h"
 #include <mutex>
 #include <atomic>
@@ -125,10 +126,9 @@ struct Presentation {
             SDL_SetError("Fullscreen OpenGL requires WGL pbuffers, separate read/draw surfaces and framebuffer blits");
             return false;
         }
-        SDL_SysWMinfo info = {};
-        SDL_VERSION(&info.version);
-        if (!SDL_GetWindowWMInfo(window, &info)) return false;
-        windowDC = info.info.win.hdc;
+        NativeWindow info = {};
+        if (!nativeWindow(window, &info)) return false;
+        windowDC = info.dc;
         colorMaskIndexed = (PFNGLCOLORMASKIPROC)SDL_GL_GetProcAddress("glColorMaski");
         srgb = SDL_GL_ExtensionSupported("GL_ARB_framebuffer_sRGB") || SDL_GL_ExtensionSupported("GL_EXT_framebuffer_sRGB");
         // GL_DOUBLEBUFFER describes the bound draw framebuffer. Wine can
@@ -187,9 +187,9 @@ struct Presentation {
             if (drawFbo || (doubleBuffered && drawBuffer != GL_FRONT && drawBuffer != GL_FRONT_LEFT && drawBuffer != GL_FRONT_AND_BACK)) return true;
         }
         HGLRC context = gl.wglGetCurrentContext();
-        int interval = SDL_GL_GetSwapInterval();
+        int interval = sdlSwapInterval();
         int hostWidth = 0, hostHeight = 0;
-        SDL_GL_GetDrawableSize(window, &hostWidth, &hostHeight);
+        SDL_GetWindowSizeInPixels(window, &hostWidth, &hostHeight);
         auto viewport = OpenGLViewport::fit(hostWidth, hostHeight, backingWidth, backingHeight, aspect);
         if (!viewport.valid()) return false;
 
@@ -200,7 +200,7 @@ struct Presentation {
             gl.glFlush();
             bool displayed = gamma.create(windowDC) && makeCurrent(windowDC, backingDC, gamma.context);
             if (displayed) {
-                if (SDL_GL_GetSwapInterval() != interval) SDL_GL_SetSwapInterval(interval);
+                if (sdlSwapInterval() != interval) SDL_GL_SetSwapInterval(interval);
                 displayed = gamma.draw(backingWidth, backingHeight, hostWidth, hostHeight, viewport,
                     doubleBuffered && swap ? GL_BACK : GL_FRONT, doubleBuffered ? GL_BACK : GL_FRONT,
                     ramp.ramp.data(), ramp.revision);
@@ -211,7 +211,7 @@ struct Presentation {
             }
             bool restored = makeCurrent(backingDC, backingDC, context) != FALSE;
             if (restored && doubleBuffered && swap) displayed = gl.wglSwapLayerBuffers(backingDC, WGL_SWAP_MAIN_PLANE) != FALSE && displayed;
-            return restored && bind(context) && displayed;
+            return restored && bind(reinterpret_cast<SDL_GLContext>(context)) && displayed;
         }
 
         // The game keeps a real, guest-sized default framebuffer (including
@@ -220,7 +220,7 @@ struct Presentation {
         // GL calls, framebuffer names, textures or shaders need translating.
         if (!makeCurrent(windowDC, backingDC, context)) return false;
         // WGL's swap interval belongs to the drawable, not the guest context.
-        if (SDL_GL_GetSwapInterval() != interval) SDL_GL_SetSwapInterval(interval);
+        if (sdlSwapInterval() != interval) SDL_GL_SetSwapInterval(interval);
         GLint readFbo = 0, drawFbo = 0, readBuffer = 0, drawBuffer = 0;
         gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
         gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
@@ -264,17 +264,17 @@ struct Presentation {
         if (restored && doubleBuffered && swap) displayed = gl.wglSwapLayerBuffers(backingDC, WGL_SWAP_MAIN_PLANE) != FALSE && displayed;
         // Some clients resize without another MakeCurrent. Adopt the new
         // backing after presenting the old frame so the next one has its size.
-        return restored && bind(context) && displayed;
+        return restored && bind(reinterpret_cast<SDL_GLContext>(context)) && displayed;
     }
 };
 
 Presentation* presentation(SDL_Window* window) {
-    return (Presentation*)SDL_GetWindowData(window, presentationKey);
+    return (Presentation*)SDL_GetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
 }
 }
 
 void windowsOpenGLConfigureFullscreen(SDL_Window* window, int width, int height, bool aspect, const WindowsOpenGLDispatch& dispatch) {
-    SDL_SetWindowData(window, presentationKey, new Presentation(width, height, aspect, dispatch));
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), presentationKey, new Presentation(width, height, aspect, dispatch));
 }
 
 void windowsOpenGLPrepareWindow(SDL_Window* window, int width, int height, const WindowsOpenGLDispatch& dispatch) {
@@ -283,7 +283,7 @@ void windowsOpenGLPrepareWindow(SDL_Window* window, int width, int height, const
     auto p = new Presentation(width, height, true, dispatch);
     p->enabled = false;
     p->runtimeManaged = true;
-    SDL_SetWindowData(window, presentationKey, p);
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), presentationKey, p);
 }
 
 void windowsOpenGLEnableFullscreen(SDL_Window* window) {
@@ -315,7 +315,7 @@ OpenGLViewport windowsOpenGLGetViewport(SDL_Window* window) {
 
 bool windowsOpenGLMakeCurrent(SDL_Window* window, SDL_GLContext context) {
     if (SDL_GL_GetCurrentWindow() != window || SDL_GL_GetCurrentContext() != context) {
-        if (SDL_GL_MakeCurrent(window, context) != 0) return false;
+        if (!SDL_GL_MakeCurrent(window, context)) return false;
     }
     auto p = presentation(window);
     if (p && !gammaSnapshot().identity) p->enabled = true;
@@ -329,14 +329,13 @@ bool windowsOpenGLSwapBuffers(SDL_Window* window, bool swap) {
     if (p && !gammaSnapshot().identity) p->enabled = true;
     if (!p || !p->enabled) {
         if (!swap) return false;
-        // SDL2's Windows backend calls GDI SwapBuffers, which dispatches through
+        // SDL's Windows backend calls GDI SwapBuffers, which dispatches through
         // the system OpenGL library even when SDL loaded a different one. Mesa
         // can render/read back correctly while that call leaves a white window.
         auto swapLayers = reinterpret_cast<decltype(&::wglSwapLayerBuffers)>(SDL_GL_GetProcAddress("wglSwapLayerBuffers"));
-        SDL_SysWMinfo info = {};
-        SDL_VERSION(&info.version);
-        if (!swapLayers || !SDL_GetWindowWMInfo(window, &info)) return false;
-        if (!swapLayers(info.info.win.hdc, WGL_SWAP_MAIN_PLANE)) {
+        NativeWindow info = {};
+        if (!swapLayers || !nativeWindow(window, &info)) return false;
+        if (!swapLayers(info.dc, WGL_SWAP_MAIN_PLANE)) {
             SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not swap the selected OpenGL driver's buffers (Windows error %lu)", GetLastError());
         }
         return true;
@@ -359,7 +358,8 @@ bool windowsOpenGLSwapBuffers(SDL_Window* window, bool swap) {
 }
 
 void windowsOpenGLDestroyWindow(SDL_Window* window) {
-    delete (Presentation*)SDL_SetWindowData(window, presentationKey, nullptr);
+    delete (Presentation*)SDL_GetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
 }
 
 void windowsOpenGLGetGammaRamp(Uint16* ramp) {

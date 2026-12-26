@@ -505,7 +505,7 @@ void XServer::initClipboard() {
 			XWindowPtr owner = server->getWindow(server->selectionOwner);
 
 			if (owner && server->selectionOwner != server->selectionWindow->id) {
-				XEvent event;
+				GuestXEvent event;
 				DisplayDataPtr data = server->getDisplayDataById(owner->displayId);
 				event.type = SelectionClear;
 				event.xselectionclear.display = data->displayAddress;
@@ -523,7 +523,7 @@ void XServer::initClipboard() {
 	KNativeSystem::getCurrentInput()->onFocusLost.push_back([] {
 		if (server->selectionOwner && server->selectionOwner != server->selectionWindow->id) {
 			XWindowPtr owner = server->getWindow(server->selectionOwner);
-			XEvent event;
+			GuestXEvent event;
 			DisplayDataPtr data = server->getDisplayDataById(owner->displayId);
 			event.type = SelectionRequest;
 			event.xselectionrequest.display = data->displayAddress;
@@ -604,7 +604,7 @@ bool XServer::requestCloseWindow(const XWindowPtr& wnd) {
             !property->contains32(deleteWindow)) continue;
         auto display = getDisplayDataById(window->displayId);
         if (!display) return false;
-        XEvent event = {};
+        GuestXEvent event = {};
         event.xclient.type = ClientMessage;
         event.xclient.serial = display->getNextEventSerial();
         event.xclient.send_event = True;
@@ -634,7 +634,7 @@ void XServer::requestFocusWindow(const XWindowPtr& wnd) {
     }
     auto display = getDisplayDataById(wnd->displayId);
     if (!display) return;
-    XEvent event = {};
+    GuestXEvent event = {};
     event.xclient.type = ClientMessage;
     event.xclient.serial = display->getNextEventSerial();
     event.xclient.send_event = True;

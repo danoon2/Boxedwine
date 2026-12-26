@@ -235,13 +235,6 @@ void mainloop() {
 #endif
 
 bool doMainLoop() {
-    EM_ASM(
-#ifndef SDL2
-            SDL.defaults.copyOnLock = false;
-            SDL.defaults.discardOnLock = true;
-#endif
-            //SDL.defaults.opaqueFrontBuffer = false;
-    );
     emscripten_set_main_loop(mainloop, 0, 1);
     return false;
 }

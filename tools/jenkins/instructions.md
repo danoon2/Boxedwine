@@ -554,6 +554,13 @@ successful filesystem flush and no uncaught browser errors. A premature browser
 exit or timeout fails. Failed apps retry from installation with a new profile;
 other apps and targets still run. No existing desktop Chrome process is killed.
 
+The four app automation targets use `-sEXIT_RUNTIME=1` so `Module.onExit` can
+flush IndexedDB and report the result. Leave `--emrun` off these targets.
+Emscripten 7.0.5 activates its browser exit hook on `127.0.0.1` and can close
+the tab before the flush completes. The client sends failure screenshots
+through `Module.boxedwineAutomationFileDump` and waits for uploads before
+reporting the result.
+
 Build and run locally from WSL with the pinned emsdk activated:
 
 ```sh
@@ -1387,11 +1394,10 @@ The local workflow does not upload or publish anything.
 
 ## Prerequisites
 
-Run this from WSL. The default Emscripten SDK path is:
-
-```bash
-/home/james/emsdk
-```
+Run this from WSL. The default build uses the same
+[branch SDK pin](../../project/emscripten/emsdk-version) and
+[installation helper](../../BUILD.md#emscripten) as Jenkins.
+Use `--emsdk DIR` to test a different local toolchain explicitly.
 
 The script expects these tools to be available in WSL:
 

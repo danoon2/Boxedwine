@@ -1,6 +1,6 @@
 /* Copyright (C) 2012-2026 The BoxedWine Team. GPL-2.0-or-later. */
 #pragma once
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "../sdl/openGLViewport.h"
 
 // Window configuration/destruction and input queries run on the SDL UI thread.

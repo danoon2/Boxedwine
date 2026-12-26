@@ -53,14 +53,14 @@
     },
     {
       "id": "sdl",
-      "name": "SDL 2.32.10",
+      "name": "SDL 3.4.22",
       "license": "zlib; additional notices",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "sourceDescription": "The framework matches the official SDL 2.32.10 Mac distribution; hidapi is compiled into SDL.",
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+      "sourceDescription": "The framework matches the official SDL 3.4.22 Mac distribution; hidapi is compiled into SDL.",
       "notices": [
         {
           "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL.txt",
-          "sha256": "97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127"
+          "sha256": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd"
         },
         {
           "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL-additional.txt",
@@ -72,7 +72,7 @@
       "id": "yuv2rgb",
       "name": "yuv2rgb (in SDL)",
       "license": "BSD-3-Clause",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
       "sourceDescription": "Color conversion code included with SDL.",
       "notices": [
         {
@@ -83,9 +83,9 @@
     },
     {
       "id": "hidapi",
-      "name": "hidapi (in SDL 2.32.10)",
+      "name": "hidapi (in SDL 3.4.22)",
       "license": "BSD-style license",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
       "sourceDescription": "This distribution uses the BSD-style option from hidapi\u2019s alternative licenses. Source is in SDL\u2019s src/hidapi directory.",
       "notices": [
         {
@@ -353,20 +353,20 @@
   "externalNotices": [
     {
       "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL.txt",
-      "sha256": "97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "archiveMember": "SDL2-2.32.10/LICENSE.txt"
+      "sha256": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd",
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+      "archiveMember": "SDL3-3.4.22/LICENSE.txt"
     },
     {
       "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL-yuv2rgb.txt",
       "sha256": "f7d74004cc75778cae46c5f0139f244d67c07ef64cf51937e8272352197dcb18",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "archiveMember": "SDL2-2.32.10/src/video/yuv2rgb/LICENSE"
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+      "archiveMember": "SDL3-3.4.22/src/video/yuv2rgb/LICENSE"
     },
     {
       "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL-additional.txt",
       "sha256": "ad5c06258198f6b00fed817a5420fe08453327c4f702c8f20f2544c955007dc7",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
       "archiveMember": "src/stdlib/SDL_qsort.c; src/libm/e_pow.c (copyright blocks)"
     },
     {
@@ -439,8 +439,8 @@
     {
       "path": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL-hidapi.txt",
       "sha256": "30eb1bef29b46f8ba7ab8b416035dbd93cb034a45481dd97815b944284582cd2",
-      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "archiveMember": "SDL2-2.32.10/src/hidapi/LICENSE-bsd.txt"
+      "sourceURL": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+      "archiveMember": "SDL3-3.4.22/src/hidapi/LICENSE-bsd.txt"
     }
   ]
 }

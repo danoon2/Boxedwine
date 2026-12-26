@@ -1,11 +1,10 @@
 #!/bin/sh
-if [ ! -d "../../lib/mac" ]
-then
-   sh fetchDepends.sh
-fi
-mkdir bin
-rm -rf bin/BoxedwineAutomation.app
-xcodebuild build -workspace "Boxedwine.xcworkspace" -config Release -scheme BoxedwineAutomation -archivePath archive archive
-#xcodebuild -archivePath archiveX64 archive.xcarchive -exportArchive -export Boxedwine.app -exportFormat App
+set -eu
+
+cd "$(dirname "$0")"
+mkdir -p bin
+rm -rf bin/BoxedwineAutomation.app archive.xcarchive
+xcodebuild archive -workspace Boxedwine.xcworkspace -configuration Release \
+    -scheme BoxedwineAutomation -destination "generic/platform=macOS" -archivePath archive.xcarchive
 mv archive.xcarchive/Products/Applications/BoxedwineAutomation.app ./bin/
 rm -rf archive.xcarchive

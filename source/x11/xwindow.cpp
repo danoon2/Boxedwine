@@ -181,7 +181,7 @@ void XWindow::onDestroy() {
 	if (parent) {
 		removeFromParent();
 		XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.type = DestroyNotify;
 			event.xdestroywindow.event = parent->id;
 			event.xdestroywindow.window = id;
@@ -203,7 +203,7 @@ void XWindow::onDestroy() {
 			});
 		// unlike CreateNotify, this can generate StructureNotify
 		XServer::getServer()->iterateEventMask(id, StructureNotifyMask, [this](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.type = DestroyNotify;
 			event.xdestroywindow.event = id;
 			event.xdestroywindow.window = id;
@@ -232,7 +232,7 @@ void XWindow::onCreate() {
 			addToParent();
 		}
 		XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.type = CreateNotify;
 			event.xcreatewindow.parent = parent->id;
 			event.xcreatewindow.window = id;
@@ -428,7 +428,7 @@ int XWindow::clearArea(KThread* thread, S32 x, S32 y, U32 w, U32 h, Bool exposur
 		XServer::getServer()->iterateEventMask(id, ExposureMask, [&](const DisplayDataPtr& data) {
 			for (size_t i = 0; i < regions.size(); ++i) {
 				const auto& rect = regions[i];
-				XEvent event = {};
+				GuestXEvent event = {};
 				event.xexpose.type = Expose;
 				event.xexpose.display = data->displayAddress;
 				event.xexpose.window = id;
@@ -535,7 +535,7 @@ void XWindow::setProperty(U32 atom, U32 type, U32 format, U32 length, const U8* 
 	}
 
 	XServer::getServer()->iterateEventMask(id, PropertyChangeMask, [this, atom](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xproperty.type = PropertyNotify;
 		event.xproperty.atom = atom;
 		event.xproperty.display = data->displayAddress;
@@ -586,7 +586,7 @@ void XWindow::setProperty(U32 atom, U32 type, U32 format, U32 length, U32 value,
 	}
 
 	XServer::getServer()->iterateEventMask(id, PropertyChangeMask, [this, atom](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xproperty.type = PropertyNotify;
 		event.xproperty.atom = atom;
 		event.xproperty.display = data->displayAddress;
@@ -626,7 +626,7 @@ void XWindow::deleteProperty(U32 atom, bool trace) {
 	properties.deleteProperty(atom);
 	if (prop) {
 		XServer::getServer()->iterateEventMask(id, PropertyChangeMask, [this, atom](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.xproperty.type = PropertyNotify;
 			event.xproperty.atom = atom;
 			event.xproperty.display = data->displayAddress;
@@ -658,7 +658,7 @@ void XWindow::deleteProperty(U32 atom, bool trace) {
 	}
 }
 
-int XWindow::handleNetWmStatePropertyEvent(const XEvent& event) {
+int XWindow::handleNetWmStatePropertyEvent(const GuestXEvent& event) {
 	U32 count = 0;
 	for (U32 i = 1; i < 5; i++) {
 		if (event.xclient.data.l[i] <= 1) {
@@ -734,7 +734,7 @@ int XWindow::handleNetWmStatePropertyEvent(const XEvent& event) {
 }
 
 void XWindow::exposeNofity(const DisplayDataPtr& data, S32 x, S32 y, S32 width, S32 height, S32 count) {
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.xexpose.type = Expose;
 	event.xexpose.display = data->displayAddress;
 	event.xexpose.send_event = False;
@@ -829,7 +829,7 @@ int XWindow::mapWindow() {
 	setWmState(NormalState, 0);
 	if (parent) {
 		XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.xmap.type = MapNotify;
 			event.xmap.display = data->displayAddress;
 			event.xmap.send_event = False;
@@ -853,7 +853,7 @@ int XWindow::mapWindow() {
 			});
 	}
 	XServer::getServer()->iterateEventMask(id, StructureNotifyMask, [this](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xmap.type = MapNotify;
 		event.xmap.display = data->displayAddress;
 		event.xmap.send_event = False;
@@ -905,7 +905,7 @@ int XWindow::unmapWindow() {
 	if (parent) {
 		setDirty();
 		XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.xmap.type = UnmapNotify;
 			event.xmap.display = data->displayAddress;
 			event.xmap.send_event = False;
@@ -928,7 +928,7 @@ int XWindow::unmapWindow() {
 			});
 	}
 	XServer::getServer()->iterateEventMask(id, StructureNotifyMask, [this](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xmap.type = UnmapNotify;
 		event.xmap.display = data->displayAddress;
 		event.xmap.send_event = False;
@@ -979,7 +979,7 @@ int XWindow::reparentWindow(const XWindowPtr& parent, S32 x, S32 y) {
 	addToParent();
 
 	XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this, parent, x, y](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xreparent.type = ReparentNotify;
 		event.xreparent.display = data->displayAddress;
 		event.xreparent.event = parent->id;
@@ -1007,7 +1007,7 @@ int XWindow::reparentWindow(const XWindowPtr& parent, S32 x, S32 y) {
 	});
 
 	XServer::getServer()->iterateEventMask(id, StructureNotifyMask, [this, parent, x, y](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.xreparent.type = ReparentNotify;
 		event.xreparent.display = data->displayAddress;
 		event.xreparent.event = id;
@@ -1145,7 +1145,7 @@ void XWindow::configureNotify() {
 
 	if (parent) {
 		XServer::getServer()->iterateEventMask(parent->id, SubstructureNotifyMask, [this, above](const DisplayDataPtr& data) {
-			XEvent event = {};
+			GuestXEvent event = {};
 			event.type = ConfigureNotify;
 			event.xconfigure.event = parent->id;
 			event.xconfigure.window = id;
@@ -1174,7 +1174,7 @@ void XWindow::configureNotify() {
 			});
 	}
 	XServer::getServer()->iterateEventMask(id, StructureNotifyMask, [this, above](const DisplayDataPtr& data) {
-		XEvent event = {};
+		GuestXEvent event = {};
 		event.type = ConfigureNotify;
 		event.xconfigure.event = id;
 		event.xconfigure.window = id;
@@ -1368,7 +1368,7 @@ XWindowPtr XWindow::getWindowFromPoint(S32 screenX, S32 screenY) {
 }
 
 void XWindow::input2Notify(const DisplayDataPtr& data, S32 dx, S32 dy, U32 type) {
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.type = GenericEvent;
 	event.xcookie.serial = data->getNextEventSerial();
 	event.xcookie.display = data->displayAddress;
@@ -1405,7 +1405,7 @@ void XWindow::motionNotify(const DisplayDataPtr& data, S32 x, S32 y) {
 	screenToWindow(window_x, window_y);
 
 	// winex11 doesn't seem to use subwindow
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.type = MotionNotify;
 	event.xmotion.serial = data->getNextEventSerial();
 	event.xmotion.display = data->displayAddress;
@@ -1525,7 +1525,7 @@ void XWindow::crossingNotify(const DisplayDataPtr& data, bool in, S32 x, S32 y, 
 	S32 window_y = y;
 	screenToWindow(window_x, window_y);
 
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.type = in ? EnterNotify : LeaveNotify;
 	event.xcrossing.serial = data->getNextEventSerial();
 	event.xcrossing.display = data->displayAddress;
@@ -1568,7 +1568,7 @@ void XWindow::focusIn(S32 detail) {
 }
 
 void XWindow::focusNotify(const DisplayDataPtr& data, bool isIn, S32 mode, S32 detail) {
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.type = isIn ? FocusIn : FocusOut;
 	event.xfocus.serial = data->getNextEventSerial();
 	event.xfocus.display = data->displayAddress;
@@ -1594,7 +1594,7 @@ void XWindow::keyNotify(const DisplayDataPtr& data, U32 key, S32 x, S32 y, bool 
 	screenToWindow(window_x, window_y);
 
 	// winex11 doesn't seem to use subwindow
-	XEvent event = {};
+	GuestXEvent event = {};
 
 	event.type = pressed ? KeyPress : KeyRelease;
 	event.xkey.serial = data->getNextEventSerial();
@@ -1634,7 +1634,7 @@ void XWindow::buttonNotify(const DisplayDataPtr& data, U32 button, S32 x, S32 y,
 	screenToWindow(window_x, window_y);
 
 	// winex11 doesn't seem to use subwindow
-	XEvent event = {};
+	GuestXEvent event = {};
 	event.type = pressed ? ButtonPress : ButtonRelease;
 	event.xbutton.serial = data->getNextEventSerial();
 	event.xbutton.display = data->displayAddress;

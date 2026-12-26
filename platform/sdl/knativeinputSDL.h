@@ -20,7 +20,7 @@
 #define __KNATIVEWINDOW_SDL_H__
 
 #include "knativeinput.h"
-#include <SDL_rect.h>
+#include <SDL3/SDL_rect.h>
 #if defined(__APPLE__) || defined(BOXEDWINE_MSVC) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
 #include "openGLViewport.h"
 #endif
@@ -81,7 +81,9 @@ private:
     BOXEDWINE_MUTEX openGLViewportMutex;
 #endif
 	void updateRelativeMouseMode();
-	bool ownsRelativeMouseMode = false;
+	U32 relativeMouseWindowId = 0;
+    SDL_FPoint relativeRemainder = {};
+    float wheelRemainder = 0;
 #ifdef __EMSCRIPTEN__
     std::atomic<U32> emscriptenMouseButtons{0};
     std::atomic<U64> emscriptenMousePosition{~(U64)0};
@@ -104,7 +106,7 @@ private:
     bool captureShortcutDown = false;
 #ifdef __APPLE__
     U32 fullscreenCaptureWindowId = 0;
-    U32 fullscreenCaptureAt = 0;
+    U64 fullscreenCaptureAt = 0;
 #endif
     bool focusClickthroughBeforeRelease = false;
     SDL_Cursor* guestCursor = nullptr;

@@ -1,7 +1,8 @@
-// Standalone regression for the production SDL callback queue. Link only the
-// callback, synchronization, and string sources; no emulated process is needed.
+// Standalone regression for the production SDL callback queue and host threads.
 #include "boxedwine.h"
-#include <SDL.h>
+#include "knativesystem.h"
+#include "knativethread.h"
+#include "platform/sdl/sdlEvents.h"
 #include "platform/sdl/sdlcallback.h"
 #include <chrono>
 #include <cstdio>
@@ -12,12 +13,19 @@ thread_local KThread* KThread::runningThread = nullptr;
 // guest CPU, memory, process registration, or thread cleanup side effects.
 KThread::KThread(U32 id, const KProcessPtr& process) : id(id), process(process), memory(nullptr), cpu(nullptr) {}
 KThread::~KThread() = default;
-U32 sdlCustomEvent;
 static std::thread::id mainThread;
 bool isMainthread() { return std::this_thread::get_id() == mainThread; }
 U32 KSystem::emulatedMilliesToHost(U32 ms) { return ms; }
 void internal_kpanic(BString msg) { throw std::runtime_error(msg.c_str()); }
 void kpanic(const char* msg) { throw std::runtime_error(msg); }
+#ifdef BOXEDWINE_MSVC
+// MSVC also resolves references from the guest CPU thread entry point,
+// even though this fixture only starts host workers.
+char* platform_strcasestr(const char* text, const char* part) { return SDL_strcasestr(text, part); }
+U32 KSystem::cpuAffinityCountForApp = 0;
+void Platform::setCpuAffinityForThread(KThread*, U32) { std::abort(); }
+void platformSetThreadDescription(KThread*) { std::abort(); }
+#endif
 
 static void require(bool value, const char* message) {
     if (!value) {
@@ -38,6 +46,26 @@ static SdlCallback* takeCallback() {
     } while (std::chrono::steady_clock::now() < deadline);
     require(false, "callback was not queued");
     return nullptr;
+}
+
+static void testNativeThreadDispatch() {
+    SDL_Event input = {};
+    input.type = mouseConfinementEvent();
+    require(SDL_PushEvent(&input) == 1, "could not queue mouse confinement");
+    // Match the emulator's worker creation and join path, including the
+    // Windows calling convention and the Emscripten pthread pool.
+    std::unique_ptr<KNativeThread> worker(KNativeThread::createAndStartThread([](void*) -> int {
+        return sdlDispatch([]() -> U32 { return isMainthread() ? 67 : 0; });
+    }, B("SDL callback"), nullptr));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!SDL_HasEvent(sdlCustomEvent)) {
+        require(std::chrono::steady_clock::now() < deadline, "SDL worker did not queue a callback");
+        KNativeThread::sleep(1);
+    }
+    KNativeSystem::processMainThreadCallbacks();
+    require(SDL_HasEvent(input.type), "callback pump consumed a mouse-confinement event");
+    SDL_FlushEvent(input.type);
+    require(worker->wait() == 67, "SDL worker did not return the main thread result");
 }
 
 static void notifyWithoutCompletion(SdlCallback* callback) {
@@ -118,7 +146,7 @@ static void testTermination(bool alreadyTerminating) {
     require(result == 83 && thread.terminating, "termination or callback result was lost");
 }
 
-static int rejectCallback(void*, SDL_Event* event) {
+static bool SDLCALL rejectCallback(void*, SDL_Event* event) {
     return event->type != sdlCustomEvent;
 }
 
@@ -140,12 +168,14 @@ static void testQueueRejection() {
 
 int main() {
     mainThread = std::this_thread::get_id();
-    require(SDL_Init(SDL_INIT_EVENTS) == 0, "SDL event initialization failed");
-    sdlCustomEvent = SDL_RegisterEvents(1);
-    require(sdlCustomEvent != static_cast<U32>(-1), "SDL custom event registration failed");
+    require(initBoxedwineEvents(), "SDL event initialization failed");
+    const auto first = sdlCustomEvent;
+    require(registerBoxedwineEvents() && sdlCustomEvent == first, "event IDs changed on reuse");
+    require(SDL_RegisterEvents(1) == mouseConfinementEvent() + 1, "wrong number of reserved events");
     U32 inlineCalls = 0;
     require(sdlDispatch([&]() -> U32 { ++inlineCalls; return 17; }) == 17 && inlineCalls == 1,
         "main-thread callback did not execute inline");
+    testNativeThreadDispatch();
     testUnrelatedWakeupAndReuse();
     testWakeupDuringExecution();
     testTermination(false);

@@ -19,7 +19,7 @@
 #include "boxedwine.h"
 #include "kdspaudio.h"
 #include "kdspaudio_math.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <algorithm>
 #include "../../source/kernel/devs/oss.h"
 #include "../../source/server/localserver.h"
@@ -34,7 +34,6 @@ extern "C" {
     int bw_audio_available();
     int bw_audio_open(int channels, int rate, int targetFrames);
     int bw_audio_status(int id);
-    U32 bw_audio_queued(int id);
     int bw_audio_queue(int id, const void* pcm, int frames);
     void bw_audio_close(int id, int drain);
     void bw_audio_shutdown();
@@ -44,13 +43,9 @@ extern "C" {
 class KDspAudioSdl : public KDspAudio, public std::enable_shared_from_this<KDspAudioSdl> {
 public:
 	KDspAudioSdl() {
-		this->want.format = AUDIO_U8;
+		this->want.format = SDL_AUDIO_U8;
 		this->want.channels = 1;
 		this->want.freq = 11025;
-		this->want.samples = KDspAudioMath::getRequestedSdlPeriodFrames();
-		this->got.channels = 1;
-		this->got.freq = 11025;
-		this->got.samples = this->want.samples;
 #ifdef __EMSCRIPTEN__
 		this->preferWorklet = bw_audio_available() != 0;
 		this->useWorkletBufferLayout = this->preferWorklet;
@@ -59,21 +54,7 @@ public:
 
 	virtual ~KDspAudioSdl() {
 		this->writeWatchActive = false;
-		if (this->cvtBuf) {
-			SDL_free(this->cvtBuf);
-		}
-#ifdef __EMSCRIPTEN__
-		if (this->webDevice) {
-			bw_audio_close(this->webDevice, 0);
-		}
-		if (this->stream) {
-			SDL_FreeAudioStream(this->stream);
-		}
-#endif
-		if (this->deviceId) {
-			SDL_CloseAudioDevice(this->deviceId);
-			this->deviceId = 0;
-		}
+		closeDevice();
 	}
 
 	void openAudio(U32 format, U32 freq, U32 channels) override;
@@ -122,17 +103,11 @@ public:
 		return SDL_AUDIO_BITSIZE(this->want.format) / 8;
 	}
 
-	U32 bytesPerSampleGot() {
-		return SDL_AUDIO_BITSIZE(this->got.format) / 8;
-	}
 
 	U32 bytesPerSecondWant() {
 		return this->want.freq * this->want.channels * bytesPerSampleWant();
 	}
 
-	U32 bytesPerSecondGot() {
-		return this->got.freq * this->got.channels * bytesPerSampleGot();
-	}
 
 	U32 getWriteCapacityWant() {
 #ifdef __EMSCRIPTEN__
@@ -149,15 +124,8 @@ public:
 			this->drainNoSoundAudioBuffer();
 			return (U32)this->audioBuffer.size();
 		}
-		if (!this->deviceId) {
-			return 0;
-		}
-		U32 gotBytesPerSecond = bytesPerSecondGot();
-		if (!gotBytesPerSecond) {
-			return 0;
-		}
-		U64 queued = (U64)SDL_GetQueuedAudioSize(this->deviceId) * bytesPerSecondWant() / gotBytesPerSecond;
-		return (U32)std::min<U64>(queued, 0xFFFFFFFFu);
+		// SDL3 counts unconverted input bytes, in the guest format.
+		return getDeviceQueuedBytes();
 	}
 
 	void drainNoSoundAudioBuffer() {
@@ -197,101 +165,84 @@ public:
 	}
 #endif
 
-	bool hasDevice() {
-#ifdef __EMSCRIPTEN__
-		if (this->webDevice) return true;
-#endif
-		return this->deviceId != 0;
-	}
-
 	U32 getDeviceQueuedBytes() {
-#ifdef __EMSCRIPTEN__
-		if (this->webDevice) return bw_audio_queued(this->webDevice) * this->got.channels * sizeof(float);
-#endif
-		return this->deviceId ? SDL_GetQueuedAudioSize(this->deviceId) : 0;
+		return stream ? std::max(0, SDL_GetAudioStreamQueued(stream)) : 0;
 	}
 
 	void closeDevice() {
 #ifdef __EMSCRIPTEN__
-		if (this->webDevice) {
-			bw_audio_close(this->webDevice, 0);
-			this->webDevice = 0;
+		if (webDevice) {
+			bw_audio_close(webDevice, 0);
+			webDevice = 0;
 		}
 #endif
-		if (this->deviceId) {
-			SDL_CloseAudioDevice(this->deviceId);
-			this->deviceId = 0;
-		}
-	}
-
-	void queueDeviceAudio(const void* data, U32 bytes) {
-#ifdef __EMSCRIPTEN__
-		if (this->webDevice) {
-			U32 frames = bytes / (sizeof(float) * this->got.channels);
-			if (bw_audio_queue(this->webDevice, data, frames) != (int)frames) {
-				kwarn("AudioWorklet PCM queue rejected a write");
-			}
-			return;
-		}
-#endif
-		SDL_QueueAudio(this->deviceId, data, bytes);
+		// Destroying a device stream also closes its logical SDL device.
+		if (stream) SDL_DestroyAudioStream(stream);
+		stream = nullptr;
 	}
 
 #ifdef __EMSCRIPTEN__
 	void drainStream() {
-		int available = SDL_AudioStreamAvailable(this->stream);
-		if (available > 0) {
-			this->streamBuffer.resize(available);
-			int bytes = SDL_AudioStreamGet(this->stream, this->streamBuffer.data(), available);
-			if (bytes > 0) queueDeviceAudio(this->streamBuffer.data(), bytes);
+		int available = SDL_GetAudioStreamAvailable(this->stream);
+		if (available <= 0) {
+			if (available < 0) kwarn_fmt("SDL_GetAudioStreamAvailable failed: %s", SDL_GetError());
+			return;
+		}
+		this->streamBuffer.resize(available);
+		int bytes = SDL_GetAudioStreamData(this->stream, this->streamBuffer.data(), available);
+		if (bytes <= 0) {
+			if (bytes < 0) kwarn_fmt("SDL_GetAudioStreamData failed: %s", SDL_GetError());
+			return;
+		}
+		int frames = bytes / ((int)sizeof(float) * want.channels);
+		if (frames > 0 && bw_audio_queue(webDevice, streamBuffer.data(), frames) != frames) {
+			kwarn("AudioWorklet PCM queue rejected a write");
 		}
 	}
 #endif
 
-	U32 getSdlFormat(U32 format) {
+	U32 captureFormat() const {
+		if (openedFormat == AFMT_U16_LE || openedFormat == AFMT_U16_BE) return want.format & ~SDL_AUDIO_MASK_SIGNED;
+		return want.format;
+	}
+
+	SDL_AudioFormat getSdlFormat(U32 format) {
 		switch (format) {
 		case AFMT_MU_LAW:
 		case AFMT_A_LAW:
 		case AFMT_IMA_ADPCM:
 		case AFMT_U8:
-			return AUDIO_U8;
+			return SDL_AUDIO_U8;
 		case AFMT_S16_LE:
-			return AUDIO_S16LSB;
+			return SDL_AUDIO_S16LE;
 		case AFMT_S16_BE:
-			return AUDIO_S16MSB;
+			return SDL_AUDIO_S16BE;
 		case AFMT_S8:
-			return AUDIO_S8;
+			return SDL_AUDIO_S8;
 		case AFMT_U16_LE:
-			return AUDIO_U16LSB;
+			return SDL_AUDIO_S16LE;
 		case AFMT_U16_BE:
-			return AUDIO_U16MSB;
+			return SDL_AUDIO_S16BE;
 		case AFMT_MPEG:
-			return AUDIO_U8;
+			return SDL_AUDIO_U8;
         case AFMT_FLOAT:
-                return AUDIO_F32LSB;
+                return SDL_AUDIO_F32LE;
 		default:
-			kpanic_fmt("KNativeAudioSdl Unknow audio format %d", format);
-			return 0;
+			kpanic_fmt("KNativeAudioSdl Unknown audio format %d", format);
+			return SDL_AUDIO_UNKNOWN;
 		}
 	}
-	SDL_AudioSpec want = { 0 };
-	SDL_AudioSpec got = { 0 };
-	SDL_AudioCVT cvt = { 0 };
-#ifdef __EMSCRIPTEN__
+	SDL_AudioSpec want = {};
 	SDL_AudioStream* stream = nullptr;
-#endif
 	U32 openedFormat = 0;
-	int cvtBufLen = 0;
-	unsigned char* cvtBuf = nullptr;
+	std::vector<U8> signedPcm;
 #ifdef __EMSCRIPTEN__
 	std::vector<U8> streamBuffer;
 #endif
-	bool sameFormat = false;
 	U32 dspFragSize = 4096;
 	bool open = false;
 	std::deque<U8> audioBuffer; // only used when KSystem::soundEnabled is false
 	U32 lastNoSoundDrainTime = 0;
-	SDL_AudioDeviceID deviceId = 0;
 	BOXEDWINE_CONDITION writeCond = std::make_shared<BoxedWineCondition>(B("KDspAudioSdl::writeCond"));
 	bool writeWatchActive = false;
 	bool writeWatchListed = false;
@@ -326,16 +277,16 @@ public:
 	}
 
 	U32 topUpSilence() {
-		if (!this->deviceId) {
+		if (!this->stream) {
 			return 0;
 		}
-		U32 gotBytesPerSecond = bytesPerSecondGot();
-		U32 frameSize = bytesPerSampleGot() * this->got.channels;
-		if (!gotBytesPerSecond || !frameSize) {
+		U32 bytesPerSecond = bytesPerSecondWant();
+		U32 frameSize = bytesPerSampleWant() * this->want.channels;
+		if (!bytesPerSecond || !frameSize) {
 			return 0;
 		}
-		U32 queued = SDL_GetQueuedAudioSize(this->deviceId);
-		U32 target = KDspAudioMath::getAlignedDurationBytes(gotBytesPerSecond, 48, frameSize);
+		U32 queued = getDeviceQueuedBytes();
+		U32 target = KDspAudioMath::getAlignedDurationBytes(bytesPerSecond, 48, frameSize);
 		if (queued >= target) {
 			return 0;
 		}
@@ -346,8 +297,8 @@ public:
 		if (this->silenceBuffer.size() < bytes) {
 			this->silenceBuffer.resize(bytes);
 		}
-		SDL_memset(this->silenceBuffer.data(), this->got.silence, bytes);
-		SDL_QueueAudio(this->deviceId, this->silenceBuffer.data(), bytes);
+		SDL_memset(this->silenceBuffer.data(), SDL_GetSilenceValueForFormat(want.format), bytes);
+		SDL_PutAudioStreamData(stream, silenceBuffer.data(), bytes);
 		return bytes;
 	}
 #endif
@@ -360,7 +311,7 @@ static std::list<std::weak_ptr<KDspAudioSdl>> pendingWriteWatches;
 static BOXEDWINE_MUTEX pendingClosesMutex;
 static SDL_TimerID drainTimer = 0;
 
-static Uint32 SDLCALL drainTimerCb(Uint32 interval, void* /*param*/) {
+static Uint32 SDLCALL drainTimerCb(void*, SDL_TimerID, Uint32 interval) {
 	std::vector<BOXEDWINE_CONDITION> readyConditions;
 
 	{
@@ -368,7 +319,7 @@ static Uint32 SDLCALL drainTimerCb(Uint32 interval, void* /*param*/) {
 		auto it = pendingCloses.begin();
 		while (it != pendingCloses.end()) {
 			std::shared_ptr<KDspAudioSdl> v = *it;
-			if (!v->hasDevice() || v->getDeviceQueuedBytes() == 0) {
+			if (v->getDeviceQueuedBytes() == 0) {
 				v->closeDevice();
 				it = pendingCloses.erase(it);
 			} else {
@@ -409,9 +360,6 @@ static Uint32 SDLCALL drainTimerCb(Uint32 interval, void* /*param*/) {
 static void ensureDrainTimer() {
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(pendingClosesMutex);
 	if (!drainTimer) {
-		if (!SDL_WasInit(SDL_INIT_TIMER)) {
-			SDL_InitSubSystem(SDL_INIT_TIMER);
-		}
 #ifdef __EMSCRIPTEN__
 		// Wake a blocked Wine writer before the worklet queue runs dry.
 		drainTimer = SDL_AddTimer(5, drainTimerCb, nullptr);
@@ -433,7 +381,7 @@ bool KDspAudioSdl::isWriteReady() {
 		this->drainNoSoundAudioBuffer();
 		return this->audioBuffer.size() < capacity;
 	}
-	if (!this->open || !this->deviceId) {
+	if (!this->open || !this->stream) {
 		return true;
 	}
 	return this->getQueuedAudioSizeWant() < capacity;
@@ -468,8 +416,6 @@ void KDspAudioSdl::soundEnabled() {
 }
 
 void KDspAudioSdl::openAudio(U32 format, U32 freq, U32 channels) {
-	this->want.callback = nullptr; // SDL_QueueAudio mode
-	this->want.userdata = nullptr;
 	this->want.format = getSdlFormat(format);
 	this->want.freq = freq;
 	this->want.channels = channels;
@@ -494,12 +440,7 @@ void KDspAudioSdl::openAudio(U32 format, U32 freq, U32 channels) {
 		}
 		// Close any prior device on this voice (reopening drops any still-queued audio).
 		this->closeDevice();
-#ifdef __EMSCRIPTEN__
-		if (this->stream) {
-			SDL_FreeAudioStream(this->stream);
-			this->stream = nullptr;
-		}
-#endif
+		this->open = false;
 	}
 
 #ifdef __EMSCRIPTEN__
@@ -510,49 +451,24 @@ void KDspAudioSdl::openAudio(U32 format, U32 freq, U32 channels) {
 			getWriteCapacityWant() / (bytesPerSampleWant() * channels));
 		this->preferWorklet = this->webDevice != 0;
 	}
-	if (this->webDevice) {
-		this->got = this->want;
-		this->got.format = AUDIO_F32SYS;
-		// SDL converts sample format only. Its streaming rate converter needs
-		// 512 lookahead frames, which exceeds our entire queue at 11025 Hz.
-		// The worklet performs continuous rate conversion with 16 lookahead.
-		this->got.freq = this->want.freq;
-		this->got.samples = 128;
-		this->got.silence = 0;
-	} else
-#endif
-	{
-    SDL_AudioSpec requested = this->want;
-#ifdef __MACH__
-    if (requested.freq < 44100) {
-        requested.freq = 44100;
-    }
-#endif
-	SDL_AudioDeviceID newId = SDL_OpenAudioDevice(nullptr, 0, &requested, &this->got, SDL_AUDIO_ALLOW_ANY_CHANGE);
-	if (newId == 0) {
-		klog_fmt("Failed to open audio: %s", SDL_GetError());
-		return;
+	if (webDevice) {
+		// AudioWorklet resamples. Convert only the sample representation here.
+		SDL_AudioSpec output = want;
+		output.format = SDL_AUDIO_F32;
+		stream = SDL_CreateAudioStream(&want, &output);
+		if (!stream) closeDevice();
 	}
-	this->deviceId = newId;
-	}
-
-	if (this->want.freq != this->got.freq || this->want.channels != this->got.channels || this->want.format != this->got.format) {
-		this->sameFormat = false;
-#ifdef __EMSCRIPTEN__
-		this->stream = SDL_NewAudioStream(this->want.format, this->want.channels, this->want.freq, this->got.format, this->got.channels, this->got.freq);
-		if (!this->stream) {
-			SDL_BuildAudioCVT(&this->cvt, this->want.format, this->want.channels, this->want.freq, this->got.format, this->got.channels, this->got.freq);
+#endif
+	if (!stream) {
+		stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, nullptr, nullptr);
+		if (!stream || !SDL_ResumeAudioStreamDevice(stream)) {
+			klog_fmt("Failed to open audio: %s", SDL_GetError());
+			closeDevice();
+			return;
 		}
-#else
-		SDL_BuildAudioCVT(&this->cvt, this->want.format, this->want.channels, this->want.freq, this->got.format, this->got.channels, this->got.freq);
-#endif
-	} else {
-		this->sameFormat = true;
 	}
-
-	this->open = true;	
-	if (this->deviceId) SDL_PauseAudioDevice(this->deviceId, 0);
-	klog_fmt("openAudio: freq=%d(got %d) format=%hx(got %hx) channels=%hhu(got %hhu)", this->want.freq, this->got.freq, this->want.format, this->got.format, this->want.channels, this->got.channels);
+	this->open = true;
+	klog_fmt("openAudio: freq=%d format=%x channels=%d", want.freq, want.format, want.channels);
 #ifdef __EMSCRIPTEN__
 	if (this->webDevice) klog("Audio output: AudioWorklet (fixed 30 ms queue target)");
 #endif
@@ -577,25 +493,26 @@ void KDspAudioSdl::closeAudio() {
 #ifdef __EMSCRIPTEN__
 	if (this->webDevice) {
 		if (this->stream) {
-			SDL_AudioStreamFlush(this->stream);
+			SDL_FlushAudioStream(this->stream);
 			drainStream();
 		}
 		// The JS sink owns its shared buffers until the final samples play.
 		bw_audio_close(this->webDevice, 1);
 		this->webDevice = 0;
+		closeDevice();
 		return;
 	}
 #endif
-	if (!this->deviceId) {
+	if (!this->stream) {
 		return;
 	}
-	if (SDL_GetQueuedAudioSize(this->deviceId) > 0) {
+	SDL_FlushAudioStream(stream);
+	if (getDeviceQueuedBytes() > 0) {
 		// Leave the device open so the queue can drain; the poll timer will finalize.
 		ensureDrainTimer();
 		pendingCloses.push_back(shared_from_this());
 	} else {
-		SDL_CloseAudioDevice(this->deviceId);
-		this->deviceId = 0;
+		closeDevice();
 	}
 }
 
@@ -624,7 +541,7 @@ U32 KDspAudioSdl::writeAudio(U8* data, U32 len) {
 		len = KDspAudioMath::getWritableBytes(len, capacity, (U32)this->audioBuffer.size(), blockSize);
 		audioBuffer.insert(this->audioBuffer.end(), data, data + len);
 #ifdef BOXEDWINE_LOCAL_SERVER
-		AudioCapture::write(this->id, this->want.format, this->want.freq, this->want.channels, data, len);
+		AudioCapture::write(this->id, captureFormat(), this->want.freq, this->want.channels, data, len);
 #endif
 		return len;
 	}
@@ -639,7 +556,7 @@ U32 KDspAudioSdl::writeAudio(U8* data, U32 len) {
 		queued = this->getGuestQueuedAudioSizeWant();
 	}
 #endif
-	if (!this->open || !this->hasDevice()) {
+	if (!this->open || !this->stream) {
 		return 0;
 	}
 
@@ -667,38 +584,20 @@ U32 KDspAudioSdl::writeAudio(U8* data, U32 len) {
 #endif
 
 #ifdef BOXEDWINE_LOCAL_SERVER
-	AudioCapture::write(this->id, this->want.format, this->want.freq, this->want.channels, data, len);
+	AudioCapture::write(this->id, captureFormat(), this->want.freq, this->want.channels, data, len);
 #endif
-#ifdef __EMSCRIPTEN__
-	if (!this->sameFormat && this->stream) {
-		if (SDL_AudioStreamPut(this->stream, data, (int)len) < 0) {
-			return 0;
-		}
-		drainStream();
-	} else if (!this->sameFormat) {
-#else
-	if (!this->sameFormat) {
-#endif
-		int needed = (int)len * this->cvt.len_mult;
-		if (this->cvtBufLen && this->cvtBufLen < needed) {
-			SDL_free(this->cvtBuf);
-			this->cvtBuf = nullptr;
-			this->cvtBufLen = 0;
-		}
-		if (!this->cvtBufLen) {
-			this->cvtBufLen = needed;
-			this->cvtBuf = (Uint8*)SDL_malloc(this->cvtBufLen);
-		}
-		this->cvt.len = (int)len;
-		this->cvt.buf = this->cvtBuf;
-		memcpy(this->cvt.buf, data, len);
-		SDL_ConvertAudio(&this->cvt);
-		queueDeviceAudio(this->cvt.buf, this->cvt.len_cvt);
-	} else {
-		queueDeviceAudio(data, len);
+	// SDL3 has signed 16-bit PCM only. Flip the sign bit of the high byte
+	// after capture, without modifying the guest's buffer.
+	if (openedFormat == AFMT_U16_LE || openedFormat == AFMT_U16_BE) {
+		signedPcm.assign(data, data + len);
+		for (U32 i = openedFormat == AFMT_U16_LE ? 1 : 0; i < len; i += 2) signedPcm[i] ^= 0x80;
+		data = signedPcm.data();
 	}
+	if (!SDL_PutAudioStreamData(stream, data, (int)len)) return 0;
 #ifdef __EMSCRIPTEN__
-	if (!this->webDevice) {
+	if (webDevice) {
+		drainStream();
+	} else {
 		addRealQueuedWant(len);
 		topUpSilence();
 	}
@@ -745,10 +644,7 @@ void KDspAudio::shutdown() {
 	}
 	if (KSystem::soundEnabled) {
 		for (auto& v : pendingCloses) {
-			if (v->deviceId) {
-				SDL_CloseAudioDevice(v->deviceId);
-				v->deviceId = 0;
-			}
+			v->closeDevice();
 		}
 	}
 	pendingCloses.clear();

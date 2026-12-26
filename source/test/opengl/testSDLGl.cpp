@@ -12,13 +12,13 @@
 #if defined(__TEST) && defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 #include "../cpu/testCPU.h"
 #include "../../opengl/sdl/sdlglInternal.h"
+#include "../../../platform/sdl/sdlEvents.h"
 #include "../../../platform/sdl/sdlcallback.h"
 #include <thread>
 #include "../../x11/x11.h"
 #include "knativesystem.h"
 
 void testSDLGlConcurrentInitialization() {
-    extern U32 sdlCustomEvent;
     extern std::atomic<int> platformThreadCount;
     extern std::function<KOpenGLPtr()> testOpenGLFactory;
     extern bool doMainLoop();
@@ -26,11 +26,10 @@ void testSDLGlConcurrentInitialization() {
         testFail("GL initialization test requires an idle native backend");
         return;
     }
-    if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) {
+    if (!initBoxedwineEvents()) {
         testFail("Could not initialize SDL callback events: %s", SDL_GetError());
         return;
     }
-    if (!sdlCustomEvent) sdlCustomEvent = SDL_RegisterEvents(1);
 
     constexpr int callers = 8;
     std::atomic<int> ready{0}, completed{0}, creates{0}, wrongThread{0};
@@ -93,13 +92,9 @@ void testSDLGlConcurrentInitialization() {
 }
 
 void testSDLGlWindowRemovalLockOrder() {
-    extern U32 sdlCustomEvent;
-    if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) {
+    if (!initBoxedwineEvents()) {
         testFail("Could not initialize SDL callback events: %s", SDL_GetError());
         return;
-    }
-    if (!sdlCustomEvent) {
-        sdlCustomEvent = SDL_RegisterEvents(1);
     }
     KOpenGLSdl gl;
     XWindowPtr wnd = std::make_shared<XWindow>(0, nullptr, 1, 1, 32, 0, 0, 0, 0, nullptr);
@@ -134,7 +129,6 @@ void testSDLGlWindowRemovalLockOrder() {
 }
 
 void testSDLGlThreadExitReleasesBinding() {
-    extern U32 sdlCustomEvent;
     extern std::atomic<int> platformThreadCount;
     extern std::function<KOpenGLPtr()> testOpenGLFactory;
     extern bool doMainLoop();
@@ -142,11 +136,10 @@ void testSDLGlThreadExitReleasesBinding() {
         testFail("GL thread cleanup test requires an idle native backend");
         return;
     }
-    if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) {
+    if (!initBoxedwineEvents()) {
         testFail("Could not initialize SDL callback events: %s", SDL_GetError());
         return;
     }
-    if (!sdlCustomEvent) sdlCustomEvent = SDL_RegisterEvents(1);
 
     class ThreadExitGL : public KOpenGLSdl {
     public:

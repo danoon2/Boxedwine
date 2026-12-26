@@ -1797,91 +1797,6 @@
     <ClInclude Include="..\..\..\..\..\lib\imgui\imstb_truetype.h" />
     <ClInclude Include="..\..\..\..\..\lib\pugixml\src\pugiconfig.hpp" />
     <ClInclude Include="..\..\..\..\..\lib\pugixml\src\pugixml.hpp" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\begin_code.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\close_code.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_assert.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_atomic.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_audio.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_bits.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_blendmode.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_clipboard.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_android.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_iphoneos.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_macosx.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_minimal.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_os2.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_pandora.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_psp.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_windows.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_winrt.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_config_wiz.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_copying.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_cpuinfo.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_egl.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_endian.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_error.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_events.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_filesystem.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_gamecontroller.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_gesture.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_haptic.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_hints.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_joystick.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_keyboard.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_keycode.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_loadso.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_log.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_main.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_messagebox.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_metal.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_mouse.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_mutex.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_name.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengl.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles2.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles2_gl2.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles2_gl2ext.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles2_gl2platform.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengles2_khrplatform.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_opengl_glext.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_pixels.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_platform.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_power.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_quit.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_rect.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_render.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_revision.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_rwops.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_scancode.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_sensor.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_shape.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_stdinc.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_surface.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_system.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_syswm.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_assert.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_common.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_compare.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_crc32.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_font.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_fuzzer.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_harness.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_images.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_log.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_md5.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_memory.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_test_random.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_thread.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_timer.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_touch.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_types.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_version.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_video.h" />
-    <ClInclude Include="..\..\..\..\..\lib\sdl2\include\SDL_vulkan.h" />
     <ClInclude Include="..\..\..\..\..\lib\simde\simde\check.h" />
     <ClInclude Include="..\..\..\..\..\lib\simde\simde\debug-trap.h" />
     <ClInclude Include="..\..\..\..\..\lib\simde\simde\hedley.h" />
@@ -2305,85 +2220,83 @@
     <ClInclude Include="..\..\..\..\..\tools\fs_passthrough\x11\X11_def.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\..\..\..\lib\sdl2\include\SDL_config.h.cmake" />
-    <None Include="..\..\..\..\..\lib\sdl2\include\SDL_config.h.in" />
   </ItemGroup>
   <ItemGroup>
     <Natvis Include="..\..\..\..\..\lib\asmjit\asmjit\asmjit.natvis" />
   </ItemGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Test|ARM'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;__TEST;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_HAS_SETJMP;BOXEDWINE_OPENGL_SDL;</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;__TEST;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_HAS_SETJMP;BOXEDWINE_OPENGL_SDL;</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_DYNAMIC;ASMJIT_STATIC;BOXEDWINE_DYNAMIC_ARMV7;BOXEDWINE_DYNAMIC;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_OPENGL_SDL;BOXEDWINE_RECORDER;BOXEDWINE_MULTI_THREADED;BOXEDWINE_64;SIMDE_NO_NEON;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_OPENGL_SDL;BOXEDWINE_RECORDER;BOXEDWINE_MULTI_THREADED;BOXEDWINE_64;SIMDE_NO_NEON;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <UndefinePreprocessorDefinitions>
       </UndefinePreprocessorDefinitions>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Test|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_MULTI_THREADED;SIMDE_NO_NEON;__TEST;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NEON;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_MULTI_THREADED;SIMDE_NO_NEON;__TEST;BOXEDWINE_OPENGL_IMGUI_V2;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NEON;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <UndefinePreprocessorDefinitions>
       </UndefinePreprocessorDefinitions>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_RECORDER;BOXEDWINE_MULTI_THREADED;BOXEDWINE_64;BOXEDWINE_OPENGL_IMGUI_V2;SIMDE_NO_NEON;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;NDEBUG</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;ASMJIT_NO_X86;ASMJIT_STATIC;BOXEDWINE_JIT_ARMV8;BOXEDWINE_JIT;BOXEDWINE_RECORDER;BOXEDWINE_MULTI_THREADED;BOXEDWINE_64;BOXEDWINE_OPENGL_IMGUI_V2;SIMDE_NO_NEON;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;NDEBUG</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
@@ -2392,88 +2305,88 @@
       <OmitFramePointers>true</OmitFramePointers>
       <UndefinePreprocessorDefinitions>
       </UndefinePreprocessorDefinitions>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS;BOXEDWINE_POSIX;_DEBUG;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS;BOXEDWINE_POSIX;_DEBUG;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Test|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;__TEST;BOXEDWINE_POSIX;_DEBUG;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;__TEST;BOXEDWINE_POSIX;_DEBUG;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_RECORDER;BOXEDWINE_POSIX;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;NDEBUG;BOXEDWINE_OPENGL_IMGUI_V2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>BOXEDWINE_MEM_CACHE;BOXEDWINE_HOST_EXCEPTIONS;BOXEDWINE_4K_PAGE_SIZE;BOXEDWINE_JIT_X64;BOXEDWINE_JIT;ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_RECORDER;BOXEDWINE_POSIX;BOXEDWINE_64;BOXEDWINE_MULTI_THREADED;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;NDEBUG;BOXEDWINE_OPENGL_IMGUI_V2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x86'">
     <ClCompile>
-      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;BOXEDWINE_UI_LAUNCH_IN_PROCESS</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Test|x86'">
     <ClCompile>
-      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;__TEST;BOXEDWINE_MULTI_THREADED;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;__TEST;BOXEDWINE_MULTI_THREADED;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x86'">
     <ClCompile>
-      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL_opengl.h&gt;;SDL2=1;BOXEDWINE_OPENGL_SDL;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ASMJIT_NO_AARCH64;ASMJIT_STATIC;BOXEDWINE_POSIX;SIMDE_SSE2_NO_NATIVE;BOXEDWINE_ZLIB;GLH=&lt;SDL3/SDL_opengl.h&gt;;BOXEDWINE_OPENGL_SDL;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <CppLanguageStandard>c++20</CppLanguageStandard>
       <CppAdditionalWarning>no-conversion;switch;no-deprecated-declarations;empty-body;return-type;parentheses;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CppAdditionalWarning)</CppAdditionalWarning>
       <CAdditionalWarning>switch;no-deprecated-declarations;empty-body;no-conversion;return-type;parentheses;no-pointer-sign;no-format;uninitialized;unreachable-code;unused-function;unused-value;unused-variable;%(CAdditionalWarning)</CAdditionalWarning>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
-      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/sdl2/include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>../../../../../lib/asmjit;../../../../../include;../../../../../lib/glew/include;../../../../../lib/imgui;../../../../../lib/simde;../../../../../lib/pugixml/src;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL2;GL;stdc++fs;dl;rt</LibraryDependencies>
+      <LibraryDependencies>curl;ssl;crypto;pthread;m;z;minizip;SDL3;GL;stdc++fs;dl;rt</LibraryDependencies>
     </Link>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

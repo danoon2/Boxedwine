@@ -231,6 +231,16 @@ class MakeDependencyTests(unittest.TestCase):
         self.assertEqual(3, calls.count("compile"))
         self.assertEqual(1, calls.count("link"))
 
+    def test_app_automation_leaves_browser_shutdown_to_the_runner(self):
+        for suffix in ("", "MultiThreaded", "Jit", "MultiThreadedJit"):
+            with self.subTest(suffix=suffix):
+                self.run_make(mode="automation" + suffix)
+                build = self.project / "Build" / ("Automation" + suffix)
+                config = json.loads((build / ".link-config.json").read_text())
+                flags = shlex.split(config["settings"]["LDFLAGS"])
+                self.assertIn("-sEXIT_RUNTIME=1", flags)
+                self.assertNotIn("--emrun", flags)
+
     def test_gl_counter_toggle_rebuilds_each_mode_and_preserves_caller_flags(self):
         def runtime_methods(build):
             flags = json.loads((build / ".link-config.json").read_text())["settings"]["LDFLAGS"]

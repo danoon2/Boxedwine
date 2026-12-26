@@ -61,10 +61,10 @@
 		1A80F2CE276EBF170032A70A /* ForceFeedback.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227832433EDE700CDBABD /* ForceFeedback.framework */; };
 		1A80F2CF276EBF170032A70A /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227812433EDCE00CDBABD /* AudioToolbox.framework */; };
 		1A80F2D0276EBF170032A70A /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7122277D2433ED7C00CDBABD /* CoreAudio.framework */; };
-		1A80F2D1276EBF170032A70A /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL2.framework */; };
+		1A80F2D1276EBF170032A70A /* SDL3.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL3.framework */; };
 		1A80F2D3276EBF170032A70A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 71FBFCB32433B817003F17F1 /* Assets.xcassets */; };
 		1A80F2D4276EBF170032A70A /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 715F8427244115580038F5A4 /* Media.xcassets */; };
-		1A80F2D8276EBF170032A70A /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1A80F2D8276EBF170032A70A /* SDL3.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL3.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		1AC5F2FD2772D9D6001D0FCA /* platformThreads-armv8.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1AC5F2F92772D9D6001D0FCA /* platformThreads-armv8.cpp */; };
 		1AC5F2FF2772D9D6001D0FCA /* platformThreads-armv8.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1AC5F2F92772D9D6001D0FCA /* platformThreads-armv8.cpp */; };
 		1AEBC3A02AABC111007ECB08 /* BoxedwineUnitTestsMain.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AEBC39B2AABC108007ECB08 /* BoxedwineUnitTestsMain.m */; };
@@ -94,12 +94,12 @@
 		7135DC98264EBCD0005D6AA6 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7122277D2433ED7C00CDBABD /* CoreAudio.framework */; };
 		7135DC99264EBCD0005D6AA6 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227812433EDCE00CDBABD /* AudioToolbox.framework */; };
 		7135DC9A264EBCD0005D6AA6 /* ForceFeedback.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227832433EDE700CDBABD /* ForceFeedback.framework */; };
-		7135DC9B264EBCD0005D6AA6 /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL2.framework */; };
+		7135DC9B264EBCD0005D6AA6 /* SDL3.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL3.framework */; };
 		7135DC9C264EBCD0005D6AA6 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227852433EE1200CDBABD /* Carbon.framework */; };
 		7135DC9D264EBCD0005D6AA6 /* OpenGL.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 712227872433EE2700CDBABD /* OpenGL.framework */; };
 		7135DC9F264EBCD0005D6AA6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 71222B1E2435140300CDBABD /* Assets.xcassets */; };
 		7135DCA0264EBCD0005D6AA6 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 71222B202435140300CDBABD /* MainMenu.xib */; };
-		7135DCA2264EBCD0005D6AA6 /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7135DCA2264EBCD0005D6AA6 /* SDL3.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1A1551E82632656D006E0C8A /* SDL3.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		714097412D4AA53F00D10110 /* pugixml.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7140973F2D4AA53F00D10110 /* pugixml.cpp */; };
 		714097452D4AA53F00D10110 /* pugixml.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7140973F2D4AA53F00D10110 /* pugixml.cpp */; };
 		714097512D4AA57300D10110 /* glew.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 714097472D4AA57300D10110 /* glew.cpp */; };
@@ -296,7 +296,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				1A80F2D8276EBF170032A70A /* SDL2.framework in Embed Frameworks */,
+				1A80F2D8276EBF170032A70A /* SDL3.framework in Embed Frameworks */,
 				A07312030000000000000003 /* libMoltenVK.dylib in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
@@ -317,7 +317,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				7135DCA2264EBCD0005D6AA6 /* SDL2.framework in Embed Frameworks */,
+				7135DCA2264EBCD0005D6AA6 /* SDL3.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -333,7 +333,7 @@
 		CCD020260000000000000001 /* sdlStatusBar.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = sdlStatusBar.cpp; path = ../../../platform/sdl/sdlStatusBar.cpp; sourceTree = "<group>"; };
 		1A0F95572C912BD100E5A9BF /* knativeinputSDL.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = knativeinputSDL.cpp; path = ../../../platform/sdl/knativeinputSDL.cpp; sourceTree = "<group>"; };
 		1A0F956E2C91326600E5A9BF /* platformOpenGL.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = platformOpenGL.cpp; path = ../../../platform/linux/platformOpenGL.cpp; sourceTree = "<group>"; };
-		1A1551E82632656D006E0C8A /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = ../../../lib/mac/SDL2.framework; sourceTree = "<group>"; };
+		1A1551E82632656D006E0C8A /* SDL3.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL3.framework; path = ../../../lib/mac/SDL3.framework; sourceTree = "<group>"; };
 		1A4F1C362631FDAD0076F847 /* OpenSSL.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = OpenSSL.xcframework; path = Carthage/Build/OpenSSL.xcframework; sourceTree = "<group>"; };
 		1A5405252A04AB4E0061653D /* libcurl.4.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libcurl.4.tbd; path = usr/lib/libcurl.4.tbd; sourceTree = SDKROOT; };
 		1A55D6242A0841E1002B7021 /* inflate.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = inflate.c; sourceTree = "<group>"; };
@@ -383,7 +383,6 @@
 		71034F0C24820EC600FED5C5 /* Boxedwine-Automation.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Boxedwine-Automation.entitlements"; sourceTree = "<group>"; };
 		7120545C244D074000C3CB1B /* MacPlatform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MacPlatform.h; sourceTree = "<group>"; };
 		7120545D244D074000C3CB1B /* MacPlatform.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MacPlatform.m; sourceTree = "<group>"; };
-		712227762433E8C400CDBABD /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = ../../../lib/mac/sdlMac2.0.6/SDL2.framework; sourceTree = "<group>"; };
 		712227782433E8E100CDBABD /* Minizip.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Minizip.framework; path = ../../../lib/mac/minizipMac/Minizip.framework; sourceTree = "<group>"; };
 		7122277D2433ED7C00CDBABD /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
 		7122277F2433EDBC00CDBABD /* CoreAudioKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudioKit.framework; path = System/Library/Frameworks/CoreAudioKit.framework; sourceTree = SDKROOT; };
@@ -563,7 +562,7 @@
 				1A80F2CF276EBF170032A70A /* AudioToolbox.framework in Frameworks */,
 				1A80F2D0276EBF170032A70A /* CoreAudio.framework in Frameworks */,
 				CCD020260000000000000302,
-				1A80F2D1276EBF170032A70A /* SDL2.framework in Frameworks */,
+				1A80F2D1276EBF170032A70A /* SDL3.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -584,7 +583,7 @@
 				7135DC99264EBCD0005D6AA6 /* AudioToolbox.framework in Frameworks */,
 				7135DC9A264EBCD0005D6AA6 /* ForceFeedback.framework in Frameworks */,
 				7108C93C2E64EC8800F6CF63 /* libcurl.4.tbd in Frameworks */,
-				7135DC9B264EBCD0005D6AA6 /* SDL2.framework in Frameworks */,
+				7135DC9B264EBCD0005D6AA6 /* SDL3.framework in Frameworks */,
 				7135DC9C264EBCD0005D6AA6 /* Carbon.framework in Frameworks */,
 				7135DC9D264EBCD0005D6AA6 /* OpenGL.framework in Frameworks */,
 			);
@@ -740,7 +739,7 @@
 				718F07692D31C20F00D41270 /* libMoltenVK.dylib */,
 				1A5405252A04AB4E0061653D /* libcurl.4.tbd */,
 				1AFC47A526489F7700EE5FCC /* CoreMIDI.framework */,
-				1A1551E82632656D006E0C8A /* SDL2.framework */,
+				1A1551E82632656D006E0C8A /* SDL3.framework */,
 				1A4F1C362631FDAD0076F847 /* OpenSSL.xcframework */,
 				715F7C162440EA840038F5A4 /* libminizip.a */,
 				715F7C152440EA840038F5A4 /* libz.a */,
@@ -752,7 +751,6 @@
 				CCD020260000000000000301,
 				7122277D2433ED7C00CDBABD /* CoreAudio.framework */,
 				712227782433E8E100CDBABD /* Minizip.framework */,
-				712227762433E8C400CDBABD /* SDL2.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -1048,7 +1046,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1A80F2DE276EBF170032A70A /* Build configuration list for PBXNativeTarget "BoxedwineAutomation" */;
 			buildPhases = (
-				A07312030000000000000001 /* Prepare Pinned MoltenVK */,
+				A07312030000000000000001 /* Prepare Pinned SDL and MoltenVK */,
 				2AB674AA3FA04ACF896B4B77 /* Remove Retired Mesa Libraries */,
 				1A80F092276EBF170032A70A /* Sources */,
 				1A80F2C9276EBF170032A70A /* Frameworks */,
@@ -1116,6 +1114,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7135DCA3264EBCD0005D6AA6 /* Build configuration list for PBXNativeTarget "BoxedwineTest" */;
 			buildPhases = (
+				A07312030000000000000004 /* Prepare Pinned SDL */,
 				7135DC11264EBCD0005D6AA6 /* Sources */,
 				7135DC96264EBCD0005D6AA6 /* Frameworks */,
 				7135DC9E264EBCD0005D6AA6 /* Resources */,
@@ -1512,8 +1511,7 @@
 					SIMDE_NO_NATIVE,
 					BOXEDWINE_64,
 					BOXEDWINE_ZLIB,
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					BOXEDWINE_OPENGL_SDL,
 					BOXEDWINE_GLHANDLE_ARB_POINTER,
 					BOXEDWINE_POSIX,
@@ -1545,7 +1543,6 @@
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -1572,8 +1569,7 @@
 					SIMDE_NO_NATIVE,
 					BOXEDWINE_64,
 					BOXEDWINE_ZLIB,
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					BOXEDWINE_OPENGL_SDL,
 					BOXEDWINE_GLHANDLE_ARB_POINTER,
 					BOXEDWINE_POSIX,
@@ -1605,7 +1601,6 @@
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -1668,8 +1663,7 @@
 					SIMDE_NO_NATIVE,
 					BOXEDWINE_64,
 					BOXEDWINE_ZLIB,
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					BOXEDWINE_OPENGL_SDL,
 					BOXEDWINE_GLHANDLE_ARB_POINTER,
 					BOXEDWINE_POSIX,
@@ -1691,7 +1685,6 @@
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/sdl2/include",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/asmjit",
 				);
@@ -1713,8 +1706,7 @@
 					SIMDE_NO_NATIVE,
 					BOXEDWINE_64,
 					BOXEDWINE_ZLIB,
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					BOXEDWINE_OPENGL_SDL,
 					BOXEDWINE_GLHANDLE_ARB_POINTER,
 					BOXEDWINE_POSIX,
@@ -1736,7 +1728,6 @@
 				SYSTEM_HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/sdl2/include",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/asmjit",
 				);
@@ -2653,8 +2644,7 @@
 					"SIMDE_NO_NATIVE",
 					"BOXEDWINE_64",
 					"BOXEDWINE_ZLIB",
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					"BOXEDWINE_OPENGL_SDL",
 					"BOXEDWINE_GLHANDLE_ARB_POINTER",
 					"BOXEDWINE_POSIX",
@@ -2704,7 +2694,6 @@
 				"SYSTEM_HEADER_SEARCH_PATHS" = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -2722,8 +2711,7 @@
 					"SIMDE_NO_NATIVE",
 					"BOXEDWINE_64",
 					"BOXEDWINE_ZLIB",
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					"BOXEDWINE_OPENGL_SDL",
 					"BOXEDWINE_GLHANDLE_ARB_POINTER",
 					"BOXEDWINE_POSIX",
@@ -2771,7 +2759,6 @@
 				"SYSTEM_HEADER_SEARCH_PATHS" = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -3389,8 +3376,7 @@
 					"SIMDE_NO_NATIVE",
 					"BOXEDWINE_64",
 					"BOXEDWINE_ZLIB",
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					"BOXEDWINE_OPENGL_SDL",
 					"BOXEDWINE_GLHANDLE_ARB_POINTER",
 					"BOXEDWINE_POSIX",
@@ -3438,7 +3424,6 @@
 				"SYSTEM_HEADER_SEARCH_PATHS" = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -3452,7 +3437,6 @@
 				"SYSTEM_HEADER_SEARCH_PATHS" = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/mac/SDL2.framework/Headers",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/pugixml/src",
 					"$(SRCROOT)/../../../lib/asmjit",
@@ -3461,8 +3445,7 @@
 					"SIMDE_NO_NATIVE",
 					"BOXEDWINE_64",
 					"BOXEDWINE_ZLIB",
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					"BOXEDWINE_OPENGL_SDL",
 					"BOXEDWINE_GLHANDLE_ARB_POINTER",
 					"BOXEDWINE_POSIX",
@@ -3516,8 +3499,7 @@
 					"SIMDE_NO_NATIVE",
 					"BOXEDWINE_64",
 					"BOXEDWINE_ZLIB",
-					"SDL2=1",
-					"GLH=<SDL_opengl.h>",
+					"GLH=<SDL3/SDL_opengl.h>",
 					"BOXEDWINE_OPENGL_SDL",
 					"BOXEDWINE_GLHANDLE_ARB_POINTER",
 					"BOXEDWINE_POSIX",
@@ -3532,7 +3514,6 @@
 				"SYSTEM_HEADER_SEARCH_PATHS" = (
 					"$(SRCROOT)/../../../lib/glew/include",
 					"$(SRCROOT)/../../../lib/imgui",
-					"$(SRCROOT)/../../../lib/sdl2/include",
 					"$(SRCROOT)/../../../lib/simde",
 					"$(SRCROOT)/../../../lib/asmjit",
 				);
@@ -3608,25 +3589,37 @@
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py", "$(SRCROOT)/../../../resources/sdl-mac.lock.json", "$(SRCROOT)/../fetch_sdl.py");
+			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py", "$(SRCROOT)/../../../resources/sdl3.lock.json", "$(SRCROOT)/../fetch_sdl.py");
 			name = "Prepare Pinned SDL and MoltenVK";
-			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib", "$(SRCROOT)/../../../lib/mac/SDL2.framework");
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib", "$(SRCROOT)/../../../lib/mac/SDL3.framework");
 			alwaysOutOfDate = 1;
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
 		};
-		A07312030000000000000001 /* Prepare Pinned MoltenVK */ = {
+		A07312030000000000000001 /* Prepare Pinned SDL and MoltenVK */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py");
-			name = "Prepare Pinned MoltenVK";
-			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib");
+			inputPaths = ("$(SRCROOT)/../../../resources/moltenvk.lock.json", "$(SRCROOT)/../fetch_moltenvk.py", "$(SRCROOT)/../../../resources/sdl3.lock.json", "$(SRCROOT)/../fetch_sdl.py");
+			name = "Prepare Pinned SDL and MoltenVK";
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/vulkan/lib/libMoltenVK.dylib", "$(SRCROOT)/../../../lib/mac/SDL3.framework");
 			alwaysOutOfDate = 1;
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
+			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n/usr/bin/python3 \"$SRCROOT/../fetch_moltenvk.py\"\n";
+		};
+		A07312030000000000000004 /* Prepare Pinned SDL */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../../../resources/sdl3.lock.json", "$(SRCROOT)/../fetch_sdl.py");
+			name = "Prepare Pinned SDL";
+			outputPaths = ("$(SRCROOT)/../../../lib/mac/SDL3.framework");
+			alwaysOutOfDate = 1;
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/python3 \"$SRCROOT/../fetch_sdl.py\"\n";
 		};
 
 	};

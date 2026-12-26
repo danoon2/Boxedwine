@@ -17,11 +17,12 @@
  */
 
 #include "boxedwine.h"
+#include "sdlWindow.h"
 #include "sdlStatusBar.h"
 #include "../../source/ui/mainui.h"
 #include "../../source/sdl/startupArgs.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "sdlcallback.h"
 #include "knativeinputSDL.h"
 #include "knativescreenSDL.h"
@@ -224,22 +225,22 @@ void KNativeScreenSDL::setScreenSize(U32 cx, U32 cy) {
 
     // If full screen, then we just have to change the scale
     if (fullScreen != FULLSCREEN_NOTSET) {
-        SDL_DisplayMode dm = {};
-        if (SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.w > 0 && dm.h > 0) {
+        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        if (dm && dm->w > 0 && dm->h > 0) {
             input->scaleXOffset = 0;
             input->scaleYOffset = 0;
             if (fullScreen == FULLSCREEN_STRETCH) {
-                input->scaleX = dm.w * 100 / cx;
-                input->scaleY = dm.h * 100 / cy;
+                input->scaleX = dm->w * 100 / cx;
+                input->scaleY = dm->h * 100 / cy;
             } else if (fullScreen == FULLSCREEN_ASPECT) {
-                input->scaleX = dm.w * 100 / cx;
-                input->scaleY = dm.h * 100 / cy;
+                input->scaleX = dm->w * 100 / cx;
+                input->scaleY = dm->h * 100 / cy;
                 if (input->scaleY > input->scaleX) {
                     input->scaleY = input->scaleX;
-                    input->scaleYOffset = (dm.h - cy * input->scaleY / 100) / 2;
+                    input->scaleYOffset = (dm->h - cy * input->scaleY / 100) / 2;
                 } else if (input->scaleX > input->scaleY) {
                     input->scaleX = input->scaleY;
-                    input->scaleXOffset = (dm.w - cx * input->scaleX / 100) / 2;
+                    input->scaleXOffset = (dm->w - cx * input->scaleX / 100) / 2;
                 }
             }
         }
@@ -272,9 +273,8 @@ U32 KNativeScreenSDL::screenRate() {
     if (KSystem::videoOption == VIDEO_NO_WINDOW) {
         return 60;
     }
-    SDL_DisplayMode DM;
-    SDL_GetCurrentDisplayMode(0, &DM);
-    return DM.refresh_rate;
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+    return mode ? (U32)(mode->refresh_rate + 0.5f) : 0;
 }
 
 void KNativeScreenSDL::setTitle(const BString& title) {
@@ -406,10 +406,10 @@ void KNativeScreenSDL::clear() {
         if (fullScreen == FULLSCREEN_ASPECT) {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
-            SDL_Rect desktop = {
-                (int)input->scaleXOffset, (int)input->scaleYOffset,
-                (int)(input->width * input->scaleX / 100),
-                (int)(input->height * input->scaleY / 100)
+            SDL_FRect desktop = {
+                (float)input->scaleXOffset, (float)input->scaleYOffset,
+                (float)(input->width * input->scaleX / 100),
+                (float)(input->height * input->scaleY / 100)
             };
             SDL_SetRenderDrawColor(renderer, 58, 110, 165, 255);
             SDL_RenderFillRect(renderer, &desktop);
@@ -485,6 +485,13 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
     if (!wnd->sdlTexture) {
         if (KSystem::videoOption != VIDEO_NO_WINDOW && !skipRenderer && ensureRenderer()) {
             wnd->sdlTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+            if (wnd->sdlTexture) {
+                // GDI pixels are opaque. The high byte is padding, including
+                // after RGB565 conversion, not an SDL alpha channel.
+                SDL_SetTextureBlendMode(wnd->sdlTexture, SDL_BLENDMODE_NONE);
+                SDL_SetTextureScaleMode(wnd->sdlTexture,
+                    scaleQuality == "0" || scaleQuality == "nearest" || !scaleQuality.length() ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            }
             wnd->sdlTextureDirty = true;
         }
         wnd->sdlTextureHeight = height;
@@ -589,16 +596,17 @@ void KNativeScreenSDL::putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcP
 #endif     
 
     if (KSystem::videoOption != VIDEO_NO_WINDOW && renderer && wnd->sdlTexture && !skipRenderer) {
-        if (wnd->sdlTextureDirty && SDL_UpdateTexture(wnd->sdlTexture, nullptr, bits, dstPitch) == 0) {
+        if (wnd->sdlTextureDirty && SDL_UpdateTexture(wnd->sdlTexture, nullptr, bits, dstPitch)) {
             wnd->sdlTextureDirty = false;
         }
 
-        SDL_Rect dstrect;
-        dstrect.x = dstX * (int)input->scaleX / 100 + input->scaleXOffset;
-        dstrect.y = dstY * (int)input->scaleY / 100 + input->scaleYOffset;
-        dstrect.w = wnd->sdlTextureWidth * (int)input->scaleX / 100;
-        dstrect.h = wnd->sdlTextureHeight * (int)input->scaleY / 100;
-        SDL_RenderCopy(renderer, wnd->sdlTexture, nullptr, &dstrect);
+        SDL_FRect dstrect;
+        // Keep partially offscreen origins signed until SDL converts to floats.
+        dstrect.x = (float)(dstX * (int)input->scaleX / 100 + (int)input->scaleXOffset);
+        dstrect.y = (float)(dstY * (int)input->scaleY / 100 + (int)input->scaleYOffset);
+        dstrect.w = (float)(wnd->sdlTextureWidth * (int)input->scaleX / 100);
+        dstrect.h = (float)(wnd->sdlTextureHeight * (int)input->scaleY / 100);
+        SDL_RenderTexture(renderer, wnd->sdlTexture, nullptr, &dstrect);
     }
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
     if (!renderer && !emscriptenSoftwareDisabled && useEmscriptenSoftwareRenderer(skipRenderer)) {
@@ -709,7 +717,7 @@ bool KNativeScreenSDL::canBltToScreen() {
 void KNativeScreenSDL::warpMouse(int x, int y) {
     DISPATCH_MAIN_THREAD_BLOCK_THIS_BEGIN
         if (window && !input->isMouseCaptureReleased()) {
-            SDL_WarpMouseInWindow(window, x, y);
+            warpSdlMouse(window, x, y);
         }
     DISPATCH_MAIN_THREAD_BLOCK_END
 }
@@ -719,7 +727,7 @@ bool KNativeScreenSDL::isVisible() {
 }
 
 bool KNativeScreenSDL::clipboardIsTextAvailable() {
-    return SDL_HasClipboardText() != SDL_FALSE;
+    return SDL_HasClipboardText() != false;
 }
 
 BString KNativeScreenSDL::clipboardGetText() {
@@ -740,33 +748,17 @@ void KNativeScreenSDL::clipboardSetText(const char* text) {
 
 void KNativeScreenSDL::startRecorderScreenShot() {
     BOXEDWINE_MUTEX_LOCK(drawingMutex);
-    SDL_Surface* src = SDL_GetWindowSurface(window);
-    SDL_Rect r = {};
-
-    r.x = 0;
-    r.y = 0;
-    r.w = src->w;
-    r.h = src->h;
-
-    screenCopyTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, src->w, src->h);
-    U32 len = src->w * src->h * src->format->BytesPerPixel;
-    U8* pixels = new unsigned char[len];
-
-    if (!SDL_RenderReadPixels(renderer, &src->clip_rect, src->format->format, pixels, src->w * src->format->BytesPerPixel)) {
-        SDL_UpdateTexture(screenCopyTexture, nullptr, pixels, src->w * src->format->BytesPerPixel);
+    if (SDL_Surface* src = SDL_RenderReadPixels(renderer, nullptr)) {
+        screenCopyTexture = SDL_CreateTextureFromSurface(renderer, src);
+        // The saved GDI frame can contain zero alpha. Replace the entire
+        // previous selection before drawing the next translucent rectangle.
+        if (screenCopyTexture) SDL_SetTextureBlendMode(screenCopyTexture, SDL_BLENDMODE_NONE);
+        SDL_DestroySurface(src);
     }
-    delete[] pixels;
 }
 
 void KNativeScreenSDL::finishRecorderScreenShot() {
-    SDL_Surface* dst = SDL_GetWindowSurface(window);
-    SDL_Rect rect;
-    rect.x = 0;
-    rect.y = 0;
-    rect.w = dst->w;
-    rect.h = dst->h;
-
-    SDL_RenderCopy(renderer, screenCopyTexture, nullptr, &rect);
+    if (screenCopyTexture) SDL_RenderTexture(renderer, screenCopyTexture, nullptr, nullptr);
     SDL_RenderPresent(renderer);
 
     SDL_DestroyTexture(screenCopyTexture);
@@ -774,20 +766,10 @@ void KNativeScreenSDL::finishRecorderScreenShot() {
     BOXEDWINE_MUTEX_UNLOCK(drawingMutex);
 }
 
-void KNativeScreenSDL::drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) {
-    SDL_Surface* dst = SDL_GetWindowSurface(window);
-    SDL_Rect rect;
-    rect.x = 0;
-    rect.y = 0;
-    rect.w = dst->w;
-    rect.h = dst->h;
+void KNativeScreenSDL::drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) {
+    if (screenCopyTexture) SDL_RenderTexture(renderer, screenCopyTexture, nullptr, nullptr);
 
-    SDL_RenderCopy(renderer, screenCopyTexture, nullptr, &rect);
-
-    rect.x = x;
-    rect.y = y;
-    rect.w = w;
-    rect.h = h;
+    SDL_FRect rect = {(float)x, (float)y, (float)w, (float)h};
 
     SDL_SetRenderDrawColor(renderer, r, g, b, a);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -837,14 +819,19 @@ bool KNativeScreenSDL::internalScreenShot(const BString& filepath, SDL_Rect* rec
             // dimensions or a scaled host window. ReadPixels(NULL) copies that
             // entire surface, which can overrun a guest-sized capture buffer.
             // Wait for the guest frame unless the readback dimensions agree.
-            if (SDL_GetRendererOutputSize(renderer, &rendererWidth, &rendererHeight) != 0 ||
+            if (!SDL_GetCurrentRenderOutputSize(renderer, &rendererWidth, &rendererHeight) ||
                     rendererWidth != (int)screenWidth() || rendererHeight != (int)screenHeight()) {
                 return false;
             }
             U32 pitch = screenWidth() * 4;
             U32 size = pitch * screenHeight();
             std::unique_ptr<U8[]> captured(new U8[size]);
-            if (SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, captured.get(), pitch)) {
+            SDL_Surface* frame = SDL_RenderReadPixels(renderer, nullptr);
+            bool copied = frame && frame->w == rendererWidth && frame->h == rendererHeight &&
+                SDL_ConvertPixels(frame->w, frame->h, frame->format, frame->pixels, frame->pitch,
+                    SDL_PIXELFORMAT_ARGB8888, captured.get(), pitch);
+            SDL_DestroySurface(frame);
+            if (!copied) {
                 if (filepath.length()) {
                     klog_fmt("failed to save screenshot, %s, SDL_RenderReadPixels failed: %s", filepath.c_str(), SDL_GetError());
                 }
@@ -870,90 +857,35 @@ bool KNativeScreenSDL::internalScreenShot(const BString& filepath, SDL_Rect* rec
              (U32)rect->w > screenWidth() - rect->x || (U32)rect->h > screenHeight() - rect->y))) {
         return false;
     }
-    U8* pixels = nullptr;
-    SDL_Surface* s = nullptr;
-    U32 rMask = 0;
-    U32 gMask = 0;
-    U32 bMask = 0;
-
-    if (bpp == 32) {
-        rMask = 0x00FF0000;
-        gMask = 0x0000FF00;
-        bMask = 0x000000FF;
-    } else if (bpp == 16) {
-        rMask = 0xF800;
-        gMask = 0x07E0;
-        bMask = 0x001F;
-    } else {
+    if (bpp != 16 && bpp != 32) {
         kpanic_fmt("Unhandled bpp for screen shot: %d", bpp);
-    }
-    if (rect) {
-        int inPitch = (screenWidth() * ((bpp + 7) / 8) + 3) & ~3;
-        int outPitch = (rect->w * ((bpp + 7) / 8) + 3) & ~3;
-        U32 bytesPerPixel = (bpp + 7) / 8;
-        U32 len = outPitch * rect->h;
-
-        if (!buffer) {
-            pixels = new unsigned char[len];
-            buffer = pixels;
-        } else if (bufferlen < len) {
-            return false;
-        }
-
-        for (int y = 0; y < rect->h; y++) {
-            memcpy(buffer + y * outPitch, recordBuffer + (y + rect->y) * inPitch + (rect->x * bytesPerPixel), outPitch);
-        }
-        s = SDL_CreateRGBSurfaceFrom(buffer, rect->w, rect->h, bpp, outPitch, rMask, gMask, bMask, 0);
-        if (!pixels && bpp <= 16) { // buffer was passed in and needs to be filled
-            SDL_PixelFormat* format = SDL_AllocFormat(SDL_PIXELFORMAT_ARGB8888);
-
-            SDL_Surface* tmp = SDL_ConvertSurface(s, format, 0);
-            SDL_FreeFormat(format);
-
-            outPitch = (rect->w * ((32 + 7) / 8) + 3) & ~3;
-            int outLen = outPitch * rect->h;
-            memcpy(buffer, tmp->pixels, outLen);
-            SDL_FreeSurface(tmp);
-        }
-    } else {
-        int pitch = (screenWidth() * ((bpp + 7) / 8) + 3) & ~3;
-
-        s = SDL_CreateRGBSurfaceFrom(recordBuffer, screenWidth(), screenHeight(), bpp, pitch, rMask, gMask, bMask, 0);
-        if (buffer) {
-            int outPitch = (screenWidth() * ((32 + 7) / 8) + 3) & ~3;
-            U32 outLen = outPitch * screenHeight();
-
-            if (bufferlen < outLen) {
-                return false;
-            }
-            if (bpp > 16) {
-                memcpy(buffer, recordBuffer, outLen);
-            } else {
-                SDL_PixelFormat* format = SDL_AllocFormat(SDL_PIXELFORMAT_ARGB8888);                
-
-                SDL_Surface* tmp = SDL_ConvertSurface(s, format, 0);
-                SDL_FreeFormat(format);
-                memcpy(buffer, tmp->pixels, outLen);
-                SDL_FreeSurface(tmp);
-            }
-        }
-    }
-
-    if (!s) {
-        klog_fmt("sdlScreenshot: %s", SDL_GetError());
-        if (pixels) {
-            delete[] pixels;
-        }
         return false;
     }
+
+    const int width = rect ? rect->w : screenWidth();
+    const int height = rect ? rect->h : screenHeight();
+    const int pitch = (screenWidth() * (bpp / 8) + 3) & ~3;
+    const SDL_PixelFormat format = bpp == 16 ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB8888;
+    U8* pixels = recordBuffer;
+    if (rect) pixels += (U64)rect->y * pitch + rect->x * (bpp / 8);
+
+    if (buffer) {
+        // Playback always compares 32-bit rows, even for a 16-bit guest.
+        if ((U64)width * height * 4 > bufferlen) return false;
+        const SDL_PixelFormat output = bpp == 16 ? SDL_PIXELFORMAT_ARGB8888 : format;
+        if (!SDL_ConvertPixels(width, height, format, pixels, pitch, output, buffer, width * 4)) {
+            return false;
+        }
+    }
     if (filepath.length()) {
-        SDL_SaveBMP(s, filepath.c_str());
-    }
-    if (s) {
-        SDL_FreeSurface(s);
-    }
-    if (pixels) {
-        delete[] pixels;
+        SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, format, pixels, pitch);
+        if (!surface) {
+            klog_fmt("sdlScreenshot: %s", SDL_GetError());
+            return false;
+        }
+        bool saved = SDL_SaveBMP(surface, filepath.c_str());
+        SDL_DestroySurface(surface);
+        return saved;
     }
     return true;
 #else
@@ -991,14 +923,14 @@ bool KNativeScreenSDL::saveBmp(const BString& filepath, U8* buffer, U32 bpp, U32
         kpanic_fmt("Unhandled bpp for screen shot: %d", bpp);
     }
 
-    SDL_Surface* s = SDL_CreateRGBSurfaceFrom(buffer, w, h, bpp, w * 4, rMask, gMask, bMask, 0);
+    SDL_Surface* s = SDL_CreateSurfaceFrom(w, h, SDL_GetPixelFormatForMasks(bpp, rMask, gMask, bMask, 0), buffer, w * 4);
     if (!s) {
         return false;
     }
     if (filepath.length()) {
         SDL_SaveBMP(s, filepath.c_str());
     }
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
     return true;
 }
 
@@ -1007,16 +939,16 @@ void KNativeScreenSDL::buildCursor(KThread* thread, const std::shared_ptr<XCurso
         return;
     }
     U8* buffer = thread->memory->lockReadOnlyMemory(pixelsAddress, width * height * 4);
-    SDL_Surface* surface = SDL_CreateRGBSurfaceFrom(buffer, width, height, 32, width * 4, 0xff0000, 0xff00, 0xff, 0xff000000);
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_GetPixelFormatForMasks(32, 0xff0000, 0xff00, 0xff, 0xff000000), buffer, width * 4);
     SDL_Cursor* sdlCursor = SDL_CreateColorCursor(surface, xHot, yHot);
 
     thread->memory->unlockMemory(buffer);
-    SDL_FreeSurface(surface);
+    SDL_DestroySurface(surface);
 
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
     SDL_Cursor* prev = cursors.get(cursor->id);
     if (prev) {
-        SDL_FreeCursor(prev);
+        SDL_DestroyCursor(prev);
     }
     cursors.set(cursor->id, sdlCursor);
 }
@@ -1044,11 +976,10 @@ static SDL_Cursor* createPixmapCursor(const XCursor& cursor) {
     source->unlockData();
     // Visibility comes from the mask, not the colors: an all-black cursor
     // can still be visible. A missing mask makes every source pixel opaque.
-    if (!visible) return KSystem::disableHideCursor ? SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW) : nullptr;
-    SDL_Surface* surface = SDL_CreateRGBSurfaceFrom(pixels.data(), width, height, 32, width * 4,
-        0xff0000, 0xff00, 0xff, 0xff000000);
+    if (!visible) return KSystem::disableHideCursor ? SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT) : nullptr;
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_GetPixelFormatForMasks(32, 0xff0000, 0xff00, 0xff, 0xff000000), pixels.data(), width * 4);
     SDL_Cursor* result = SDL_CreateColorCursor(surface, cursor.x, cursor.y);
-    SDL_FreeSurface(surface);
+    SDL_DestroySurface(surface);
     return result;
 }
 
@@ -1072,61 +1003,61 @@ void KNativeScreenSDL::setCursor(const std::shared_ptr<XCursor>& cursor) {
             } else if (!KSystem::disableHideCursor && cursor->fg.red == 0 && cursor->fg.blue == 0 && cursor->fg.green == 0 && cursor->bg.red == 0 && cursor->bg.green == 0 && cursor->bg.blue == 0) {
                 sdlCursor = nullptr;
             } else {
-                sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+                sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             }
             break;
         case 22: // XC_center_ptr
             // :TODO:
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             break;
         case 52: // XC_fleur
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEALL);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
             break;
         case 60: // XC_hand2
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
             break;
         case 64: // XC_icon
             // :TODO:
             sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
             break;
         case 68: // XC_left_ptr
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             break;
         case 88: // XC_pirate
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NO);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
             break;
         case 108: // XC_sb_h_double_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEWE);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
             break;
         case 116: // XC_sb_v_double_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENS);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
             break;
         case 130: // XC_tcross
             sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
             break;
         case 132: // XC_top_left_arrow
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             break;
         case 134: // XC_top_left_corner
         case 136: // XC_top_right_corner
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEALL);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
             break;
         case 150: // XC_watch
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAITARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
             break;
         case 152: // XC_xterm
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_IBEAM);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
             break;    
         case 1000: // left_ptr_watch
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAITARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
             break;
         case 92: // XC_question_arrow
             // :TODO:
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             break;
         default:
             klog_fmt("KNativeScreenSDL::setCursor cursor shape not defined for %d", cursor->shape);
-            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+            sdlCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
             break;
         }
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
@@ -1170,36 +1101,24 @@ bool KNativeScreenSDL::ensureRenderer() {
         return renderer != nullptr;
     }
 
-    U32 flags;
-#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
-    flags = SDL_RENDERER_ACCELERATED;
-#elif defined(BOXEDWINE_LINUX) || defined(__EMSCRIPTEN__)
-    // NVidia drivers need this
-    flags = SDL_RENDERER_SOFTWARE;
+#if defined(BOXEDWINE_LINUX) || defined(__EMSCRIPTEN__)
+    // Keep the software path for NVIDIA drivers on Linux.
+    renderer = SDL_CreateRenderer(window, "software");
 #else
-    flags = SDL_RENDERER_ACCELERATED;
+    renderer = SDL_CreateRenderer(window, nullptr);
+    if (!renderer) renderer = SDL_CreateRenderer(window, "software");
 #endif
-    if (this->vsync != VSYNC_DISABLED) {
-        flags |= SDL_RENDERER_PRESENTVSYNC;
-    }
-    renderer = SDL_CreateRenderer(window, -1, flags);
-    if (!renderer) {
-        klog("Failed to create SDL accelerated renderer, will try software");
-        flags &= ~SDL_RENDERER_ACCELERATED;
-        flags |= SDL_RENDERER_SOFTWARE;
-        renderer = SDL_CreateRenderer(window, -1, flags);
-    }
+    if (renderer && vsync != VSYNC_DISABLED) SDL_SetRenderVSync(renderer, 1);
     return renderer != nullptr;
 }
 
 void KNativeScreenSDL::recreateMainWindow() {
     if (KSystem::videoOption != VIDEO_NO_WINDOW) {
         destroyMainWindow();
-        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, scaleQuality.c_str());
 
         int cx = input->width * input->scaleX / 100;
         int cy = input->height * input->scaleY / 100;
-        int flags = SDL_WINDOW_HIDDEN | additionalSDLWindowFlags;
+        SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | additionalSDLWindowFlags;
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -1212,38 +1131,38 @@ void KNativeScreenSDL::recreateMainWindow() {
         emscriptenSoftwareDisabled = false;
 #endif
 
-        SDL_DisplayMode dm;
+        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
 
-        if (SDL_GetDesktopDisplayMode(0, &dm) != 0) {
+        if (!dm) {
             SDL_Log("SDL_GetDesktopDisplayMode failed: %s", SDL_GetError());
             fullScreen = FULLSCREEN_NOTSET;
-        } else if (dm.w <= 0 || dm.h <= 0) {
-            SDL_Log("SDL_GetDesktopDisplayMode returned an invalid size: %dx%d", dm.w, dm.h);
+        } else if (dm->w <= 0 || dm->h <= 0) {
+            SDL_Log("SDL_GetDesktopDisplayMode returned an invalid size: %dx%d", dm->w, dm->h);
             fullScreen = FULLSCREEN_NOTSET;
         } else {
             if (fullScreen == FULLSCREEN_STRETCH) {
-                cx = dm.w;
-                cy = dm.h;
-                flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-                input->scaleX = dm.w * 100 / input->width;
-                input->scaleY = dm.h * 100 / input->height;
+                cx = dm->w;
+                cy = dm->h;
+                flags |= SDL_WINDOW_FULLSCREEN;
+                input->scaleX = dm->w * 100 / input->width;
+                input->scaleY = dm->h * 100 / input->height;
             } else if (fullScreen == FULLSCREEN_ASPECT) {
-                cx = dm.w;
-                cy = dm.h;
-                flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-                input->scaleX = dm.w * 100 / input->width;
-                input->scaleY = dm.h * 100 / input->height;
+                cx = dm->w;
+                cy = dm->h;
+                flags |= SDL_WINDOW_FULLSCREEN;
+                input->scaleX = dm->w * 100 / input->width;
+                input->scaleY = dm->h * 100 / input->height;
                 input->scaleXOffset = 0;
                 input->scaleYOffset = 0;
                 if (input->scaleY > input->scaleX) {
                     input->scaleY = input->scaleX;
-                    input->scaleYOffset = (dm.h - input->height * input->scaleY / 100) / 2;
+                    input->scaleYOffset = (dm->h - input->height * input->scaleY / 100) / 2;
                 } else if (input->scaleX > input->scaleY) {
                     input->scaleX = input->scaleY;
-                    input->scaleXOffset = (dm.w - input->width * input->scaleX / 100) / 2;
+                    input->scaleXOffset = (dm->w - input->width * input->scaleX / 100) / 2;
                 }
-            } else if (input->width == (U32)dm.w && input->height == (U32)dm.h) {
-                flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+            } else if (input->width == (U32)dm->w && input->height == (U32)dm->h) {
+                flags |= SDL_WINDOW_FULLSCREEN;
             }
 #ifndef __EMSCRIPTEN__
             // Browser layout scales the canvas with CSS. SDL's reported desktop
@@ -1252,20 +1171,20 @@ void KNativeScreenSDL::recreateMainWindow() {
             // Hidden automation windows do not need to fit the host desktop.
             // Shrinking them also scales recorded mouse coordinates, so a
             // headless worker with a smaller desktop clicks the wrong controls.
-            if (KSystem::videoOption != VIDEO_HIDE_WINDOW && (cx > dm.w || cy > dm.h)) {
-                cx = dm.w;
-                cy = dm.h;
-                input->scaleX = dm.w * 100 / input->width;
-                input->scaleY = dm.h * 100 / input->height;
-                flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+            if (KSystem::videoOption != VIDEO_HIDE_WINDOW && (cx > dm->w || cy > dm->h)) {
+                cx = dm->w;
+                cy = dm->h;
+                input->scaleX = dm->w * 100 / input->width;
+                input->scaleY = dm->h * 100 / input->height;
+                flags |= SDL_WINDOW_FULLSCREEN;
             }
 #endif
         }
 
         if (KSystem::videoOption == VIDEO_HIDE_WINDOW) {
-            flags &= ~SDL_WINDOW_FULLSCREEN_DESKTOP;
+            flags &= ~SDL_WINDOW_FULLSCREEN;
         }
-        window = SDL_CreateWindow("BoxedWine", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, cx, cy, flags);
+        window = createSdlWindow("BoxedWine", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, cx, cy, flags);
         if (!window) {
             klog_fmt("SDL_CreateWindow failed: %s", SDL_GetError());
         }

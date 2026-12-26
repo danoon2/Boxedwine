@@ -18,7 +18,7 @@
 
 #include "boxedwine.h"
 #include "knativeaudio.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "../sdl/knativeaudiosdl.h"
 #include <Windows.h>
 #undef midiOutGetDevCaps

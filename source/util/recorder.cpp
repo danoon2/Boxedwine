@@ -18,6 +18,7 @@
 
 #include "boxedwine.h"
 #include "knativesystem.h"
+#include <algorithm>
 
 #ifdef BOXEDWINE_RECORDER
 Recorder* Recorder::instance;
@@ -112,8 +113,16 @@ void Recorder::takeScreenShot() {
             if (isF11) {
                 if (w == 0 || h == 0) {
                     fullScrennShot();
-                } else {                    
-                    partialScreenShot(x, y, w, h);
+                } else {
+                    // SDL clips the preview. Save only that visible part before
+                    // passing coordinates to the unsigned screenshot API.
+                    const int left = std::max(x, 0);
+                    const int top = std::max(y, 0);
+                    const int right = std::min(x + w, (int)screen->screenWidth());
+                    const int bottom = std::min(y + h, (int)screen->screenHeight());
+                    if (right > left && bottom > top) {
+                        partialScreenShot(left, top, right - left, bottom - top);
+                    }
                 }
                 screen->finishRecorderScreenShot();
                 return false;
@@ -124,6 +133,7 @@ void Recorder::takeScreenShot() {
                 tracking = true;
                 x = mousex;
                 y = mousey;
+                w = h = 0;
             } else {
                 tracking = false;
                 if (mousex > x)

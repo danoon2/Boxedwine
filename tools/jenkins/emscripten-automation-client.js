@@ -99,7 +99,7 @@
         // this isolated browser is then terminated by the runner.
         IDBFS.quit = () => {};
         // Retain the recorder's actual framebuffer/crop/diff, including MT runs.
-        emrun_file_dump = (name, bytes) => {
+        Module.boxedwineAutomationFileDump = (name, bytes) => {
             uploads.push(post('file/' + encodeURIComponent(name), bytes));
         };
     };

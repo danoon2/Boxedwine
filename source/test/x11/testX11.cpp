@@ -242,7 +242,7 @@ void testX11ClearArea() {
         if (pixel(window, x, y) != expected) testFail("XClearArea child/border clipping mismatch at %u,%u", x, y);
     }
     if (pixel(child, 0, 0)) testFail("XClearArea changed child backing store");
-    XEvent event;
+    GuestXEvent event;
     U32 exposedPixels = 0, eventCount = 0;
     S32 remaining = -1;
     while (display->findAndRemoveEvent(window->id, Expose, event)) {
@@ -319,7 +319,7 @@ void testX11MapBackground() {
     };
     window->mapWindow();
     checkBackground(42);
-    XEvent event;
+    GuestXEvent event;
     if (!display->findAndRemoveEvent(window->id, MapNotify, event) ||
         !display->findAndRemoveEvent(window->id, Expose, event) ||
         display->findAndRemoveEvent(window->id, Expose, event))
@@ -1318,7 +1318,7 @@ void testX11RelativeMouseCoordinates() {
     const CapturedMouse::HostPosition staleHost = {199, 149};
     auto lastEvent = [&]() {
         U32 count = display->lockEvents();
-        XEvent event = count ? *display->getEvent(count - 1) : XEvent{};
+        GuestXEvent event = count ? *display->getEvent(count - 1) : GuestXEvent{};
         display->unlockEvents();
         return event;
     };

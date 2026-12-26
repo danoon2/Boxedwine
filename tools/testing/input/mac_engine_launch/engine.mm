@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later. */
 #import <Cocoa/Cocoa.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#include "../../../../platform/sdl/sdlWindow.h"
 #include "macLaunch.h"
 #include "macStatusBar.h"
 #include <cassert>
@@ -23,7 +24,7 @@ int probe(int argc, const char** argv) {
         SDL_SetMainReady(); assert(!SDL_Init(SDL_INIT_VIDEO));
         macLaunchFinishApplication(true);
         MacPlatformSetRuntimeDockIcon();
-        SDL_Window* window = SDL_CreateWindow("Runtime icon test", 300, 300, 600, 240, SDL_WINDOW_SHOWN); assert(window);
+        SDL_Window* window = createSdlWindow("Runtime icon test", 300, 300, 600, 240, 0); assert(window);
         NSDate* end = [NSDate dateWithTimeIntervalSinceNow:1.5];
         while (end.timeIntervalSinceNow > 0) {
             SDL_Event event; while (SDL_PollEvent(&event)) {}
@@ -57,7 +58,7 @@ int probe(int argc, const char** argv) {
     if (!strcmp(argv[1], "picker")) {
         SDL_SetMainReady(); assert(!SDL_Init(SDL_INIT_VIDEO));
         macLaunchFinishApplication(true);
-        SDL_Window* window = SDL_CreateWindow("Independent engine picker test", 300, 300, 600, 240, SDL_WINDOW_SHOWN); assert(window);
+        SDL_Window* window = createSdlWindow("Independent engine picker test", 300, 300, 600, 240, 0); assert(window);
         const char* selection = macStatusBarChooseImage(); assert(selection);
         FILE* disc = fopen(selection, "rb"); assert(disc); fclose(disc);
         fprintf(stdout, "Selected and read %s\n", selection); fflush(stdout);

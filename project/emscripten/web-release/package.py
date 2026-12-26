@@ -176,7 +176,7 @@ def build(args):
                 add("launchers/source/" + file, (HERE / "runner" / file).read_text(), file.endswith(".sh"))
             for title, path in {"Boxedwine": "license.txt", "SoftFloat": "lib/softfloat/COPYING.txt",
                                 "libudfread": "lib/libudfread/COPYING", "SIMDe": "lib/simde/COPYING",
-                                "SDL": "lib/sdl2/COPYING.txt", "AsmJit": "lib/asmjit/LICENSE.md"}.items():
+                                "SDL": "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices/SDL.txt", "AsmJit": "lib/asmjit/LICENSE.md"}.items():
                 add(f"licenses/{title}.txt", (ROOT / path).read_bytes())
             add("licenses/zlib.txt", (ROOT / "lib/zlib/zlib.h").read_bytes().split(b"*/", 1)[0] + b"*/\n")
             add("licenses/Emscripten.txt", args.emscripten_license.read_bytes())

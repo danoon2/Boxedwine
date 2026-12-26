@@ -2,10 +2,11 @@
 #define SDL_MAIN_HANDLED
 #define NOMINMAX
 #include <Windows.h>
+#include "../../platform/sdl/sdlWindow.h"
 #include <wincrypt.h>
 #include <shobjidl.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include "../../platform/sdl/sdlNativeWindow.h"
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -61,17 +62,17 @@ int main(int argc, char** argv) {
     if (mode == "absent" || mode == "invalid") assert(FAILED(result));
     else { assert(SUCCEEDED(result)); assert(std::wstring(id) == L"Boxedwine.App.00112233445566778899aabbccddeeff"); }
     CoTaskMemFree(id);
-    SDL_SetMainReady(); assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+    assert(SDL_Init(SDL_INIT_VIDEO));
     HICON original = nullptr;
     for (int pass = 0; pass < 12; ++pass) {
-        auto window = SDL_CreateWindow("App icon regression", 10, 10, 200, 150, SDL_WINDOW_HIDDEN | (pass % 2 ? SDL_WINDOW_OPENGL : 0));
+        auto window = createSdlWindow("App icon regression", 10, 10, 200, 150, SDL_WINDOW_HIDDEN | (pass % 2 ? SDL_WINDOW_OPENGL : 0));
         assert(window);
-        SDL_SysWMinfo info = {}; SDL_VERSION(&info.version); assert(SDL_GetWindowWMInfo(window, &info));
-        auto oldIcon = SendMessageW(info.info.win.window, WM_GETICON, ICON_BIG, 0);
+        NativeWindow info = {}; assert(nativeWindow(window, &info));
+        auto oldIcon = SendMessageW(info.window, WM_GETICON, ICON_BIG, 0);
         windowsAppSetWindowIcon(window);
-        auto icon = (HICON)SendMessageW(info.info.win.window, WM_GETICON, ICON_BIG, 0);
+        auto icon = (HICON)SendMessageW(info.window, WM_GETICON, ICON_BIG, 0);
         if (hasIcon) {
-            assert(icon && SendMessageW(info.info.win.window, WM_GETICON, ICON_SMALL, 0));
+            assert(icon && SendMessageW(info.window, WM_GETICON, ICON_SMALL, 0));
             if (original) assert(original == icon); else original = icon;
             checkPixels(icon);
         } else assert((LRESULT)icon == oldIcon);
