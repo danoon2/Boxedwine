@@ -1,3 +1,5 @@
+v70 Dec 27, 2026 Fix the music volume slider in Rise of Nations. DirectMusic now adjusts playing waves independently on each audio path. Compatible Boxedwine engines accelerate DirectSound resampling and mixing.
+
 v69 Dec 25, 2026 Restore music and sound effects in Rise of Nations. DirectMusic now decodes Microsoft ADPCM audio before sending it to DirectSound.
 
 v68 Dec 25, 2026 Fix the black screen at the Rise of Nations main menu. Disconnected DirectShow video renderers no longer open an empty window that takes focus from the game.

@@ -15,12 +15,16 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 70 fixes music volume control in Rise of Nations and adds
+[DirectSound host mixing](#directsound-host-mixing-and-directmusic-volume).
+Rebuild dmime, dmusic, dswave and dsound for both variants.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/70/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v70-release`.
+
 Revision 69 restores music and sound effects in Rise of Nations. The
 [DirectMusic fix](#directmusic-adpcm-playback) decodes Microsoft ADPCM
 waves with Wine's existing codec before sending them to DirectSound.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/69/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v69-release`.
 
 Revision 68 fixes the black screen at the Rise of Nations main menu.
 [Disconnected DirectShow renderers](#directshow-renderer-windows) no longer
