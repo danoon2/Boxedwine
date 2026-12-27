@@ -379,6 +379,7 @@ const TestEntry TEST_ENTRIES[] = {
     // Exercise the first initialization before another X11 test initializes it.
     {testX11ConcurrentInitialization, "Test concurrent X11 initialization", TEST_ENTRY_SERIAL},
     {testDspAudioWriteMath, "Test DSP Audio Write Math"},
+    {testDSoundMixer, "Test DirectSound host mixer"},
     {testFastModeSelectionHelpers, "Test fast mode selection helpers"},
 #ifdef __EMSCRIPTEN__
     {testBrowserPerformanceCounter, "Test browser performance counter precision", TEST_ENTRY_SERIAL},

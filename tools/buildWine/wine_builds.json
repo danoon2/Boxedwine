@@ -589,6 +589,22 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_dmusic_path_volume.patch",
+      "reason": "Apply DirectMusic audio path volume to queued and playing waves independently for music and effects"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_dsound_host_mixer.patch",
+      "reason": "Offload eligible DirectSound voices to the Boxedwine mixer with Wine fallback"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_builtin_module_alias.patch",
       "reason": "Preserve GetModuleHandle lookup for builtin modules reused through different WinSxS assembly paths"
     },

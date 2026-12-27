@@ -436,6 +436,71 @@ Wine 11.0. Filesystem revision 25 rebuilds both Wine variants with this patch. W
 changing a Wine patch, rebuild Wine before assembling a filesystem;
 `--phase assemble` alone can reuse old Wine binaries.
 
+### DirectSound host mixing and DirectMusic volume
+
+New Wine 11.0 builds use
+[`wine11_dsound_host_mixer.patch`](patches/wine11_dsound_host_mixer.patch)
+after the SSE backport. Wine probes the Boxedwine engine once when loading
+DirectSound. Older engines use Wine's mixer. Existing Wine packages keep
+working with a new engine and need a rebuild to use acceleration.
+
+Wine retains buffer locks, playback state, positions and notifications. For
+each eligible voice, it passes a block to the
+[Boxedwine mixer](../../source/kernel/dsound_mixer.h) using a synchronous
+private i386 `prctl` option (`BWA1`). The mixer reads PCM and Wine's FIR
+coefficients from guest memory and writes a stereo float block. No pointers
+survive the call. Native builds and WebAssembly use the same implementation.
+The final device stream still goes through the existing SDL or AudioWorklet
+backend.
+
+The fast path supports mono and stereo unsigned 8-bit PCM, signed 16-bit
+PCM and 32-bit float input with stereo output. Voices with effect filters,
+other formats, or blocks above 4096 output or 8192 input frames stay in
+Wine. A rejected request leaves the destination untouched.
+
+Pass `-env BOXEDWINE_DSOUND=mode` to Boxedwine before `/bin/wine`.
+
+| Mode | Behavior |
+| --- | --- |
+| `mix` (default) | Convert, resample, apply Wine's channel gains and accumulate on the host. |
+| `resample` | Convert and resample rate-changing voices on the host. Wine applies gains and mixes. |
+| `wine` | Run Wine's original software mixer. |
+| `verify` | Compute both results for eligible voices, play Wine's output and log `Host mismatch` for absolute differences of at least 0.000001. |
+| `silent` | Skip voice processing while advancing cursors and notifications for timing comparisons. |
+
+Use `-env BOXEDWINE_DSOUND_PROFILE=1` to report QPC ticks and output
+frames summed over 128 voice calls. The `host` count reports how many calls
+used acceleration or compared results. The mode numbers are 0 for Wine,
+1 for resampling, 2 for full mixing, 3 for verification and 4 for silent.
+These timings cover voice processing only. `-nosound` still runs the mixer.
+
+Build [the DirectSound probe](probes/dsound-host.c) with the command at the
+top of the file and put its executable in the guest root. Run the following
+with the matching locally assembled filesystem.
+
+```sh
+Boxedwine -root "$ROOT" -zip "$WINE_ZIP" -nosound \
+  -env BOXEDWINE_DSOUND=verify -env BOXEDWINE_DSOUND_PROFILE=1 \
+  /bin/wine /dsound-host.exe
+```
+
+Check for `DirectSound host probe passed`, nonzero host counts and no
+`Host mismatch` errors. Repeat with an older engine and expect zero host
+counts. The test covers looping, one-shot playback, volume, pan, changing
+frequency and both resampling directions.
+
+[`wine11_dmusic_path_volume.patch`](patches/wine11_dmusic_path_volume.patch)
+applies to the main and web builds after the ADPCM patch. DirectMusic
+retains the selected or default audio path through wave dispatch. Separate
+DirectSound duplicates share decoded samples while retaining independent
+volume and cursors per path. Volume changes apply immediately to playing
+and future waves. Timed fades and MIDI synthesis gain are outside this path.
+To check Rise of Nations, enable `WINEDEBUG=fixme-all,+dmime`, open the
+sound options and move the music slider while music is playing. In the
+`update_wave_volume` traces the same music buffer should change volume
+without changing the effects path. Repeat in `wine` mode to check the
+volume fix independently of the fast path.
+
 New Wine 11.0 builds also apply
 [`wine11_dsound_primary_owner.patch`](patches/wine11_dsound_primary_owner.patch)
 to both variants. Each DirectSound object owns its primary buffer interface and
