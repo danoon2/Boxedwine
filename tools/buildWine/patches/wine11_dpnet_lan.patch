@@ -1,0 +1,1937 @@
+dpnet: Support LAN sessions between DirectPlay 8 peers.
+
+Apply after wine11_dpnet_startup.patch. Implement peer hosting, discovery,
+connection callbacks, roster and session updates, and message delivery.
+Support the IP address interface used by Rise of Nations.
+
+The LAN protocol is private to these peers. UDP queries locate hosts and
+TCP carries messages through the host. This is not the Microsoft DirectPlay
+wire protocol. Password-protected and signed sessions are unsupported.
+
+--- a/dlls/dpnet/dpnet_private.h
++++ b/dlls/dpnet/dpnet_private.h
+@@ -86,6 +86,7 @@
+ struct IDirectPlay8AddressImpl
+ {
+     IDirectPlay8Address IDirectPlay8Address_iface;
++    IDirectPlay8AddressIP ip_iface;
+     LONG ref;
+     /* IDirectPlay8Address fields */
+     GUID SP_guid;
+@@ -132,6 +133,7 @@
+ 
+ extern void init_dpn_sp_caps(DPN_SP_CAPS *dpnspcaps);
+ extern void init_winsock(void);
++extern HRESULT dpnet_get_address(IDirectPlay8Address *address, struct sockaddr_in *out, BOOL resolve);
+ extern HRESULT enum_services_providers(const GUID * const service, DPN_SERVICE_PROVIDER_INFO * const info_buffer,
+         DWORD * const buf_size, DWORD * const returned);
+ 
+--- a/dlls/dpnet/address.c
++++ b/dlls/dpnet/address.c
+@@ -73,6 +73,13 @@
+         return DPN_OK;
+     }
+ 
++    if (IsEqualGUID(riid, &IID_IDirectPlay8AddressIP))
++    {
++        IDirectPlay8Address_AddRef(iface);
++        *ppv = &impl_from_IDirectPlay8Address(iface)->ip_iface;
++        return DPN_OK;
++    }
++
+     WARN("(%p)->(%s,%p),not found\n", iface, debugstr_guid(riid), ppv);
+     return E_NOINTERFACE;
+ }
+@@ -96,30 +103,7 @@
+ 
+     if (!ref)
+     {
+-        struct component *entry;
+-        DWORD i;
+-
+-        for(i=0; i < This->comp_count; i++)
+-        {
+-            entry = This->components[i];
+-
+-            switch(entry->type)
+-            {
+-                case DPNA_DATATYPE_STRING:
+-                    free(entry->data.string);
+-                    break;
+-                case DPNA_DATATYPE_STRING_ANSI:
+-                    free(entry->data.ansi);
+-                    break;
+-                case DPNA_DATATYPE_BINARY:
+-                    free(entry->data.binary);
+-                    break;
+-            }
+-
+-            free(entry->name);
+-            free(entry);
+-        }
+-
++        IDirectPlay8Address_Clear(iface);
+         free(This->components);
+         free(This);
+     }
+@@ -235,16 +219,69 @@
+ static HRESULT WINAPI IDirectPlay8AddressImpl_IsEqual(IDirectPlay8Address *iface,
+         IDirectPlay8Address *pdpaAddress)
+ {
+-  IDirectPlay8AddressImpl *This = impl_from_IDirectPlay8Address(iface);
+-  TRACE("(%p, %p): stub\n", This, pdpaAddress);
+-  return DPN_OK; 
++    IDirectPlay8AddressImpl *address = impl_from_IDirectPlay8Address(iface);
++    DWORD count, i, size, type;
++    HRESULT hr;
++    void *buffer;
++    BOOL equal;
++
++    if (!pdpaAddress) return E_POINTER;
++    if (FAILED(hr = IDirectPlay8Address_GetNumComponents(pdpaAddress, &count))) return hr;
++    if (count != address->comp_count) return DPNSUCCESS_NOTEQUAL;
++    for (i = 0; i < count; i++)
++    {
++        struct component *entry = address->components[i];
++        const void *value;
++
++        switch (entry->type)
++        {
++        case DPNA_DATATYPE_DWORD: value = &entry->data.value; break;
++        case DPNA_DATATYPE_GUID: value = &entry->data.guid; break;
++        case DPNA_DATATYPE_STRING: value = entry->data.string; break;
++        case DPNA_DATATYPE_STRING_ANSI: value = entry->data.ansi; break;
++        default: value = entry->data.binary; break;
++        }
++        size = entry->size;
++        if (!(buffer = malloc(size))) return E_OUTOFMEMORY;
++        hr = IDirectPlay8Address_GetComponentByName(pdpaAddress, entry->name, buffer, &size, &type);
++        equal = SUCCEEDED(hr) && type == entry->type && size == entry->size && !memcmp(value, buffer, size);
++        free(buffer);
++        if (!equal) return DPNSUCCESS_NOTEQUAL;
++    }
++    return DPNSUCCESS_EQUAL;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8AddressImpl_Clear(IDirectPlay8Address *iface)
+ {
+-  IDirectPlay8AddressImpl *This = impl_from_IDirectPlay8Address(iface);
+-  TRACE("(%p): stub\n", This);
+-  return DPN_OK; 
++    IDirectPlay8AddressImpl *This = impl_from_IDirectPlay8Address(iface);
++    struct component *entry;
++    DWORD i;
++
++    for(i=0; i < This->comp_count; i++)
++    {
++        entry = This->components[i];
++
++        switch(entry->type)
++        {
++            case DPNA_DATATYPE_STRING:
++                free(entry->data.string);
++                break;
++            case DPNA_DATATYPE_STRING_ANSI:
++                free(entry->data.ansi);
++                break;
++            case DPNA_DATATYPE_BINARY:
++                free(entry->data.binary);
++                break;
++        }
++
++        free(entry->name);
++        free(entry);
++    }
++
++    This->comp_count = 0;
++    This->SP_guid = GUID_NULL;
++    This->init = FALSE;
++    return DPN_OK;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8AddressImpl_GetURLW(IDirectPlay8Address *iface, WCHAR *url, DWORD *length)
+@@ -664,6 +701,128 @@
+   TRACE("(%p): stub\n", This);
+   return DPN_OK; 
+ }
++
++
++static IDirectPlay8Address *ip_address(IDirectPlay8AddressIP *iface)
++{
++    return &CONTAINING_RECORD(iface, IDirectPlay8AddressImpl, ip_iface)->IDirectPlay8Address_iface;
++}
++
++static HRESULT WINAPI ip_query_interface(IDirectPlay8AddressIP *iface, REFIID iid, void **out)
++{
++    return IDirectPlay8Address_QueryInterface(ip_address(iface), iid, out);
++}
++
++static ULONG WINAPI ip_addref(IDirectPlay8AddressIP *iface)
++{
++    return IDirectPlay8Address_AddRef(ip_address(iface));
++}
++
++static ULONG WINAPI ip_release(IDirectPlay8AddressIP *iface)
++{
++    return IDirectPlay8Address_Release(ip_address(iface));
++}
++
++static HRESULT ip_init(IDirectPlay8Address *addr, DWORD port)
++{
++    HRESULT hr;
++    IDirectPlay8Address_Clear(addr);
++    if (FAILED(hr = IDirectPlay8Address_SetSP(addr, &CLSID_DP8SP_TCPIP))) return hr;
++    return IDirectPlay8Address_AddComponent(addr, DPNA_KEY_PORT, &port, sizeof(port), DPNA_DATATYPE_DWORD);
++}
++
++static HRESULT WINAPI ip_build_address(IDirectPlay8AddressIP *iface, const WCHAR *host, USHORT port)
++{
++    IDirectPlay8Address *addr = ip_address(iface);
++    HRESULT hr;
++    if (!host) return E_POINTER;
++    if (FAILED(hr = ip_init(addr, port))) return hr;
++    return IDirectPlay8Address_AddComponent(addr, DPNA_KEY_HOSTNAME, host,
++            (wcslen(host) + 1) * sizeof(WCHAR), DPNA_DATATYPE_STRING);
++}
++
++static HRESULT WINAPI ip_build_local(IDirectPlay8AddressIP *iface, const GUID *adapter, USHORT port)
++{
++    IDirectPlay8Address *addr = ip_address(iface);
++    HRESULT hr;
++    if (FAILED(hr = ip_init(addr, port)) || !adapter) return hr;
++    return IDirectPlay8Address_AddComponent(addr, DPNA_KEY_DEVICE, adapter, sizeof(*adapter), DPNA_DATATYPE_GUID);
++}
++
++static HRESULT WINAPI ip_build_sockaddr(IDirectPlay8AddressIP *iface, const SOCKADDR *sockaddr)
++{
++    const struct sockaddr_in *in = (const struct sockaddr_in *)sockaddr;
++    WCHAR host[32];
++    DWORD ip;
++
++    if (!in) return E_POINTER;
++    if (in->sin_family != AF_INET) return DPNERR_UNSUPPORTED;
++    ip = ntohl(in->sin_addr.s_addr);
++    swprintf(host, ARRAY_SIZE(host), L"%lu.%lu.%lu.%lu", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++    return ip_build_address(iface, host, ntohs(in->sin_port));
++}
++
++static HRESULT ip_port(IDirectPlay8Address *addr, USHORT *port)
++{
++    DWORD value, type, size = sizeof(value);
++    HRESULT hr;
++    if (!port) return E_POINTER;
++    if (FAILED(hr = IDirectPlay8Address_GetComponentByName(addr, DPNA_KEY_PORT, &value, &size, &type))) return hr;
++    if (type != DPNA_DATATYPE_DWORD || value > 65535) return DPNERR_INVALIDADDRESSFORMAT;
++    *port = value;
++    return DPN_OK;
++}
++
++static HRESULT WINAPI ip_get_address(IDirectPlay8AddressIP *iface, WCHAR *host, DWORD *length, USHORT *port)
++{
++    IDirectPlay8Address *addr = ip_address(iface);
++    DWORD size, type;
++    HRESULT hr;
++
++    if (!length || !port) return E_POINTER;
++    size = host ? *length * sizeof(WCHAR) : 0;
++    hr = IDirectPlay8Address_GetComponentByName(addr, DPNA_KEY_HOSTNAME, host, &size, &type);
++    *length = size / sizeof(WCHAR);
++    if (FAILED(hr)) return hr;
++    if (type != DPNA_DATATYPE_STRING) return DPNERR_INVALIDADDRESSFORMAT;
++    return ip_port(addr, port);
++}
++
++static HRESULT WINAPI ip_get_local(IDirectPlay8AddressIP *iface, GUID *adapter, USHORT *port)
++{
++    IDirectPlay8Address *addr = ip_address(iface);
++    DWORD size = sizeof(*adapter), type;
++    HRESULT hr;
++    if (!adapter) return E_POINTER;
++    hr = IDirectPlay8Address_GetComponentByName(addr, DPNA_KEY_DEVICE, adapter, &size, &type);
++    if (hr == DPNERR_DOESNOTEXIST) *adapter = GUID_NULL;
++    else if (FAILED(hr)) return hr;
++    return ip_port(addr, port);
++}
++
++static HRESULT WINAPI ip_get_sockaddr(IDirectPlay8AddressIP *iface, SOCKADDR *sockaddr, DWORD *size)
++{
++    struct sockaddr_in *in = (struct sockaddr_in *)sockaddr;
++    HRESULT hr;
++    if (!size) return E_POINTER;
++    if (!in || *size < sizeof(*in))
++    {
++        *size = sizeof(*in);
++        return DPNERR_BUFFERTOOSMALL;
++    }
++    *size = sizeof(*in);
++    init_winsock();
++    if (FAILED(hr = dpnet_get_address(ip_address(iface), in, TRUE))) return hr;
++    return in->sin_addr.s_addr ? DPN_OK : DPNERR_INCOMPLETEADDRESS;
++}
++
++static const IDirectPlay8AddressIPVtbl ip_vtbl =
++{
++    ip_query_interface, ip_addref, ip_release,
++    ip_build_sockaddr, ip_build_address, ip_build_local,
++    ip_get_sockaddr, ip_get_local, ip_get_address
++};
++
+ 
+ static const IDirectPlay8AddressVtbl DirectPlay8Address_Vtbl =
+ {
+@@ -705,6 +864,7 @@
+         return E_OUTOFMEMORY;
+ 
+     client->IDirectPlay8Address_iface.lpVtbl = &DirectPlay8Address_Vtbl;
++    client->ip_iface.lpVtbl = &ip_vtbl;
+     client->ref = 1;
+     client->comp_array_size = 4;
+     client->components = malloc(sizeof(*client->components) * client->comp_array_size);
+--- a/dlls/dpnet/peer.c
++++ b/dlls/dpnet/peer.c
+@@ -33,8 +33,112 @@
+ #include "wine/debug.h"
+ 
+ #include "dpnet_private.h"
++#include "ws2tcpip.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dpnet);
++
++
++
++/* Private LAN protocol for dpnet peers. Discovery uses UDP; the host
++ * assigns player IDs and relays framed messages over ordered TCP streams.
++ * Wire records contain only fixed-width little-endian values, never pointers. */
++#define LAN_MAGIC 0x01385044 /* DP8, version 1 */
++#define LAN_PLAYERS 16
++#define LAN_DATA 4096
++#define LAN_MAX_MESSAGE (1024 * 1024)
++#define LAN_PORT 6073
++#define HOST_ID 1
++
++enum lan_type { LAN_QUERY, LAN_REPLY, LAN_JOIN, LAN_ACCEPT, LAN_REJECT,
++                LAN_PLAYER, LAN_REMOVE, LAN_UPDATE, LAN_SEND, LAN_DESC, LAN_END };
++
++struct lan_header
++{
++    DWORD magic, type, size, from, to, flags;
++};
++
++struct lan_desc
++{
++    GUID app, instance;
++    DWORD flags, limit, count, size;
++    WCHAR name[256];
++    BYTE data[LAN_DATA];
++};
++
++struct lan_info
++{
++    DWORD id, flags, size, ip, port;
++    WCHAR name[256];
++    BYTE data[LAN_DATA];
++};
++
++struct lan_join
++{
++    GUID app, instance;
++    struct lan_info info;
++    DWORD size;
++    BYTE data[LAN_DATA];
++};
++
++struct lan_discovery
++{
++    DWORD magic, type, tick, size;
++    struct lan_desc desc;
++    BYTE data[LAN_DATA];
++};
++
++struct lan_player
++{
++    struct lan_info info;
++    void *context;
++    DPN_CONNECTION_INFO stats;
++};
++
++struct lan_link
++{
++    SOCKET socket;
++    struct sockaddr_in addr;
++    DPNID id;
++    DWORD deadline;
++    BYTE *input, *output;
++    DWORD received, queued;
++    BOOL failed, connecting, rejecting;
++};
++
++struct lan_buffer
++{
++    struct list entry;
++    DPNHANDLE handle;
++    BYTE data[1];
++};
++
++struct lan_operation
++{
++    DPNHANDLE handle;
++    void *context;
++    HANDLE event;
++    HRESULT *result;
++};
++
++struct lan_session
++{
++    CRITICAL_SECTION lock;
++    HANDLE thread;
++    DWORD thread_id, serial;
++    BOOL stopping;
++    SOCKET listener, discovery, query;
++    struct sockaddr_in local, target;
++    struct lan_desc desc;
++    struct lan_info profile;
++    struct lan_player players[LAN_PLAYERS];
++    struct lan_link links[LAN_PLAYERS];
++    struct lan_discovery request;
++    struct lan_operation enumeration, connection;
++    DWORD remaining, interval, timeout, next_query;
++    DPNID self, next_id;
++    void *local_context;
++    struct list buffers;
++};
+ 
+ 
+ typedef struct IDirectPlay8PeerImpl
+@@ -46,9 +150,7 @@
+     DWORD flags;
+     void *usercontext;
+ 
+-    WCHAR *username;
+-    void  *data;
+-    DWORD datasize;
++    struct lan_session lan;
+ 
+     DPN_SP_CAPS spcaps;
+     DPN_CAPS_EX caps;
+@@ -59,6 +161,754 @@
+     return CONTAINING_RECORD(iface, IDirectPlay8PeerImpl, IDirectPlay8Peer_iface);
+ }
+ 
++static void lan_close_socket(SOCKET *s)
++{
++    if (*s != INVALID_SOCKET) closesocket(*s);
++    *s = INVALID_SOCKET;
++}
++
++static BOOL lan_nonblocking(SOCKET s)
++{
++    ULONG nonblocking = 1;
++    return !ioctlsocket(s, FIONBIO, &nonblocking);
++}
++
++static void lan_low_latency(SOCKET sock)
++{
++    int enabled = 1;
++    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (char *)&enabled, sizeof(enabled));
++}
++
++static SOCKET lan_bind(int type, unsigned short port)
++{
++    struct sockaddr_in addr = {0};
++    SOCKET s = socket(AF_INET, type, 0);
++
++    if (s == INVALID_SOCKET) return s;
++    addr.sin_family = AF_INET;
++    addr.sin_port = port;
++    if (!lan_nonblocking(s) || bind(s, (struct sockaddr *)&addr, sizeof(addr)))
++    {
++        WARN("Failed to bind port %u: %d\n", ntohs(port), WSAGetLastError());
++        lan_close_socket(&s);
++    }
++    return s;
++}
++
++HRESULT dpnet_get_address(IDirectPlay8Address *address, struct sockaddr_in *out, BOOL resolve)
++{
++    WCHAR host[256] = {0};
++    DWORD type, size, port = 0;
++    GUID provider;
++    HRESULT hr;
++
++    memset(out, 0, sizeof(*out));
++    out->sin_family = AF_INET;
++    if (!address) return DPN_OK;
++    if (SUCCEEDED(IDirectPlay8Address_GetSP(address, &provider)) &&
++        !IsEqualGUID(&provider, &CLSID_DP8SP_TCPIP)) return DPNERR_UNSUPPORTED;
++
++    size = sizeof(port);
++    hr = IDirectPlay8Address_GetComponentByName(address, DPNA_KEY_PORT, &port, &size, &type);
++    if (hr != DPNERR_DOESNOTEXIST && (FAILED(hr) || type != DPNA_DATATYPE_DWORD || port > 65535))
++        return DPNERR_INVALIDADDRESSFORMAT;
++    out->sin_port = htons(port);
++    if (!resolve) return DPN_OK;
++
++    size = sizeof(host);
++    hr = IDirectPlay8Address_GetComponentByName(address, DPNA_KEY_HOSTNAME, host, &size, &type);
++    if (hr == DPNERR_DOESNOTEXIST) return DPN_OK;
++    if (FAILED(hr) || type != DPNA_DATATYPE_STRING || !size || host[ARRAY_SIZE(host)-1])
++        return DPNERR_INVALIDHOSTADDRESS;
++    if (*host)
++    {
++        char name[256];
++        struct hostent *entry;
++        if (!WideCharToMultiByte(CP_ACP, 0, host, -1, name, sizeof(name), NULL, NULL))
++            return DPNERR_INVALIDHOSTADDRESS;
++        out->sin_addr.s_addr = inet_addr(name);
++        if (out->sin_addr.s_addr == INADDR_NONE && strcmp(name, "255.255.255.255"))
++        {
++            if (!(entry = gethostbyname(name)) || entry->h_length != 4 || !entry->h_addr_list[0])
++                return DPNERR_INVALIDHOSTADDRESS;
++            memcpy(&out->sin_addr, entry->h_addr_list[0], 4);
++        }
++    }
++    return DPN_OK;
++}
++
++static IDirectPlay8Address *lan_make_address(const struct sockaddr_in *addr)
++{
++    IDirectPlay8Address *address;
++    WCHAR name[32];
++    DWORD port = ntohs(addr->sin_port);
++    DWORD ip = ntohl(addr->sin_addr.s_addr);
++
++    if (FAILED(DPNET_CreateDirectPlay8Address(NULL, NULL, &IID_IDirectPlay8Address, (void **)&address)))
++        return NULL;
++    swprintf(name, ARRAY_SIZE(name), L"%lu.%lu.%lu.%lu", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++    IDirectPlay8Address_SetSP(address, &CLSID_DP8SP_TCPIP);
++    IDirectPlay8Address_AddComponent(address, DPNA_KEY_HOSTNAME, name, (wcslen(name)+1)*sizeof(WCHAR), DPNA_DATATYPE_STRING);
++    IDirectPlay8Address_AddComponent(address, DPNA_KEY_PORT, &port, sizeof(port), DPNA_DATATYPE_DWORD);
++    return address;
++}
++
++static void lan_local_address(SOCKET sock, struct sockaddr_in *addr)
++{
++    INTERFACE_INFO interfaces[16];
++    DWORD bytes, i;
++
++    /* The host name often resolves to a loopback alias in a Wine prefix. */
++    addr->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    if (WSAIoctl(sock, SIO_GET_INTERFACE_LIST, NULL, 0, interfaces, sizeof(interfaces),
++                 &bytes, NULL, NULL)) return;
++    for (i = 0; i < bytes / sizeof(*interfaces); i++)
++    {
++        if ((interfaces[i].iiFlags & (IFF_UP | IFF_LOOPBACK)) != IFF_UP ||
++            interfaces[i].iiAddress.Address.sa_family != AF_INET) continue;
++        addr->sin_addr = interfaces[i].iiAddress.AddressIn.sin_addr;
++        break;
++    }
++}
++
++static HRESULT lan_set_desc(struct lan_desc *out, const DPN_APPLICATION_DESC *in)
++{
++    if (!in || in->dwSize != sizeof(*in)) return DPNERR_INVALIDPARAM;
++    if (in->dwFlags & (DPNSESSION_REQUIREPASSWORD | DPNSESSION_CLIENT_SERVER |
++                       DPNSESSION_FULL_SIGNED | DPNSESSION_FAST_SIGNED) || (in->pwszPassword && *in->pwszPassword))
++        return DPNERR_UNSUPPORTED;
++    if (in->dwApplicationReservedDataSize > LAN_DATA ||
++        (in->dwApplicationReservedDataSize && !in->pvApplicationReservedData) ||
++        (in->pwszSessionName && wcslen(in->pwszSessionName) >= ARRAY_SIZE(out->name)))
++        return DPNERR_INVALIDPARAM;
++
++    out->flags = in->dwFlags;
++    out->limit = in->dwMaxPlayers;
++    memset(out->name, 0, sizeof(out->name));
++    memset(out->data, 0, sizeof(out->data));
++    if (in->pwszSessionName) wcscpy(out->name, in->pwszSessionName);
++    out->size = in->dwApplicationReservedDataSize;
++    if (out->size) memcpy(out->data, in->pvApplicationReservedData, out->size);
++    return DPN_OK;
++}
++
++static BOOL lan_valid_desc(const struct lan_desc *desc)
++{
++    return desc->size <= LAN_DATA && !desc->name[ARRAY_SIZE(desc->name)-1] && desc->count <= LAN_PLAYERS;
++}
++
++static void lan_app_desc(struct lan_desc *in, DPN_APPLICATION_DESC *out)
++{
++    memset(out, 0, sizeof(*out));
++    out->dwSize = sizeof(*out);
++    out->guidApplication = in->app;
++    out->guidInstance = in->instance;
++    out->dwFlags = in->flags;
++    out->dwMaxPlayers = in->limit;
++    out->dwCurrentPlayers = in->count;
++    out->pwszSessionName = in->name;
++    out->dwApplicationReservedDataSize = in->size;
++    if (in->size) out->pvApplicationReservedData = in->data;
++}
++
++static struct lan_player *lan_find(struct lan_session *s, DPNID id)
++{
++    unsigned int i;
++    for (i = 0; i < LAN_PLAYERS; i++)
++        if (s->players[i].info.id == id) return &s->players[i];
++    return NULL;
++}
++
++static HRESULT lan_notify(IDirectPlay8PeerImpl *peer, DWORD id, void *msg)
++{
++    PFNDPNMESSAGEHANDLER handler = peer->msghandler;
++    HRESULT hr;
++    /* No locks across application code: callbacks query the new roster,
++     * send their own messages and may synchronously close the peer. */
++    if (!handler) return DPNERR_UNINITIALIZED;
++    LeaveCriticalSection(&peer->lan.lock);
++    hr = handler(peer->usercontext, id, msg);
++    EnterCriticalSection(&peer->lan.lock);
++    return hr;
++}
++
++static void lan_add(IDirectPlay8PeerImpl *peer, struct lan_player *player,
++        const struct lan_info *info, void *context)
++{
++    DPNMSG_CREATE_PLAYER msg = {sizeof(msg), info->id, context};
++    memset(player, 0, sizeof(*player));
++    player->info = *info;
++    player->context = context;
++    player->stats.dwSize = sizeof(player->stats);
++    peer->lan.desc.count++;
++    lan_notify(peer, DPN_MSGID_CREATE_PLAYER, &msg);
++    if (player->info.id == msg.dpnidPlayer) player->context = msg.pvPlayerContext;
++}
++
++static void lan_remove(IDirectPlay8PeerImpl *peer, struct lan_player *player, DWORD reason)
++{
++    DPNMSG_DESTROY_PLAYER msg = {sizeof(msg), player->info.id, player->context, reason};
++    player->info.id = 0;
++    peer->lan.desc.count--;
++    lan_notify(peer, DPN_MSGID_DESTROY_PLAYER, &msg);
++}
++
++static void lan_disconnect(struct lan_link *link)
++{
++    lan_close_socket(&link->socket);
++    free(link->output);
++    free(link->input);
++    memset(link, 0, sizeof(*link));
++    link->socket = INVALID_SOCKET;
++}
++
++static void lan_queue(struct lan_link *link, DWORD type, DWORD from, DWORD to, DWORD flags,
++                      const void *data, DWORD size)
++{
++    struct lan_header header = {LAN_MAGIC, type, size, from, to, flags};
++    BYTE *buf;
++
++    /* Bound outstanding data for a peer which has stopped reading. */
++    if (size > LAN_MAX_MESSAGE || link->queued > 4 * LAN_MAX_MESSAGE - size ||
++        !(buf = realloc(link->output, link->queued + sizeof(header) + size)))
++    {
++        link->failed = TRUE;
++        return;
++    }
++    link->output = buf;
++    memcpy(buf + link->queued, &header, sizeof(header));
++    link->queued += sizeof(header);
++    if (size) memcpy(buf + link->queued, data, size);
++    link->queued += size;
++}
++
++static void lan_broadcast(struct lan_session *s, DWORD type, DPNID from, DPNID to, DWORD flags,
++                          const void *data, DWORD size)
++{
++    unsigned int i;
++    for (i = 0; i < LAN_PLAYERS; i++)
++    {
++        struct lan_link *link = &s->links[i];
++        if (!link->id || link->id == from || link->rejecting) continue;
++        if (to && s->self == HOST_ID && link->id != to) continue;
++        lan_queue(link, type, from, to, flags, data, size);
++    }
++}
++
++static HRESULT lan_deliver(IDirectPlay8PeerImpl *peer, struct lan_player *sender,
++                           const void *data, DWORD size, DWORD flags)
++{
++    struct lan_session *s = &peer->lan;
++    DPNMSG_RECEIVE msg = {sizeof(msg), sender->info.id, sender->context};
++    struct lan_buffer *buffer;
++    HRESULT hr;
++
++    if (!(buffer = malloc(sizeof(*buffer) + size))) return E_OUTOFMEMORY;
++    if (size) memcpy(buffer->data, data, size);
++    msg.hBufferHandle = buffer->handle = ++s->serial;
++    msg.pReceiveData = buffer->data;
++    msg.dwReceiveDataSize = size;
++    if (flags & DPNSEND_GUARANTEED) msg.dwReceiveFlags = DPNRECEIVE_GUARANTEED;
++    /* A different application thread can return the buffer before the
++     * receive callback itself has returned DPNSUCCESS_PENDING. */
++    list_add_tail(&s->buffers, &buffer->entry);
++    hr = lan_notify(peer, DPN_MSGID_RECEIVE, &msg);
++    if (hr != DPNSUCCESS_PENDING)
++        IDirectPlay8Peer_ReturnBuffer(&peer->IDirectPlay8Peer_iface, msg.hBufferHandle, 0);
++    return DPN_OK;
++}
++
++static void lan_return(IDirectPlay8PeerImpl *peer, void *data, void *context)
++{
++    DPNMSG_RETURN_BUFFER msg = {sizeof(msg), DPN_OK, data, context};
++    if (data) lan_notify(peer, DPN_MSGID_RETURN_BUFFER, &msg);
++}
++
++static void lan_complete(IDirectPlay8PeerImpl *peer, struct lan_operation *op, HRESULT hr,
++        void *reply, DWORD size)
++{
++    struct lan_session *s = &peer->lan;
++    struct lan_operation done = *op;
++
++    memset(op, 0, sizeof(*op));
++    if (op == &s->enumeration) lan_close_socket(&s->query);
++    if (op == &s->connection)
++    {
++        DPNMSG_CONNECT_COMPLETE msg = {sizeof(msg), done.handle, done.context, hr, reply, size, s->self};
++        lan_notify(peer, DPN_MSGID_CONNECT_COMPLETE, &msg);
++    }
++    else if (!done.event)
++    {
++        DPNMSG_ASYNC_OP_COMPLETE msg = {sizeof(msg), done.handle, done.context, hr};
++        lan_notify(peer, DPN_MSGID_ASYNC_OP_COMPLETE, &msg);
++    }
++    if (done.event)
++    {
++        *done.result = hr;
++        SetEvent(done.event);
++    }
++}
++
++static BOOL lan_match(const struct lan_desc *desc, const GUID *app, const GUID *instance)
++{
++    return (IsEqualGUID(app, &GUID_NULL) || IsEqualGUID(app, &desc->app)) &&
++           (IsEqualGUID(instance, &GUID_NULL) || IsEqualGUID(instance, &desc->instance));
++}
++
++static void lan_discover(IDirectPlay8PeerImpl *peer, BOOL host)
++{
++    struct lan_session *s = &peer->lan;
++    struct lan_discovery packet;
++    struct sockaddr_in from;
++    IDirectPlay8Address *sender, *device;
++    int len = sizeof(from), n;
++    DWORD base = offsetof(struct lan_discovery, data);
++    HRESULT hr;
++
++    n = recvfrom(host ? s->discovery : s->query, (char *)&packet, sizeof(packet), 0,
++            (struct sockaddr *)&from, &len);
++    if (n < (int)base || packet.magic != LAN_MAGIC || packet.size != n - base) return;
++    if (host)
++    {
++        if (packet.type != LAN_QUERY || (s->desc.flags & DPNSESSION_NOENUMS) ||
++            !lan_match(&s->desc, &packet.desc.app, &packet.desc.instance)) return;
++    }
++    else if (packet.type != LAN_REPLY || !lan_valid_desc(&packet.desc) ||
++             !lan_match(&packet.desc, &s->request.desc.app, &s->request.desc.instance)) return;
++
++    sender = lan_make_address(&from);
++    device = lan_make_address(&s->local);
++    if (sender && device && host)
++    {
++        DPNMSG_ENUM_HOSTS_QUERY msg = {sizeof(msg), sender, device, packet.size ? packet.data : NULL,
++                                       packet.size, LAN_DATA};
++        hr = lan_notify(peer, DPN_MSGID_ENUM_HOSTS_QUERY, &msg);
++        if (SUCCEEDED(hr) && msg.dwResponseDataSize <= LAN_DATA &&
++            (!msg.dwResponseDataSize || msg.pvResponseData))
++        {
++            packet.type = LAN_REPLY;
++            packet.desc = s->desc;
++            packet.size = msg.dwResponseDataSize;
++            if (packet.size) memcpy(packet.data, msg.pvResponseData, packet.size);
++            sendto(s->discovery, (char *)&packet, base + packet.size, 0, (struct sockaddr *)&from, len);
++        }
++        lan_return(peer, msg.pvResponseData, msg.pvResponseContext);
++    }
++    else if (sender && device)
++    {
++        DPN_APPLICATION_DESC desc;
++        DPNMSG_ENUM_HOSTS_RESPONSE msg = {sizeof(msg), sender, device, &desc,
++                packet.size ? packet.data : NULL, packet.size, s->enumeration.context,
++                GetTickCount() - packet.tick};
++        lan_app_desc(&packet.desc, &desc);
++        lan_notify(peer, DPN_MSGID_ENUM_HOSTS_RESPONSE, &msg);
++    }
++    if (sender) IDirectPlay8Address_Release(sender);
++    if (device) IDirectPlay8Address_Release(device);
++}
++
++static BOOL lan_valid_info(const struct lan_info *info)
++{
++    return info->size <= LAN_DATA && !info->name[ARRAY_SIZE(info->name)-1] &&
++           !(info->flags & ~(DPNINFO_DATA | DPNINFO_NAME));
++}
++
++static void lan_admit(IDirectPlay8PeerImpl *peer, struct lan_link *link, struct lan_join *join)
++{
++    struct lan_session *s = &peer->lan;
++    struct lan_player *player = lan_find(s, 0);
++    DPNMSG_INDICATE_CONNECT msg = {sizeof(msg)};
++    HRESULT hr = DPN_OK;
++    unsigned int i;
++
++    if (!lan_match(&s->desc, &join->app, &join->instance)) hr = DPNERR_INVALIDINSTANCE;
++    else if (!player || (s->desc.limit && s->desc.count >= s->desc.limit)) hr = DPNERR_SESSIONFULL;
++    else
++    {
++        msg.pvUserConnectData = join->size ? join->data : NULL;
++        msg.dwUserConnectDataSize = join->size;
++        msg.pAddressPlayer = lan_make_address(&link->addr);
++        msg.pAddressDevice = lan_make_address(&s->local);
++        if (!msg.pAddressPlayer || !msg.pAddressDevice ||
++            FAILED(lan_notify(peer, DPN_MSGID_INDICATE_CONNECT, &msg)) ||
++            msg.dwReplyDataSize > LAN_DATA || (msg.dwReplyDataSize && !msg.pvReplyData))
++            hr = DPNERR_HOSTREJECTEDCONNECTION;
++        if (msg.pAddressPlayer) IDirectPlay8Address_Release(msg.pAddressPlayer);
++        if (msg.pAddressDevice) IDirectPlay8Address_Release(msg.pAddressDevice);
++    }
++    if (FAILED(hr))
++    {
++        if (msg.dwReplyDataSize > LAN_DATA || !msg.pvReplyData) msg.dwReplyDataSize = 0;
++        lan_queue(link, LAN_REJECT, HOST_ID, 0, hr, msg.pvReplyData, msg.dwReplyDataSize);
++        link->rejecting = TRUE;
++    }
++    else
++    {
++        join->info.id = ++s->next_id;
++        join->info.ip = link->addr.sin_addr.s_addr;
++        join->info.port = link->addr.sin_port;
++        lan_queue(link, LAN_DESC, HOST_ID, join->info.id, 0, &s->desc, sizeof(s->desc));
++        for (i = 0; i < LAN_PLAYERS; i++)
++            if (s->players[i].info.id)
++                lan_queue(link, LAN_PLAYER, HOST_ID, 0, 0, &s->players[i].info, sizeof(join->info));
++        lan_broadcast(s, LAN_PLAYER, HOST_ID, 0, 0, &join->info, sizeof(join->info));
++        lan_queue(link, LAN_PLAYER, HOST_ID, 0, 0, &join->info, sizeof(join->info));
++        lan_queue(link, LAN_ACCEPT, HOST_ID, join->info.id, 0, msg.pvReplyData, msg.dwReplyDataSize);
++        link->id = join->info.id;
++        lan_add(peer, player, &join->info, msg.pvPlayerContext);
++    }
++    lan_return(peer, msg.pvReplyData, msg.pvReplyContext);
++}
++
++static BOOL lan_packet(IDirectPlay8PeerImpl *peer, struct lan_link *link, struct lan_header *h)
++{
++    struct lan_session *s = &peer->lan;
++    void *data = h + 1;
++    struct lan_info *info = data;
++    struct lan_player *player;
++    BOOL host = s->self == HOST_ID;
++
++    /* Until the handshake finishes only accept the roster, description
++     * and outcome. A client never chooses its own sender id. */
++    if (!host && !link->id && h->type != LAN_REJECT && h->type != LAN_DESC &&
++        h->type != LAN_PLAYER && h->type != LAN_ACCEPT) return FALSE;
++    if (host && !link->id)
++    {
++        struct lan_join *join = data;
++        if (h->type != LAN_JOIN || h->size != sizeof(*join) || join->size > LAN_DATA ||
++            !lan_valid_info(&join->info)) return FALSE;
++        lan_admit(peer, link, join);
++        return TRUE;
++    }
++    switch (h->type)
++    {
++    case LAN_REJECT:
++        if (host || !s->connection.handle || !FAILED(h->flags)) return FALSE;
++        lan_complete(peer, &s->connection, h->flags, h->size ? data : NULL, h->size);
++        return FALSE;
++    case LAN_DESC:
++        if (host || h->size != sizeof(s->desc) || !lan_valid_desc(data)) return FALSE;
++        if (!s->self)
++        {
++            if (!s->connection.handle || h->to <= HOST_ID) return FALSE;
++            s->self = h->to;
++            s->desc = *(struct lan_desc *)data;
++            s->desc.count = 0;
++        }
++        else
++        {
++            DWORD msg = sizeof(msg);
++            DWORD count = s->desc.count;
++            s->desc = *(struct lan_desc *)data;
++            s->desc.count = count;
++            lan_notify(peer, DPN_MSGID_APPLICATION_DESC, &msg);
++        }
++        return TRUE;
++    case LAN_PLAYER:
++        if (host || !s->self || h->size != sizeof(*info) || !info->id || !lan_valid_info(info) ||
++            lan_find(s, info->id) || !(player = lan_find(s, 0))) return FALSE;
++        if (info->id == HOST_ID) info->ip = link->addr.sin_addr.s_addr;
++        lan_add(peer, player, info, info->id == s->self ? s->local_context : NULL);
++        return TRUE;
++    case LAN_ACCEPT:
++        if (host || !s->connection.handle || !s->self || !lan_find(s, s->self) || !lan_find(s, HOST_ID))
++            return FALSE;
++        link->id = HOST_ID;
++        lan_complete(peer, &s->connection, DPN_OK, h->size ? data : NULL, h->size);
++        return TRUE;
++    case LAN_REMOVE:
++        if (host || !h->to || h->to == HOST_ID || h->to == s->self || !(player = lan_find(s, h->to)))
++            return FALSE;
++        lan_remove(peer, player, h->flags);
++        return TRUE;
++    case LAN_END:
++    {
++        DPNMSG_TERMINATE_SESSION msg = {sizeof(msg), DPNERR_HOSTTERMINATEDSESSION,
++                                        h->size ? data : NULL, h->size};
++        if (host || !link->id) return FALSE;
++        link->id = 0;
++        lan_notify(peer, DPN_MSGID_TERMINATE_SESSION, &msg);
++        return FALSE;
++    }
++    case LAN_SEND:
++        if (!h->from || (host && h->from != link->id) || !(player = lan_find(s, h->from))) return FALSE;
++        if (host) lan_broadcast(s, LAN_SEND, h->from, h->to, h->flags, data, h->size);
++        if (!h->to || h->to == s->self)
++        {
++            player->stats.dwMessagesReceived++;
++            if (h->flags & DPNSEND_GUARANTEED)
++            {
++                player->stats.dwPacketsReceivedGuaranteed++;
++                player->stats.dwBytesReceivedGuaranteed += h->size;
++            }
++            else
++            {
++                player->stats.dwPacketsReceivedNonGuaranteed++;
++                player->stats.dwBytesReceivedNonGuaranteed += h->size;
++            }
++            lan_deliver(peer, player, data, h->size, h->flags);
++        }
++        return TRUE;
++    case LAN_UPDATE:
++        if (h->size != sizeof(*info) || !info->id || (host && link->id != info->id) ||
++            !lan_valid_info(info) || !(player = lan_find(s, info->id))) return FALSE;
++        info->ip = player->info.ip;
++        info->port = player->info.port;
++        player->info = *info;
++        if (host) lan_broadcast(s, LAN_UPDATE, info->id, 0, 0, info, sizeof(*info));
++        {
++            DPNMSG_PEER_INFO msg = {sizeof(msg), info->id, player->context};
++            lan_notify(peer, DPN_MSGID_PEER_INFO, &msg);
++        }
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++static void lan_flush(struct lan_link *link)
++{
++    int n;
++    if (!link->queued || link->connecting) return;
++    n = send(link->socket, (char *)link->output, link->queued, 0);
++    if (n < 0)
++    {
++        if (WSAGetLastError() != WSAEWOULDBLOCK) link->failed = TRUE;
++        return;
++    }
++    link->queued -= n;
++    if (link->queued) memmove(link->output, link->output + n, link->queued);
++    else
++    {
++        free(link->output);
++        link->output = NULL;
++        if (link->rejecting) link->failed = TRUE;
++    }
++}
++
++static BOOL lan_read(IDirectPlay8PeerImpl *peer, struct lan_link *link)
++{
++    struct lan_header *header;
++    DWORD need;
++    int n, budget = 32;
++
++    while (budget-- && !peer->lan.stopping && !link->rejecting)
++    {
++        need = sizeof(*header);
++        if (link->received >= need) need += ((struct lan_header *)link->input)->size;
++        if (link->received < need)
++        {
++            if (!(header = realloc(link->input, need))) return FALSE;
++            link->input = (BYTE *)header;
++            n = recv(link->socket, (char *)link->input + link->received, need - link->received, 0);
++            if (n == SOCKET_ERROR) return WSAGetLastError() == WSAEWOULDBLOCK;
++            if (!n) return FALSE;
++            link->received += n;
++            if (link->received < need) continue;
++        }
++        header = (struct lan_header *)link->input;
++        if (header->magic != LAN_MAGIC || header->size > LAN_MAX_MESSAGE) return FALSE;
++        if (link->received != sizeof(*header) + header->size) continue;
++        link->received = 0;
++        if (!lan_packet(peer, link, header)) return FALSE;
++    }
++    return TRUE;
++}
++
++static void lan_clear_players(IDirectPlay8PeerImpl *peer, DWORD reason)
++{
++    struct lan_session *s = &peer->lan;
++    unsigned int i;
++    for (i = 0; i < LAN_PLAYERS; i++)
++        if (s->players[i].info.id) lan_remove(peer, &s->players[i], reason);
++    s->self = 0;
++}
++
++static void lan_drop(IDirectPlay8PeerImpl *peer, struct lan_link *link)
++{
++    struct lan_session *s = &peer->lan;
++    DPNID id = link->id;
++    struct lan_player *player;
++
++    DWORD reason = link->rejecting ? DPNDESTROYPLAYERREASON_HOSTDESTROYEDPLAYER :
++                                      DPNDESTROYPLAYERREASON_CONNECTIONLOST;
++    lan_disconnect(link);
++    if (s->self == HOST_ID)
++    {
++        if (id && (player = lan_find(s, id)))
++        {
++            lan_broadcast(s, LAN_REMOVE, HOST_ID, id, reason, NULL, 0);
++            lan_remove(peer, player, reason);
++        }
++    }
++    else
++    {
++        DPNMSG_TERMINATE_SESSION msg = {sizeof(msg), DPNERR_CONNECTIONLOST};
++        if (id) lan_notify(peer, DPN_MSGID_TERMINATE_SESSION, &msg);
++        lan_clear_players(peer, id ? DPNDESTROYPLAYERREASON_CONNECTIONLOST :
++                          DPNDESTROYPLAYERREASON_SESSIONTERMINATED);
++        if (s->connection.handle) lan_complete(peer, &s->connection, DPNERR_NOCONNECTION, NULL, 0);
++    }
++}
++
++static void lan_poll(IDirectPlay8PeerImpl *peer)
++{
++    struct lan_session *s = &peer->lan;
++    struct timeval nowait = {0};
++    fd_set readfds, writefds, errors;
++    unsigned int i;
++    DWORD now = GetTickCount();
++    int len;
++
++    FD_ZERO(&readfds);
++    FD_ZERO(&writefds);
++    FD_ZERO(&errors);
++    if (s->query != INVALID_SOCKET && (s->remaining || s->timeout != INFINITE) && (LONG)(now - s->next_query) >= 0)
++    {
++        if (s->remaining)
++        {
++            s->request.tick = now;
++            sendto(s->query, (char *)&s->request, offsetof(struct lan_discovery, data) + s->request.size,
++                    0, (struct sockaddr *)&s->target, sizeof(s->target));
++            s->next_query = now + (--s->remaining ? s->interval : s->timeout);
++        }
++        else lan_complete(peer, &s->enumeration, DPN_OK, NULL, 0);
++    }
++    if (s->query != INVALID_SOCKET) FD_SET(s->query, &readfds);
++    if (s->listener != INVALID_SOCKET) FD_SET(s->listener, &readfds);
++    if (s->discovery != INVALID_SOCKET) FD_SET(s->discovery, &readfds);
++    for (i = 0; i < LAN_PLAYERS; i++)
++    {
++        struct lan_link *link = &s->links[i];
++        if (link->socket == INVALID_SOCKET) continue;
++        if (!link->id && (LONG)(now - link->deadline) >= 0) link->failed = TRUE;
++        if (link->failed)
++        {
++            lan_drop(peer, link);
++            continue;
++        }
++        if (!link->rejecting && !link->connecting) FD_SET(link->socket, &readfds);
++        if (link->queued) FD_SET(link->socket, &writefds);
++        FD_SET(link->socket, &errors);
++    }
++    if (!readfds.fd_count && !writefds.fd_count) return;
++    if (select(0, &readfds, &writefds, &errors, &nowait) <= 0) return;
++    if (s->discovery != INVALID_SOCKET && FD_ISSET(s->discovery, &readfds)) lan_discover(peer, TRUE);
++    if (s->query != INVALID_SOCKET && FD_ISSET(s->query, &readfds)) lan_discover(peer, FALSE);
++    for (i = 0; i < LAN_PLAYERS && !s->stopping; i++)
++    {
++        struct lan_link *link = &s->links[i];
++        SOCKET sock = link->socket;
++        if (sock == INVALID_SOCKET) continue;
++        if (FD_ISSET(sock, &errors)) link->failed = TRUE;
++        if (FD_ISSET(sock, &writefds))
++        {
++            link->connecting = FALSE;
++            lan_flush(link);
++        }
++        if (!link->failed && FD_ISSET(sock, &readfds) && !lan_read(peer, link)) link->failed = TRUE;
++        if (link->failed) lan_drop(peer, link);
++    }
++    if (s->listener != INVALID_SOCKET && FD_ISSET(s->listener, &readfds))
++    {
++        struct sockaddr_in addr;
++        SOCKET sock;
++        len = sizeof(addr);
++        sock = accept(s->listener, (struct sockaddr *)&addr, &len);
++        if (sock == INVALID_SOCKET) return;
++        for (i = 0; i < LAN_PLAYERS; i++)
++            if (s->links[i].socket == INVALID_SOCKET) break;
++        if (i == LAN_PLAYERS || !lan_nonblocking(sock)) closesocket(sock);
++        else
++        {
++            lan_low_latency(sock);
++            s->links[i].socket = sock;
++            s->links[i].addr = addr;
++            s->links[i].deadline = now + 10000;
++        }
++    }
++}
++
++static DWORD WINAPI lan_worker(void *arg)
++{
++    IDirectPlay8PeerImpl *peer = arg;
++    struct lan_session *s = &peer->lan;
++    struct lan_buffer *buf, *next;
++    unsigned int i;
++
++    EnterCriticalSection(&s->lock);
++    while (!s->stopping)
++    {
++        lan_poll(peer);
++        LeaveCriticalSection(&s->lock);
++        Sleep(8);
++        EnterCriticalSection(&s->lock);
++    }
++    lan_close_socket(&s->listener);
++    lan_close_socket(&s->discovery);
++    if (s->enumeration.handle) lan_complete(peer, &s->enumeration, DPNERR_USERCANCEL, NULL, 0);
++    if (s->connection.handle) lan_complete(peer, &s->connection, DPNERR_USERCANCEL, NULL, 0);
++    for (i = 0; i < LAN_PLAYERS; i++)
++    {
++        lan_flush(&s->links[i]);
++        lan_disconnect(&s->links[i]);
++    }
++    lan_clear_players(peer, DPNDESTROYPLAYERREASON_NORMAL);
++    LIST_FOR_EACH_ENTRY_SAFE(buf, next, &s->buffers, struct lan_buffer, entry)
++    {
++        list_remove(&buf->entry);
++        free(buf);
++    }
++    peer->msghandler = NULL;
++    CloseHandle(s->thread);
++    s->thread = NULL;
++    s->thread_id = 0;
++    s->stopping = FALSE;
++    LeaveCriticalSection(&s->lock);
++    IDirectPlay8Peer_Release(&peer->IDirectPlay8Peer_iface);
++    return 0;
++}
++
++static HRESULT lan_start(IDirectPlay8PeerImpl *peer)
++{
++    struct lan_session *s = &peer->lan;
++    if (!peer->msghandler) return DPNERR_UNINITIALIZED;
++    if (s->stopping) return DPNERR_ALREADYCLOSING;
++    if (s->thread) return DPN_OK;
++    s->thread = CreateThread(NULL, 0, lan_worker, peer, 0, &s->thread_id);
++    if (!s->thread) return E_OUTOFMEMORY;
++    /* The thread holds one reference until all callbacks have finished. */
++    IDirectPlay8Peer_AddRef(&peer->IDirectPlay8Peer_iface);
++    return DPN_OK;
++}
++
++static HRESULT lan_begin(struct lan_session *s, struct lan_operation *op, void *context,
++                         DPNHANDLE *handle, DWORD flags, HRESULT *result)
++{
++    if (op->handle) return DPNERR_NOTREADY;
++    if (flags & DPNOP_SYNC)
++    {
++        if (handle || GetCurrentThreadId() == s->thread_id) return DPNERR_INVALIDPARAM;
++        if (!(op->event = CreateEventW(NULL, FALSE, FALSE, NULL))) return E_OUTOFMEMORY;
++        op->result = result;
++    }
++    op->handle = ++s->serial;
++    op->context = context;
++    if (handle) *handle = op->handle;
++    return DPN_OK;
++}
++
++static HRESULT lan_wait(struct lan_session *s, struct lan_operation *op, HRESULT *result)
++{
++    HANDLE event = op->event;
++    LeaveCriticalSection(&s->lock);
++    if (!event) return DPNSUCCESS_PENDING;
++    WaitForSingleObject(event, INFINITE);
++    CloseHandle(event);
++    return *result;
++}
++
++
+ /* IUnknown interface follows */
+ static HRESULT WINAPI IDirectPlay8PeerImpl_QueryInterface(IDirectPlay8Peer *iface, REFIID riid,
+         void **ret_iface)
+@@ -87,14 +937,21 @@
+ static ULONG WINAPI IDirectPlay8PeerImpl_Release(IDirectPlay8Peer *iface)
+ {
+     IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
+-    ULONG RefCount = InterlockedDecrement(&This->ref);
++    ULONG RefCount;
++    EnterCriticalSection(&This->lan.lock);
++    RefCount = InterlockedDecrement(&This->ref);
++    if (RefCount == 1 && This->lan.thread)
++    {
++        This->msghandler = NULL;
++        This->lan.stopping = TRUE;
++    }
++    LeaveCriticalSection(&This->lan.lock);
+ 
+     TRACE("(%p) ref=%ld\n", This, RefCount);
+ 
+     if(!RefCount)
+     {
+-        free(This->username);
+-        free(This->data);
++        DeleteCriticalSection(&This->lan.lock);
+ 
+         free(This);
+     }
+@@ -109,11 +966,13 @@
+ {
+     IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
+ 
+-    TRACE("(%p)->(%p,%p,%lx): stub\n", iface, pvUserContext, pfn, dwFlags);
++    TRACE("(%p)->(%p,%p,%lx)\n", iface, pvUserContext, pfn, dwFlags);
+ 
+     if(!pfn)
+         return DPNERR_INVALIDPARAM;
+ 
++    if (This->msghandler) return DPNERR_ALREADYINITIALIZED;
++    memset(&This->lan.profile, 0, sizeof(This->lan.profile));
+     This->usercontext = pvUserContext;
+     This->msghandler = pfn;
+     This->flags = dwFlags;
+@@ -247,9 +1106,25 @@
+ static HRESULT WINAPI IDirectPlay8PeerImpl_CancelAsyncOperation(IDirectPlay8Peer *iface,
+         const DPNHANDLE hAsyncHandle, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%lx): stub\n", iface, hAsyncHandle, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HRESULT hr = DPNERR_INVALIDHANDLE;
++    EnterCriticalSection(&s->lock);
++    if (s->enumeration.handle && (hAsyncHandle == s->enumeration.handle ||
++                                 (dwFlags & (DPNCANCEL_ALL_OPERATIONS | DPNCANCEL_ENUM))))
++    {
++        lan_complete(peer, &s->enumeration, DPNERR_USERCANCEL, NULL, 0);
++        hr = DPN_OK;
++    }
++    if (s->connection.handle && (hAsyncHandle == s->connection.handle ||
++                                (dwFlags & (DPNCANCEL_ALL_OPERATIONS | DPNCANCEL_CONNECT))))
++    {
++        s->links[0].failed = TRUE;
++        lan_complete(peer, &s->connection, DPNERR_USERCANCEL, NULL, 0);
++        hr = DPN_OK;
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_Connect(IDirectPlay8Peer *iface,
+@@ -259,26 +1134,159 @@
+         const DWORD dwUserConnectDataSize, void * const pvPlayerContext,
+         void * const pvAsyncContext, DPNHANDLE * const phAsyncHandle, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%p,%p,%p,%p,%p,%lx,%p,%p,%p,%lx): stub\n", iface, pdnAppDesc, pHostAddr, pDeviceInfo, pdnSecurity, pdnCredentials, pvUserConnectData, dwUserConnectDataSize, pvPlayerContext, pvAsyncContext, phAsyncHandle, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_join join = {0};
++    struct sockaddr_in target;
++    struct lan_link *link = s->links;
++    HRESULT hr, result;
++    SOCKET sock;
++    int len = sizeof(s->local), ret;
++
++    if (!peer->msghandler) return DPNERR_UNINITIALIZED;
++    if (!pdnAppDesc || !pHostAddr || dwUserConnectDataSize > LAN_DATA ||
++        (dwUserConnectDataSize && !pvUserConnectData)) return DPNERR_INVALIDPARAM;
++    if (pdnSecurity || pdnCredentials || (pdnAppDesc->pwszPassword && *pdnAppDesc->pwszPassword))
++        return DPNERR_UNSUPPORTED;
++    if (FAILED(hr = dpnet_get_address(pHostAddr, &target, TRUE))) return hr;
++    if (!target.sin_addr.s_addr || target.sin_addr.s_addr == INADDR_BROADCAST) return DPNERR_INVALIDHOSTADDRESS;
++    if (!target.sin_port) target.sin_port = htons(LAN_PORT);
++
++    EnterCriticalSection(&s->lock);
++    if (s->self || s->connection.handle || link->socket != INVALID_SOCKET)
++    {
++        hr = DPNERR_ALREADYCONNECTED;
++        goto failed;
++    }
++    if (FAILED(hr = lan_start(peer))) goto failed;
++    if ((sock = lan_bind(SOCK_STREAM, 0)) == INVALID_SOCKET)
++    {
++        hr = DPNERR_ADDRESSING;
++        goto failed;
++    }
++    lan_low_latency(sock);
++    ret = connect(sock, (struct sockaddr *)&target, sizeof(target));
++    if (ret && WSAGetLastError() != WSAEWOULDBLOCK)
++    {
++        closesocket(sock);
++        hr = DPNERR_NOCONNECTION;
++        goto failed;
++    }
++    if (FAILED(hr = lan_begin(s, &s->connection, pvAsyncContext, phAsyncHandle, dwFlags, &result)))
++    {
++        closesocket(sock);
++        goto failed;
++    }
++    link->socket = sock;
++    link->addr = target;
++    link->connecting = !!ret;
++    link->deadline = GetTickCount() + 10000;
++    getsockname(sock, (struct sockaddr *)&s->local, &len);
++    s->local_context = pvPlayerContext;
++    join.app = pdnAppDesc->guidApplication;
++    join.instance = pdnAppDesc->guidInstance;
++    join.info = s->profile;
++    join.size = dwUserConnectDataSize;
++    if (join.size) memcpy(join.data, pvUserConnectData, join.size);
++    lan_queue(link, LAN_JOIN, 0, HOST_ID, 0, &join, sizeof(join));
++    return lan_wait(s, &s->connection, &result);
++
++failed:
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_SendTo(IDirectPlay8Peer *iface, const DPNID dpnId,
+         const DPN_BUFFER_DESC *pBufferDesc, const DWORD cBufferDesc, const DWORD dwTimeOut,
+         void * const pvAsyncContext, DPNHANDLE * const phAsyncHandle, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%lx,%lx,%p,%p,%lx): stub\n", iface, dpnId, pBufferDesc, cBufferDesc, dwTimeOut, pvAsyncContext, phAsyncHandle, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_player *sender;
++    DWORD size = 0, i;
++    BYTE *data;
++    HRESULT hr = DPN_OK;
++
++    if (!pBufferDesc || !cBufferDesc) return DPNERR_INVALIDPARAM;
++    for (i = 0; i < cBufferDesc; i++)
++    {
++        if (pBufferDesc[i].dwBufferSize > LAN_MAX_MESSAGE - size ||
++            (pBufferDesc[i].dwBufferSize && !pBufferDesc[i].pBufferData))
++            return DPNERR_INVALIDPARAM;
++        size += pBufferDesc[i].dwBufferSize;
++    }
++    if (!size) return DPNERR_INVALIDPARAM;
++    if (!(data = malloc(size))) return E_OUTOFMEMORY;
++    for (i = size = 0; i < cBufferDesc; i++)
++    {
++        if (!pBufferDesc[i].dwBufferSize) continue;
++        memcpy(data + size, pBufferDesc[i].pBufferData, pBufferDesc[i].dwBufferSize);
++        size += pBufferDesc[i].dwBufferSize;
++    }
++    EnterCriticalSection(&s->lock);
++    if (!s->self || !(sender = lan_find(s, s->self))) hr = DPNERR_NOCONNECTION;
++    else if (dpnId && !lan_find(s, dpnId)) hr = DPNERR_INVALIDPLAYER;
++    else
++    {
++        if (dpnId != s->self)
++        {
++            lan_broadcast(s, LAN_SEND, s->self, dpnId, dwFlags, data, size);
++            for (i = 0; i < LAN_PLAYERS; i++)
++            {
++                struct lan_player *player = &s->players[i];
++                if (!player->info.id || player == sender || (dpnId && dpnId != player->info.id)) continue;
++                if (dwFlags & DPNSEND_GUARANTEED)
++                {
++                    player->stats.dwPacketsSentGuaranteed++;
++                    player->stats.dwBytesSentGuaranteed += size;
++                }
++                else
++                {
++                    player->stats.dwPacketsSentNonGuaranteed++;
++                    player->stats.dwBytesSentNonGuaranteed += size;
++                }
++            }
++        }
++        if (!(dwFlags & DPNSEND_NOLOOPBACK) && (!dpnId || dpnId == s->self))
++            hr = lan_deliver(peer, sender, data, size, dwFlags);
++        if (SUCCEEDED(hr) && !(dwFlags & (DPNSEND_SYNC | DPNSEND_NOCOMPLETE)))
++        {
++            DPNMSG_SEND_COMPLETE msg = {sizeof(msg), ++s->serial, pvAsyncContext, DPN_OK};
++            if (phAsyncHandle) *phAsyncHandle = msg.hAsyncOp;
++            if (dwFlags & DPNSEND_NOCOPY)
++            {
++                msg.pBuffers = (DPN_BUFFER_DESC *)pBufferDesc;
++                msg.dwNumBuffers = cBufferDesc;
++            }
++            lan_notify(peer, DPN_MSGID_SEND_COMPLETE, &msg);
++            hr = DPNSUCCESS_PENDING;
++        }
++    }
++    LeaveCriticalSection(&s->lock);
++    free(data);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetSendQueueInfo(IDirectPlay8Peer *iface,
+         const DPNID dpnid, DWORD * const pdwNumMsgs, DWORD * const pdwNumBytes, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%p,%lx): stub\n", iface, dpnid, pdwNumMsgs, pdwNumBytes, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    DWORD bytes = 0, count = 0, i;
++    EnterCriticalSection(&s->lock);
++    for (i = 0; i < LAN_PLAYERS; i++)
++    {
++        struct lan_link *link = &s->links[i];
++        if (link->id && link->queued && (s->self != HOST_ID || !dpnid || dpnid == link->id))
++        {
++            bytes += link->queued;
++            count++;
++        }
++    }
++    LeaveCriticalSection(&s->lock);
++    if (pdwNumMsgs) *pdwNumMsgs = count;
++    if (pdwNumBytes) *pdwNumBytes = bytes;
++    return DPN_OK;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_Host(IDirectPlay8Peer *iface,
+@@ -287,25 +1295,95 @@
+         const DPN_SECURITY_CREDENTIALS * const pdpCredentials, void * const pvPlayerContext,
+         const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%p,%lx,%p,%p,%p,%lx): stub\n", iface, pdnAppDesc, prgpDeviceInfo, cDeviceInfo, pdpSecurity, pdpCredentials, pvPlayerContext, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_desc desc = {0};
++    struct lan_info info;
++    HRESULT hr;
++    int len;
++
++    if (!cDeviceInfo || !prgpDeviceInfo || !*prgpDeviceInfo) return DPNERR_INVALIDDEVICEADDRESS;
++    if (pdpSecurity || pdpCredentials) return DPNERR_UNSUPPORTED;
++    if (FAILED(hr = lan_set_desc(&desc, pdnAppDesc))) return hr;
++    desc.app = pdnAppDesc->guidApplication;
++    if (FAILED(hr = CoCreateGuid(&desc.instance))) return hr;
++
++    EnterCriticalSection(&s->lock);
++    if (s->self || s->connection.handle || s->links[0].socket != INVALID_SOCKET) hr = DPNERR_ALREADYCONNECTED;
++    else if (SUCCEEDED(hr = lan_start(peer)) && SUCCEEDED(hr = dpnet_get_address(*prgpDeviceInfo, &s->local, FALSE)))
++    {
++        if (!s->local.sin_port) s->local.sin_port = htons(LAN_PORT);
++        s->listener = lan_bind(SOCK_STREAM, s->local.sin_port);
++        s->discovery = lan_bind(SOCK_DGRAM, s->local.sin_port);
++        len = sizeof(s->local);
++        if (s->listener == INVALID_SOCKET || s->discovery == INVALID_SOCKET ||
++            listen(s->listener, LAN_PLAYERS) || getsockname(s->listener, (struct sockaddr *)&s->local, &len))
++        {
++            lan_close_socket(&s->listener);
++            lan_close_socket(&s->discovery);
++            hr = DPNERR_ADDRESSING;
++        }
++        else
++        {
++            lan_local_address(s->listener, &s->local);
++            s->desc = desc;
++            info = s->profile;
++            info.ip = s->local.sin_addr.s_addr;
++            info.port = s->local.sin_port;
++            info.id = s->self = s->next_id = HOST_ID;
++            TRACE("Hosting %s on port %u.\n", debugstr_w(desc.name), ntohs(s->local.sin_port));
++            lan_add(peer, &s->players[0], &info, pvPlayerContext);
++        }
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetApplicationDesc(IDirectPlay8Peer *iface,
+         DPN_APPLICATION_DESC * const pAppDescBuffer, DWORD * const pcbDataSize, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%p,%lx): stub\n", iface, pAppDescBuffer, pcbDataSize, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    DWORD len, required;
++    HRESULT hr = DPN_OK;
++    if (!pcbDataSize) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    len = (wcslen(s->desc.name) + 1) * sizeof(WCHAR);
++    required = sizeof(*pAppDescBuffer) + len + s->desc.size;
++    if (!s->self) hr = DPNERR_NOCONNECTION;
++    else if (!pAppDescBuffer || *pcbDataSize < required) hr = DPNERR_BUFFERTOOSMALL;
++    else
++    {
++        lan_app_desc(&s->desc, pAppDescBuffer);
++        pAppDescBuffer->pwszSessionName = (WCHAR *)(pAppDescBuffer + 1);
++        memcpy(pAppDescBuffer->pwszSessionName, s->desc.name, len);
++        if (s->desc.size)
++        {
++            pAppDescBuffer->pvApplicationReservedData = (BYTE *)(pAppDescBuffer + 1) + len;
++            memcpy(pAppDescBuffer->pvApplicationReservedData, s->desc.data, s->desc.size);
++        }
++    }
++    *pcbDataSize = required;
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_SetApplicationDesc(IDirectPlay8Peer *iface,
+         const DPN_APPLICATION_DESC * const pad, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%lx): stub\n", iface, pad, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HRESULT hr;
++    EnterCriticalSection(&s->lock);
++    if (s->self != HOST_ID) hr = DPNERR_NOTHOST;
++    else if (SUCCEEDED(hr = lan_set_desc(&s->desc, pad)))
++    {
++        DWORD size = sizeof(size);
++        lan_broadcast(s, LAN_DESC, HOST_ID, 0, 0, &s->desc, sizeof(s->desc));
++        lan_notify(peer, DPN_MSGID_APPLICATION_DESC, &size);
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_CreateGroup(IDirectPlay8Peer *iface,
+@@ -364,9 +1442,26 @@
+ static HRESULT WINAPI IDirectPlay8PeerImpl_EnumPlayersAndGroups(IDirectPlay8Peer *iface,
+         DPNID * const prgdpnid, DWORD * const pcdpnid, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%p,%lx): stub\n", iface, prgdpnid, pcdpnid, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    DWORD count = 0, i;
++    HRESULT hr = DPN_OK;
++    if (!pcdpnid) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    if (!s->self) hr = DPNERR_NOCONNECTION;
++    else if (dwFlags & DPNENUM_PLAYERS)
++    {
++        for (i = 0; i < LAN_PLAYERS; i++)
++        {
++            if (!s->players[i].info.id) continue;
++            if (!prgdpnid || count >= *pcdpnid) hr = DPNERR_BUFFERTOOSMALL;
++            else prgdpnid[count] = s->players[i].info.id;
++            count++;
++        }
++    }
++    *pcdpnid = count;
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_EnumGroupMembers(IDirectPlay8Peer *iface,
+@@ -381,75 +1476,147 @@
+         const DPN_PLAYER_INFO * const pdpnPlayerInfo, void * const pvAsyncContext,
+         DPNHANDLE * const phAsyncHandle, const DWORD dwFlags)
+ {
+-    IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
+-
+-    FIXME("(%p)->(%p,%p,%p,%lx) Semi-stub.\n", This, pdpnPlayerInfo, pvAsyncContext, phAsyncHandle, dwFlags);
+-
+-    if(!pdpnPlayerInfo)
+-        return E_POINTER;
+-
+-    if(phAsyncHandle)
+-        FIXME("Async handle currently not supported.\n");
+-
+-    if (pdpnPlayerInfo->dwInfoFlags & DPNINFO_NAME)
+-    {
+-        free(This->username);
+-        This->username = NULL;
+-
+-        if(pdpnPlayerInfo->pwszName)
+-        {
+-            This->username = wcsdup(pdpnPlayerInfo->pwszName);
+-            if (!This->username)
+-                return E_OUTOFMEMORY;
+-        }
+-    }
+-
+-    if (pdpnPlayerInfo->dwInfoFlags & DPNINFO_DATA)
+-    {
+-        free(This->data);
+-
+-        This->datasize = pdpnPlayerInfo->dwDataSize;
+-        This->data = malloc(pdpnPlayerInfo->dwDataSize);
+-        if (!This->data)
+-            return E_OUTOFMEMORY;
+-
+-        memcpy(This->data, pdpnPlayerInfo->pvData, pdpnPlayerInfo->dwDataSize);
+-    }
+-
+-    return S_OK;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    const DPN_PLAYER_INFO *info = pdpnPlayerInfo;
++    struct lan_player *player;
++
++    if (!info) return E_POINTER;
++    if (info->dwSize != sizeof(*info) ||
++        ((info->dwInfoFlags & DPNINFO_NAME) && info->pwszName &&
++          wcslen(info->pwszName) >= ARRAY_SIZE(s->profile.name)) ||
++        ((info->dwInfoFlags & DPNINFO_DATA) && (info->dwDataSize > LAN_DATA ||
++          (info->dwDataSize && !info->pvData)))) return DPNERR_INVALIDPARAM;
++
++    EnterCriticalSection(&s->lock);
++    if (info->dwInfoFlags & DPNINFO_NAME)
++    {
++        memset(s->profile.name, 0, sizeof(s->profile.name));
++        if (info->pwszName) wcscpy(s->profile.name, info->pwszName);
++    }
++    if (info->dwInfoFlags & DPNINFO_DATA)
++    {
++        s->profile.size = info->dwDataSize;
++        memset(s->profile.data, 0, sizeof(s->profile.data));
++        if (info->dwDataSize) memcpy(s->profile.data, info->pvData, info->dwDataSize);
++    }
++    s->profile.flags |= info->dwInfoFlags & (DPNINFO_NAME | DPNINFO_DATA);
++    if (s->self && (player = lan_find(s, s->self)))
++    {
++        DPNMSG_PEER_INFO msg = {sizeof(msg), s->self, player->context};
++        struct lan_info update = s->profile;
++        update.id = s->self;
++        update.ip = player->info.ip;
++        update.port = player->info.port;
++        player->info = update;
++        lan_broadcast(s, LAN_UPDATE, s->self, 0, 0, &update, sizeof(update));
++        lan_notify(peer, DPN_MSGID_PEER_INFO, &msg);
++    }
++    LeaveCriticalSection(&s->lock);
++    return DPN_OK;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetPeerInfo(IDirectPlay8Peer *iface, const DPNID dpnid,
+         DPN_PLAYER_INFO * const pdpnPlayerInfo, DWORD * const pdwSize, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%p,%lx): stub\n", iface, dpnid, pdpnPlayerInfo, pdwSize, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_player *player;
++    DPN_PLAYER_INFO *out = pdpnPlayerInfo;
++    HRESULT hr = DPN_OK;
++
++    if (!pdwSize) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    if (!dpnid || !(player = lan_find(s, dpnid))) hr = DPNERR_INVALIDPLAYER;
++    else
++    {
++        struct lan_info *info = &player->info;
++        DWORD len = (info->flags & DPNINFO_NAME) ? (wcslen(info->name) + 1) * sizeof(WCHAR) : 0;
++        DWORD total = sizeof(*out) + len + info->size;
++        if (!out || *pdwSize < total) hr = DPNERR_BUFFERTOOSMALL;
++        else
++        {
++            memset(out, 0, sizeof(*out));
++            out->dwSize = sizeof(*out);
++            out->dwInfoFlags = info->flags;
++            if (dpnid == HOST_ID) out->dwPlayerFlags |= DPNPLAYER_HOST;
++            if (dpnid == s->self) out->dwPlayerFlags |= DPNPLAYER_LOCAL;
++            if (len)
++            {
++                out->pwszName = (WCHAR *)(out + 1);
++                memcpy(out->pwszName, info->name, len);
++            }
++            if (info->size)
++            {
++                out->pvData = (BYTE *)(out + 1) + len;
++                out->dwDataSize = info->size;
++                memcpy(out->pvData, info->data, info->size);
++            }
++        }
++        *pdwSize = total;
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetPeerAddress(IDirectPlay8Peer *iface,
+         const DPNID dpnid, IDirectPlay8Address ** const pAddress, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%lx): stub\n", iface, dpnid, pAddress, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_player *player;
++    HRESULT hr = DPN_OK;
++    if (!pAddress) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    if (!dpnid || !(player = lan_find(s, dpnid))) hr = DPNERR_INVALIDPLAYER;
++    else
++    {
++        struct sockaddr_in addr = {0};
++        addr.sin_family = AF_INET;
++        addr.sin_port = player->info.port;
++        addr.sin_addr.s_addr = player->info.ip;
++        if (!(*pAddress = lan_make_address(&addr))) hr = E_OUTOFMEMORY;
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetLocalHostAddresses(IDirectPlay8Peer *iface,
+         IDirectPlay8Address ** const prgpAddress, DWORD * const pcAddress, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%p,%lx): stub\n", iface, prgpAddress, pcAddress, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HRESULT hr = DPN_OK;
++    if (!pcAddress) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    if (!s->self) hr = DPNERR_NOCONNECTION;
++    else if (!prgpAddress || !*pcAddress) hr = DPNERR_BUFFERTOOSMALL;
++    else if (!(*prgpAddress = lan_make_address(&s->local))) hr = E_OUTOFMEMORY;
++    *pcAddress = 1;
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_Close(IDirectPlay8Peer *iface, const DWORD dwFlags)
+ {
+-    IDirectPlay8PeerImpl *This = impl_from_IDirectPlay8Peer(iface);
+-
+-    FIXME("(%p)->(%lx): stub\n", iface, dwFlags);
+-
+-    This->msghandler = NULL;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HANDLE thread = NULL;
++
++    EnterCriticalSection(&s->lock);
++    if (s->thread)
++    {
++        s->stopping = TRUE;
++        if (s->thread_id != GetCurrentThreadId())
++            DuplicateHandle(GetCurrentProcess(), s->thread, GetCurrentProcess(), &thread, SYNCHRONIZE, FALSE, 0);
++    }
++    else peer->msghandler = NULL;
++    LeaveCriticalSection(&s->lock);
++    if (thread)
++    {
++        WaitForSingleObject(thread, INFINITE);
++        CloseHandle(thread);
++    }
+     return DPN_OK;
+ }
+ 
+@@ -459,46 +1626,115 @@
+         const DWORD dwUserEnumDataSize, const DWORD dwEnumCount, const DWORD dwRetryInterval,
+         const DWORD dwTimeOut, void * const pvUserContext, DPNHANDLE * const pAsyncHandle, const DWORD dwFlags)
+ {
+-    IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
+-
+-    FIXME("(%p)->(%p,%p,%p,%p,%lx,%lx,%lx,%lx,%p,%p,%lx): stub\n",
+-            This, pApplicationDesc, pAddrHost, pDeviceInfo, pUserEnumData, dwUserEnumDataSize, dwEnumCount,
+-            dwRetryInterval, dwTimeOut, pvUserContext, pAsyncHandle, dwFlags);
+-
+-    if(!This->msghandler)
+-        return DPNERR_UNINITIALIZED;
+-
+-    if((dwFlags & DPNENUMHOSTS_SYNC) && pAsyncHandle)
+-        return DPNERR_INVALIDPARAM;
+-
+-    if(dwUserEnumDataSize > This->spcaps.dwMaxEnumPayloadSize)
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct sockaddr_in target;
++    HRESULT result, hr;
++    int yes = 1, len = sizeof(s->local);
++    SOCKET sock;
++
++    if (!peer->msghandler) return DPNERR_UNINITIALIZED;
++    if (!pApplicationDesc || (dwUserEnumDataSize && !pUserEnumData) ||
++        ((dwFlags & DPNENUMHOSTS_SYNC) && pAsyncHandle)) return DPNERR_INVALIDPARAM;
++    if (dwUserEnumDataSize > peer->spcaps.dwMaxEnumPayloadSize || dwUserEnumDataSize > LAN_DATA)
+         return DPNERR_ENUMQUERYTOOLARGE;
+-
+-    return (dwFlags & DPNENUMHOSTS_SYNC) ? DPN_OK : DPNSUCCESS_PENDING;
++    if (FAILED(hr = dpnet_get_address(pAddrHost, &target, TRUE))) return hr;
++    if (!target.sin_port) target.sin_port = htons(LAN_PORT);
++    if (!target.sin_addr.s_addr) target.sin_addr.s_addr = INADDR_BROADCAST;
++    if ((sock = lan_bind(SOCK_DGRAM, 0)) == INVALID_SOCKET) return DPNERR_ADDRESSING;
++    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (char *)&yes, sizeof(yes));
++
++    EnterCriticalSection(&s->lock);
++    if (FAILED(hr = lan_start(peer)) ||
++        FAILED(hr = lan_begin(s, &s->enumeration, pvUserContext, pAsyncHandle, dwFlags, &result)))
++    {
++        LeaveCriticalSection(&s->lock);
++        closesocket(sock);
++        return hr;
++    }
++    s->target = target;
++    s->query = sock;
++    if (!s->self && !s->connection.handle)
++    {
++        getsockname(sock, (struct sockaddr *)&s->local, &len);
++        lan_local_address(sock, &s->local);
++    }
++    memset(&s->request, 0, sizeof(s->request));
++    s->request.magic = LAN_MAGIC;
++    s->request.type = LAN_QUERY;
++    s->request.desc.app = pApplicationDesc->guidApplication;
++    s->request.desc.instance = pApplicationDesc->guidInstance;
++    s->request.size = dwUserEnumDataSize;
++    if (dwUserEnumDataSize) memcpy(s->request.data, pUserEnumData, dwUserEnumDataSize);
++    s->remaining = dwEnumCount ? dwEnumCount : peer->spcaps.dwDefaultEnumCount;
++    s->interval = dwRetryInterval ? dwRetryInterval : peer->spcaps.dwDefaultEnumRetryInterval;
++    s->timeout = dwTimeOut ? dwTimeOut : peer->spcaps.dwDefaultEnumTimeout;
++    s->next_query = GetTickCount();
++    TRACE("Searching port %u for %s.\n", ntohs(target.sin_port), debugstr_guid(&s->request.desc.app));
++    return lan_wait(s, &s->enumeration, &result);
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_DestroyPeer(IDirectPlay8Peer *iface, const DPNID dpnidClient,
+         const void * const pvDestroyData, const DWORD dwDestroyDataSize, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%lx,%lx): stub\n", iface, dpnidClient, pvDestroyData, dwDestroyDataSize, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HRESULT hr = DPNERR_INVALIDPLAYER;
++    unsigned int i;
++
++    if (dwDestroyDataSize > LAN_MAX_MESSAGE || (dwDestroyDataSize && !pvDestroyData))
++        return DPNERR_INVALIDPARAM;
++    EnterCriticalSection(&s->lock);
++    if (s->self != HOST_ID) hr = DPNERR_NOTHOST;
++    else if (dpnidClient && dpnidClient != HOST_ID)
++    {
++        for (i = 0; i < LAN_PLAYERS; i++)
++        {
++            struct lan_link *link = &s->links[i];
++            if (link->id != dpnidClient || link->rejecting) continue;
++            lan_queue(link, LAN_END, HOST_ID, dpnidClient, DPNERR_HOSTTERMINATEDSESSION,
++                      pvDestroyData, dwDestroyDataSize);
++            link->rejecting = TRUE;
++            hr = DPN_OK;
++            break;
++        }
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_ReturnBuffer(IDirectPlay8Peer *iface, const DPNHANDLE hBufferHandle,
+         const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%lx): stub\n", iface, hBufferHandle, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_buffer *buffer;
++    HRESULT hr = DPNERR_INVALIDHANDLE;
++    EnterCriticalSection(&s->lock);
++    LIST_FOR_EACH_ENTRY(buffer, &s->buffers, struct lan_buffer, entry)
++    {
++        if (buffer->handle != hBufferHandle) continue;
++        list_remove(&buffer->entry);
++        free(buffer);
++        hr = DPN_OK;
++        break;
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetPlayerContext(IDirectPlay8Peer *iface, const DPNID dpnid,
+         void ** const ppvPlayerContext, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%lx): stub\n", iface, dpnid, ppvPlayerContext, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_player *player;
++    if (!ppvPlayerContext) return E_POINTER;
++    EnterCriticalSection(&s->lock);
++    player = dpnid ? lan_find(s, dpnid) : NULL;
++    if (player) *ppvPlayerContext = player->context;
++    LeaveCriticalSection(&s->lock);
++    return player ? DPN_OK : DPNERR_INVALIDPLAYER;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetGroupContext(IDirectPlay8Peer *iface, const DPNID dpnid,
+@@ -589,9 +1825,16 @@
+ static HRESULT WINAPI IDirectPlay8PeerImpl_GetConnectionInfo(IDirectPlay8Peer *iface, const DPNID dpnid,
+         DPN_CONNECTION_INFO * const pdpConnectionInfo, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%lx,%p,%lx): stub\n", iface, dpnid, pdpConnectionInfo, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    struct lan_player *player;
++    if (!pdpConnectionInfo || pdpConnectionInfo->dwSize != sizeof(*pdpConnectionInfo))
++        return DPNERR_INVALIDPARAM;
++    EnterCriticalSection(&s->lock);
++    player = dpnid ? lan_find(s, dpnid) : NULL;
++    if (player) *pdpConnectionInfo = player->stats;
++    LeaveCriticalSection(&s->lock);
++    return player ? DPN_OK : DPNERR_INVALIDPLAYER;
+ }
+ 
+ static HRESULT WINAPI IDirectPlay8PeerImpl_RegisterLobby(IDirectPlay8Peer *iface, const DPNHANDLE dpnHandle,
+@@ -605,9 +1848,21 @@
+ static HRESULT WINAPI IDirectPlay8PeerImpl_TerminateSession(IDirectPlay8Peer *iface, void * const pvTerminateData,
+         const DWORD dwTerminateDataSize, const DWORD dwFlags)
+ {
+-    FIXME("(%p)->(%p,%lx,%lx): stub\n", iface, pvTerminateData, dwTerminateDataSize, dwFlags);
+-
+-    return DPNERR_GENERIC;
++    IDirectPlay8PeerImpl *peer = impl_from_IDirectPlay8Peer(iface);
++    struct lan_session *s = &peer->lan;
++    HRESULT hr = DPNERR_NOTHOST;
++
++    if (dwTerminateDataSize > LAN_MAX_MESSAGE || (dwTerminateDataSize && !pvTerminateData))
++        return DPNERR_INVALIDPARAM;
++    EnterCriticalSection(&s->lock);
++    if (s->self == HOST_ID)
++    {
++        lan_broadcast(s, LAN_END, HOST_ID, 0, DPNERR_HOSTTERMINATEDSESSION, pvTerminateData, dwTerminateDataSize);
++        s->stopping = TRUE;
++        hr = DPN_OK;
++    }
++    LeaveCriticalSection(&s->lock);
++    return hr;
+ }
+ 
+ static const IDirectPlay8PeerVtbl DirectPlay8Peer_Vtbl =
+@@ -682,6 +1937,10 @@
+ 
+     Client->IDirectPlay8Peer_iface.lpVtbl = &DirectPlay8Peer_Vtbl;
+     Client->ref = 1;
++    InitializeCriticalSection(&Client->lan.lock);
++    list_init(&Client->lan.buffers);
++    Client->lan.listener = Client->lan.discovery = Client->lan.query = INVALID_SOCKET;
++    for (unsigned int i = 0; i < LAN_PLAYERS; i++) Client->lan.links[i].socket = INVALID_SOCKET;
+     Client->usercontext = NULL;
+     Client->msghandler = NULL;
+     Client->flags = 0;

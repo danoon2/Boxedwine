@@ -436,6 +436,12 @@ Filesystem 36 includes this fix; published v35 archives remain unchanged.
 The same release includes the shared DirectPlay startup fixes described in
 [`probes/dpnet-startup.md`](probes/dpnet-startup.md).
 
+New Wine 11.0 builds also apply
+[`wine11_dpnet_lan.patch`](patches/wine11_dpnet_lan.patch) after the startup
+fixes. This enables DirectPlay 8 peer sessions between patched Boxedwine
+instances on a trusted IPv4 LAN. See the
+[LAN probe](probes/dpnet-lan.md) for compatibility limits and test steps.
+
 New Wine 11.0 builds apply
 [`wine11_dsound_sse_resampler.patch`](patches/wine11_dsound_sse_resampler.patch)
 to both the main and web variants. This backports 32 upstream DirectSound

@@ -672,6 +672,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_dpnet_lan.patch",
+      "reason": "Support DirectPlay 8 peer hosting, discovery and LAN play between Boxedwine instances"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_desktop_close_timer.patch",
       "reason": "Preserve the unused-desktop close timer when explorer starts its own threads, allowing startup cancellation to finish without leaving Wine services running"
     },
