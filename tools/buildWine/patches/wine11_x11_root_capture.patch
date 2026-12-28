@@ -1,0 +1,46 @@
+winex11: Allow foreground capture after X focus reverts to the root.
+
+Halo Trial can dismiss its startup dialogs and acquire an exclusive
+DirectInput mouse while X focus is still on the root window. The foreground
+game then receives only bounded absolute input. In unmanaged mode, allow
+the foreground window thread to start clipping in this case. Recheck the
+foreground process on the helper and retain the existing X focus check.
+A different focused X window still requires the normal Wine context lookup.
+
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -1480,6 +1480,13 @@
+     {
+         XGetInputFocus( data->display, &focus, &revert );
+         if (focus != params->focus) return 0;
++        if (!managed_mode && focus == root_window)
++        {
++            DWORD pid;
++
++            /* The foreground process can change while the helper starts. */
++            if (!NtUserGetWindowThread( NtUserGetForegroundWindow(), &pid ) || pid != GetCurrentProcessId()) return 0;
++        }
+     }
+     if (!params->clip) ungrab_clipping_window();
+     else
+@@ -1513,11 +1520,16 @@
+     }
+     if (params.clip)
+     {
+-        /* The window context is on the caller's X connection. Recheck the
+-         * same focus on the input connection before taking the grab. */
+-        if (!is_current_process_focused()) return TRUE;
+-        params.rect = *clip;
++        /* Closing an unmanaged startup dialog can revert X focus to the
++         * root while the foreground game keeps Win32 focus. In that case
++         * only the foreground window's own thread may request a grab. */
+         XGetInputFocus( x11drv_thread_data()->display, &focus, &revert );
++        if (!managed_mode && focus == root_window)
++        {
++            if (NtUserGetWindowThread( NtUserGetForegroundWindow(), NULL ) != GetCurrentThreadId()) return TRUE;
++        }
++        else if (!is_current_process_focused()) return TRUE;
++        params.rect = *clip;
+         params.focus = focus;
+     }
+     if (KeUserDispatchCallback( &params.dispatch, sizeof(params), &ret, &size )) return FALSE;
