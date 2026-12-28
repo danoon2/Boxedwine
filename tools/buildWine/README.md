@@ -416,6 +416,14 @@ capture cannot start and its button-release wait can still hang. The
 under native Wine/Xvfb without forcing it from the runner. This patch is selected
 for future full and web builds; it is not included in published filesystem v46.
 
+For new builds, [the MapNotify patch](patches/wine11_x11_map_focus.patch)
+replaces filesystem 71's mouse capture exception. Halo Trial activates its
+main window before X11 can focus it. When the window becomes viewable, Wine
+retries if that window still has Win32 focus and is in the foreground.
+The existing child control path and cursor capture checks stay in place.
+Run the [focus probe](probes/x11-initial-focus.md) both with and without
+`--before-map` when testing changes to activation.
+
 Wine 11 includes
 [`wine11_wined3d_msaa_upload.patch`](patches/wine11_wined3d_msaa_upload.patch).
 It supports CPU image uploads to multisampled OpenGL textures through a temporary
