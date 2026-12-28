@@ -264,6 +264,20 @@ static void boxedwineInstallEmscriptenInputHandlers() {
         event.preventDefault();
         event.stopImmediatePropagation();
     }, true);
+#else
+    // SDL receives keyboard events on a worker, too late to cancel scrolling.
+    // Cancel only the focused canvas's default action and let SDL handle input.
+    canvas.addEventListener('keydown', function(event) {
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        switch (event.code) {
+            case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight':
+            case 'Space': case 'PageUp': case 'PageDown': case 'Home': case 'End':
+                event.preventDefault();
+                break;
+        }
+    });
 #endif
 
     window.addEventListener('mousemove', function(event) {

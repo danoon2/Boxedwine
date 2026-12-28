@@ -1,31 +1,49 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {inputHandlers} from './browserInputTestHelpers.mjs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-// Run the single-threaded DOM handlers against a recording WASM boundary.
-const source = readFileSync(process.argv[2] || new URL('../../platform/sdl/knativeinputSDL.cpp', import.meta.url), 'utf8');
-const start = source.indexOf('    var capturingMouse =');
-const end = source.indexOf('    })());', start);
-assert(start >= 0 && end > start);
-const code = source.slice(start, end).replace(/^#.*$/gm, '');
-
-function keyboard() {
+function keyboard(threaded = false) {
     const keys = [];
     const canvas = new EventTarget();
     const window = new EventTarget();
     const document = new EventTarget();
-    vm.runInNewContext(code, {canvas, window, document,
+    vm.runInNewContext(inputHandlers(threaded), {canvas, window, document,
         _boxedwineEmscriptenKey: (scan, key, down) => keys.push(down ? scan : -scan)
     });
-    function send(type, code, fields = {}) {
+    function send(type, code, fields = {}, target = window) {
         const event = new Event(type, {cancelable: true});
         Object.assign(event, {code}, fields);
-        window.dispatchEvent(event);
+        target.dispatchEvent(event);
         return event.defaultPrevented;
     }
-    return {keys, send};
+    return {keys, send, canvas};
 }
+
+test('MT: canvas navigation keys prevent scrolling and still reach SDL listeners', () => {
+    const {keys, send, canvas} = keyboard(true);
+    const received = [];
+    for (const type of ['keydown', 'keyup']) {
+        canvas.addEventListener(type, event => received.push([type, event.code]));
+    }
+    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'PageUp', 'PageDown', 'Home', 'End']) {
+        assert.equal(send('keydown', code, {}, canvas), true, code);
+        assert.equal(send('keydown', code, {repeat: true}, canvas), true, code);
+        assert.equal(send('keyup', code, {}, canvas), false, code);
+        assert.deepEqual(received.splice(0), [['keydown', code], ['keydown', code], ['keyup', code]]);
+    }
+    assert.deepEqual(keys, []); // No duplicate delivery via the single-threaded route.
+});
+
+test('MT: preserve page scrolling outside the canvas and browser shortcuts', () => {
+    const {send, canvas} = keyboard(true);
+    assert.equal(send('keydown', 'ArrowDown'), false);
+    assert.equal(send('keydown', 'Space'), false);
+    assert.equal(send('keydown', 'KeyA', {}, canvas), false);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+        assert.equal(send('keydown', 'ArrowLeft', {[modifier]: true}, canvas), false);
+    }
+});
 
 for (const [first, second, firstScan, secondScan] of [
     ['ArrowLeft', 'ArrowUp', 80, 82],
