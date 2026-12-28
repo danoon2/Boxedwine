@@ -15,13 +15,13 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 71 fixes the turning limit in Halo Trial. When a startup dialog
-leaves X11 focus on the root window in unmanaged mode, the foreground
-window thread can still capture relative mouse input. Rebuild `winex11.so`
-for both variants.
+Revision 72 restores X11 focus when an active game window becomes visible.
+Halo Trial keeps continuous mouse turning after the startup dialog closes.
+Rebuild `winex11.so` for both variants.
+
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/71/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v71-release`.
+numbered archives at `/v2/72/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v72-release`.
 
 Revision 70 fixes music volume control in Rise of Nations and adds
 [DirectSound host mixing](#directsound-host-mixing-and-directmusic-volume).
@@ -416,7 +416,7 @@ capture cannot start and its button-release wait can still hang. The
 under native Wine/Xvfb without forcing it from the runner. This patch is selected
 for future full and web builds; it is not included in published filesystem v46.
 
-For new builds, [the MapNotify patch](patches/wine11_x11_map_focus.patch)
+In revision 72, [the MapNotify patch](patches/wine11_x11_map_focus.patch)
 replaces filesystem 71's mouse capture exception. Halo Trial activates its
 main window before X11 can focus it. When the window becomes viewable, Wine
 retries if that window still has Win32 focus and is in the foreground.

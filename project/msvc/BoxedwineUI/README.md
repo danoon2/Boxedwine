@@ -80,10 +80,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 71 at
-`/v2/71/`. Archives and validation records are in `tmp/filesystem-v71-release`.
-Revision 71 restores continuous mouse turning in Halo Trial after the
-startup dialog closes.
+The shared native UI catalog on master pins Wine 11.0 filesystem 72 at
+`/v2/72/`. Archives and validation records are in `tmp/filesystem-v72-release`.
+Revision 72 restores X11 focus to Halo Trial after the startup dialog closes,
+keeping continuous mouse turning with Wine's normal capture checks.
 It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
 intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support

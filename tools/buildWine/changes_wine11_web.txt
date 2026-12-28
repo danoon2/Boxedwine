@@ -1,3 +1,5 @@
+v72 Dec 27, 2026 Restore X11 focus when a game window appears after a startup dialog. Halo Trial keeps full mouse turning with Wine's normal capture checks in place.
+
 v71 Dec 27, 2026 Fix the 90-degree turning limit in Halo Trial. Wine now captures relative mouse movement when a startup dialog closes and leaves X11 focus on the desktop.
 
 v70 Dec 27, 2026 Move DirectSound sample conversion, resampling and mixing into WebAssembly on compatible Boxedwine engines. Fix music volume control in Rise of Nations.
