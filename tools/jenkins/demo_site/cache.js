@@ -24,9 +24,9 @@ function installDemoCache(config, report) {
     }
   }
 
-  async function validZip(blob, entry) {
-    if (blob.size !== entry.bytes) return false;
-    const prefix = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  function validZip(buffer, entry) {
+    if (buffer.byteLength !== entry.bytes || buffer.byteLength < 4) return false;
+    const prefix = new Uint8Array(buffer, 0, 4);
     return prefix[0] === 80 && prefix[1] === 75 && prefix[2] === 3 && prefix[3] === 4;
   }
 
@@ -45,10 +45,10 @@ function installDemoCache(config, report) {
     try {
       const hit = await cache.match(entry.key);
       if (hit?.status !== 200) return null;
-      const blob = await hit.blob();
-      if (await validZip(blob, entry)) {
-        report(entry, 'Cached', blob.size);
-        return new Response(blob);
+      const buffer = await hit.arrayBuffer();
+      if (validZip(buffer, entry)) {
+        report(entry, 'Cached', buffer.byteLength);
+        return new Response(buffer);
       }
     } catch {
       // A successful download can replace an unreadable entry.
@@ -86,17 +86,18 @@ function installDemoCache(config, report) {
         }
       })));
     }
-    // Use one disk-backed Blob rather than teeing an entire game into memory.
-    const blob = await body.blob();
-    if (await validZip(blob, entry)) {
+    // Chrome can abort a large blob() read when temporary disk space is low,
+    // before the optional cache write. Read the bytes the shell needs directly.
+    const buffer = await body.arrayBuffer();
+    if (validZip(buffer, entry)) {
       if (entry.sha256 && window.crypto?.subtle) {
-        const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+        const hash = await crypto.subtle.digest('SHA-256', buffer);
         const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
         if (sha256 !== entry.sha256) throw new Error('Wrong filesystem revision for ' + entry.name);
       }
       if (cache) {
         try {
-          await cache.put(entry.key, new Response(blob));
+          await cache.put(entry.key, new Response(buffer));
         } catch {
           // Quota exhaustion must not prevent this launch or repeat the download.
         }
@@ -106,8 +107,8 @@ function installDemoCache(config, report) {
     }
     // An old build may still link to a shared demo that has since been replaced.
     // Let the shell open it, but never store it under the old size.
-    report(entry, 'Ready', blob.size);
-    return new Response(blob);
+    report(entry, 'Ready', buffer.byteLength);
+    return new Response(buffer);
   }
 
   window.fetch = async (input, options) => {

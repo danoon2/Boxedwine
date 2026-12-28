@@ -9,7 +9,7 @@ const script = readFileSync(new URL('./demo_site/cache.js', import.meta.url), 'u
 const zip = value => Buffer.from('PK\x03\x04' + value);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function browser() {
+function browser(ResponseType = Response) {
   const data = new Map(), calls = [], events = [], locks = new Map();
   const cache = {
     match: async key => data.get(key)?.clone(),
@@ -39,7 +39,7 @@ function browser() {
     };
     const install = runInNewContext(script + '\ninstallDemoCache', {
       window, location, navigator, crypto: webcrypto, performance, URL, URLSearchParams,
-      Response, Request, Headers, TransformStream,
+      Response: ResponseType, Request, Headers, TransformStream,
     });
     install({
       roots: {'system.zip': {version, base: rootBase, sha256: sha(root), bytes: root.length}},
@@ -114,6 +114,26 @@ test('disabled storage, locks and quota failures leave downloads usable', async 
   assert.equal(await (await launch().system()).text(), zip('a').toString());
   assert.equal(calls.length, 2);
   assert.equal(data.size, 0);
+});
+
+test('large ZIPs load and replay when Chrome cannot spool a Blob to disk', async () => {
+  class NoBlobResponse extends Response {
+    async blob() { throw new TypeError('Failed to fetch'); }
+  }
+  const {launch, calls, cache, data} = browser(NoBlobResponse);
+  cache.match = async key => {
+    const hit = data.get(key);
+    if (hit) return new NoBlobResponse(hit.clone().body);
+  };
+  const app = Buffer.alloc(11 * 1024 * 1024);
+  zip('halo').copy(app);
+  app[app.length - 1] = 42;
+  for (let i = 0; i < 2; i++) {
+    const player = launch({app});
+    assert.deepEqual(Buffer.from(await (await player.game()).arrayBuffer()), app);
+    assert.deepEqual(Buffer.from(await (await player.system()).arrayBuffer()), zip('a'));
+  }
+  assert.deepEqual(calls, ['game.zip', 'system.zip']);
 });
 
 test('replace a damaged cache entry on the next launch', async () => {
