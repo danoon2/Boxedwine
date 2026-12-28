@@ -80,10 +80,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 70 at
-`/v2/70/`. Archives and validation records are in `tmp/filesystem-v70-release`.
-Revision 70 fixes the music volume slider in Rise of Nations and enables
-DirectSound mixing in compatible Boxedwine engines.
+The shared native UI catalog on master pins Wine 11.0 filesystem 71 at
+`/v2/71/`. Archives and validation records are in `tmp/filesystem-v71-release`.
+Revision 71 restores continuous mouse turning in Halo Trial after the
+startup dialog closes.
 It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
 intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support

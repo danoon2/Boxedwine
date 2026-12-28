@@ -15,12 +15,16 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 71 fixes the turning limit in Halo Trial. When a startup dialog
+leaves X11 focus on the root window in unmanaged mode, the foreground
+window thread can still capture relative mouse input. Rebuild `winex11.so`
+for both variants.
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/71/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v71-release`.
+
 Revision 70 fixes music volume control in Rise of Nations and adds
 [DirectSound host mixing](#directsound-host-mixing-and-directmusic-volume).
-Rebuild dmime, dmusic, dswave and dsound for both variants.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/70/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v70-release`.
 
 Revision 69 restores music and sound effects in Rise of Nations. The
 [DirectMusic fix](#directmusic-adpcm-playback) decodes Microsoft ADPCM
