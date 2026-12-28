@@ -940,7 +940,7 @@ def render_demo_cards(demos, url_builder, runners):
     cards = []
     order = ("st-jit", "mt-jit", "st", "mt")
     choices = sorted(runners, key=lambda r: order.index(r["mode"]))
-    for demo in sorted(demos, key=lambda demo: demo["title"].casefold()):
+    for demo in sorted(demos, key=lambda item: demo_presentation(item)["title"].casefold()):
         image_url = demo.get("imageUrl") or f"images/{quote(demo['stem'], safe='')}.png"
         if demo.get("imageVersion"):
             image_url += "?v=" + demo["imageVersion"]

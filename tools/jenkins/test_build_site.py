@@ -530,6 +530,36 @@ class DemoWindowsVersionTests(unittest.TestCase):
 
 
 class PublishedAssetUrlTests(unittest.TestCase):
+    def test_halo_launch_and_gallery_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
+            create_zip(source / "halo.zip", {"halo.exe": b""})
+            for name in ("web-halflife-v56-r3.zip", "javasolitaire.zip", "mw3.zip",
+                         "mechcommander2-demo-overlay.zip"):
+                create_zip(source / name, {"game.exe": b""})
+            demos = build_site.discover_demos(source)
+            runners = [{"mode": mode, "label": label} for mode, label, _ in build_site.DEMO_RUNNER_SPECS]
+            cards = build_site.render_demo_cards(
+                demos, lambda demo, mode: build_site.build_demo_launch_url(mode, demo), runners)
+            self.assertEqual(re.findall(r"<h2>(.*?)</h2>", cards),
+                             ["Half-Life: Uplink", "Halo", "Java Solitaire",
+                              "MechCommander 2", "MechWarrior 3"])
+            halo, = [demo for demo in demos if demo["zip"] == "halo.zip"]
+            self.assertEqual(cards.count("app=halo.zip"), len(runners))
+            for mode, *_ in build_site.DEMO_RUNNER_SPECS:
+                for link in (build_site.demo_launch_url("branch", "1", mode, halo),
+                             build_site.build_demo_launch_url(mode, halo)):
+                    query = parse_qs(urlsplit(link).query)
+                    self.assertEqual([build_site.DEFAULT_DEMO_ROOT_ZIP], query["root"])
+                    self.assertEqual(["true"], query["auto"])
+                    self.assertEqual(["halo.zip"], query["app"])
+                    self.assertEqual(["halo.exe"], query["p"])
+                    self.assertEqual(["-novideo -vidmode 640,480,60"], query["args"])
+                    self.assertEqual(["640x480"], query["resolution"])
+                    self.assertEqual(["gl"], query["registry"])
+                    self.assertEqual(["nomono"], query["wine-override"])
+
     def example_demo_queries(self, game, *, archive=None, launcher=None):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)

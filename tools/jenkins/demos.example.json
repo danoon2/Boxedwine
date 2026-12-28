@@ -663,6 +663,23 @@
       },
       "description": "Play a standalone Half-Life mission as Gordon Freeman."
     },
+    "halo.zip": {
+      "year": 2003,
+      "genre": "Action",
+      "type": "Games",
+      "title": "Halo Trial (2003 D3D 9)",
+      "exe": "halo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "args": "-novideo -vidmode 640,480,60",
+        "resolution": "640x480",
+        "registry": "gl",
+        "wine-override": "nomono",
+        "auto": "true"
+      },
+      "description": "Play The Silent Cartographer. Select Capture mouse to turn freely and press Esc to release the pointer."
+    },
     "web-motorhead-v56-r2.zip": {
       "year": 1998,
       "genre": "Racing",

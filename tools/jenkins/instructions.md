@@ -1701,6 +1701,14 @@ and layout are saved in the page URL. Older manifests inherit missing
 `type` (Games, Apps or Benchmarks), `genre`, `year` and optional `displayTitle`
 from `demos.example.json`. The active manifest still controls launch settings.
 
+Halo Trial uses the installed trial files at the top level of `halo.zip`
+and the gameplay thumbnail `images/halo.png`. Launch `halo.exe` with
+`-novideo -vidmode 640,480,60` on a 640×480 desktop. Keep `registry=gl`
+and `wine-override=nomono`. Filesystem 71 restores relative mouse capture
+after the startup warning closes. In the player, select **Capture mouse**
+and check that you can turn all the way around in The Silent Cartographer.
+Press Esc to release the pointer.
+
 Each mode's `boxedwine.html` opens the Family PC player. It forwards the
 original query to a same-origin frame, keeping the runner beside its Wasm,
 workers and local ZIP files. The frame's filename contains the SHA-256 of the
