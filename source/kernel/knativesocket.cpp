@@ -990,6 +990,11 @@ U32 KNativeSocketObject::getPollEvents(U32 events) {
         return 0;
     }
     updateConnectStatus();
+    // A pending connect can fail between this check and the separate select
+    // in isWriteReady(). Defer readiness until we have captured SO_ERROR.
+    if (this->connectPending) {
+        return 0;
+    }
     if (this->connectFailed) {
         // Winsock puts a failed nonblocking connect in exceptfds, not writefds.
         // Linux reports POLLERR/POLLHUP and requested read/write readiness. Wine
