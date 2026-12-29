@@ -254,8 +254,8 @@ void runWindowsAutomation(String target) {
         try {
             powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
             bat '''
-                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                tar -xf automation104.zip
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                tar -xf automation105.zip
             '''
             dir('automation') {
                 prepareNativeAutomationFilesystem()
@@ -940,9 +940,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -984,9 +984,9 @@ pipeline {
                         }
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation104.zip http://192.168.48.93/automation/automation104.zip --output automation104.zip
+                                curl -z automation105.zip http://192.168.48.93/automation/automation105.zip --output automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -1025,9 +1025,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -1080,8 +1080,8 @@ pipeline {
                         script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                            tar -xf automation104.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1119,8 +1119,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                            tar -xf automation104.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

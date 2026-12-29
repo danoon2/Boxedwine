@@ -160,16 +160,21 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation104.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation104.zip` from `/automation` on that
+The current app archive is `automation105.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation105.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. On master, native and browser
 automation use the checkout's filesystem 73 pin at
 `https://boxedwine.org/v2/73/TinyCore15Wine11.0.zip`. Revision 73 adds
 DirectPlay 8 LAN sessions between matching Boxedwine peers. Browser
 networking requires a configured gateway.
-The standalone automation104 bundle retains the release branch's revision 67
-pin. Artifacts and validation for revision 73 are in `tmp/filesystem-v73-release`.
+The standalone automation105 bundle also pins revision 73.
+Artifacts and validation for revision 73 are in `tmp/filesystem-v73-release`.
+
+Automation105 uses the existing x86 NVIDIA reference for 3DMark2001's second
+image-quality scene on native Metal, Adreno and Asahi. All three ARM64
+renderers match it after the x87 rounding correction. The other scenes,
+WebGL recordings and pixel comparison rules are unchanged.
 
 Automation104 extends only Tropico's wait for `completed.png` to 600 seconds.
 The MT interpreter on the Linux M1 can spend more than five minutes copying

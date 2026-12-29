@@ -28,7 +28,7 @@ app directory names and rejects missing, duplicate or unknown names. It applies
 within one runner invocation. Jenkins uses it only for 3DMark06 on Linux
 ARM64 to limit peak memory use. The same attempt limit and diagnostics apply.
 
-The current bundle, `automation104.zip`, contains 57 native app recordings plus the
+The current bundle, `automation105.zip`, contains 57 native app recordings plus the
 separate native Cinebench benchmark. Browser automation covers 51 apps. Alice,
 Alone in the Dark and Cities in Motion use native OpenGL and are native-only;
 MechCommander2 also remains native-only because of its browser cinematic
@@ -148,6 +148,17 @@ thresholds. Use the automation103 runner and the capture record for these images
 
 ```text
 python tools/automation/BoxedWineRunner/fix_linux_arm.py automation103.zip automation104.zip --runner BoxedWineRunner.jar --qualification capture.json
+```
+
+Automation105 pins filesystem 73 for standalone runs. After the ARM64 x87
+rounding correction, 3DMark2001's second image-quality scene matches the
+existing x86 NVIDIA reference on Metal, Adreno and Asahi. The new recordings
+use a copy of that reference named `quality2-x87.png`. The original images,
+crop rectangles, input and comparison thresholds are unchanged. Reuse the
+automation104 runner and supply the comparison and playback results as JSON.
+
+```text
+python tools/automation/BoxedWineRunner/fix_arm_x87.py automation104.zip automation105.zip --runner BoxedWineRunner.jar --qualification capture.json
 ```
 
 ## Native graphics recordings
