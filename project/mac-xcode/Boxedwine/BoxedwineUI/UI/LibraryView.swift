@@ -650,6 +650,8 @@ struct AddAppView: View {
 
 struct AppSettingsView: View {
     @ObservedObject var store: LibraryStore
+    @State private var wineChange: AppWineChange = .keep
+    private var wineUpdate: CatalogWine? { app.wineUpdate(in: store.wineVersions) }
     @State var app: LibraryApp
     @State private var showProgramChooser = false
     @State private var argumentText = ""
@@ -681,6 +683,7 @@ struct AppSettingsView: View {
         return updated
     }
     private var canSave: Bool {
+        (wineChange != .update || store.canSelectWine(wineUpdate?.id)) &&
         !importingIcon && store.canModify(app) && !app.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && boxedwineProblem == nil
     }
     private var hasSettingsChanges: Bool { settingsToSave != store.apps.first { $0.id == app.id } }
@@ -767,6 +770,24 @@ struct AppSettingsView: View {
     private var advanced: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(store.wineDescription(for: app)).font(.caption).foregroundStyle(.secondary)
+            if wineUpdate != nil || app.previousWinePackage != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    Picker("Windows support", selection: $wineChange) {
+                        Text("Keep current filesystem").tag(AppWineChange.keep)
+                        if let update = wineUpdate {
+                            Text("Update to filesystem \(update.filesystemVersion)").tag(AppWineChange.update)
+                        }
+                        if let previous = app.previousWinePackage {
+                            Text("Roll back to filesystem \(previous.filesystemVersion)").tag(AppWineChange.rollback)
+                        }
+                    }
+                    if wineChange == .update, let update = wineUpdate {
+                        Text(store.wineDownloadStatus(update).message(for: update)).font(.caption)
+                    }
+                    Text("Save to switch this app only. Updates keep one previous filesystem. Rolling back leaves your game files and saves as they are.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     AppIcon(app: app, repository: store.repository, demoImage: store.defaultIconURL(for: app))
@@ -854,12 +875,12 @@ struct AppSettingsView: View {
                 Button(hasSettingsChanges ? "Save and Back Up…" : "Back Up App…") {
                     if let updated = settingsToSave { store.saveAndBackUp(updated) }
                 }
-                .disabled(!canSave || !store.hasRuntime(app))
+                .disabled(!canSave || !store.hasRuntime(app) || wineChange != .keep)
                 .help("Save these settings, then back up this app’s Windows files, settings, and Wine package.")
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if let updated = settingsToSave { store.save(updated) }
+                    if let updated = settingsToSave { store.save(updated, wineChange: wineChange) }
                 }.keyboardShortcut(.defaultAction).disabled(!canSave)
             }
         }.padding(24).frame(width: 660, height: openingHeight)

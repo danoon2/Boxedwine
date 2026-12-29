@@ -9,7 +9,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk
 from .cdrom import validate_images
 from .dialogs import button, choose_file, combo, group, program_picker, row, text_dialog
 from .files import no_links
-from .library import DRIVE_C, WINDOWS, RENDERERS, built_in, preference
+from .library import DRIVE_C, WINDOWS, RENDERERS, built_in, preference, wine_update
 from .runtime import (OPTIONS_HELP, lines, mouse_sensitivity, with_mouse_sensitivity,
                       transfer_mouse_sensitivity)
 
@@ -192,7 +192,28 @@ class AppSettingsDialog(Adw.Dialog):
 
         wine = saved.get('savedWineVersion') or (owner.library.default_wine() or {}).get('wineVersion') or 'not configured'
         summary = 'Wine ' + wine + ' · ' + ('saved for this app' if saved.get('savedWineVersion') else 'library default')
-        group(self.advanced, '').add(label(summary, True))
+        support = group(self.advanced, 'Windows support')
+        self.support_action = lambda: 'keep'
+        if saved.get('winePackage'):
+            summary += ' · Filesystem ' + saved['winePackage']['filesystemVersion']
+            try:
+                self.wine_release = wine_update(saved, owner.resources.wines())
+            except (OSError, ValueError, KeyError, TypeError):
+                # A missing catalog must not prevent offline rollback or ordinary edits.
+                self.wine_release = None
+                summary += ' · Update list unavailable'
+            choices = {'keep': 'Keep current filesystem'}
+            if self.wine_release:
+                ref = self.wine_release['reference']
+                size = '' if owner.library.package_path(ref).is_file() else f" ({ref['bytes'] / 1024**2:.0f} MB download)"
+                choices['update'] = f"Update to filesystem {ref['filesystemVersion']}{size}"
+            if previous := saved.get('previousWinePackage'):
+                choices['rollback'] = 'Roll back to filesystem ' + previous['filesystemVersion']
+            if len(choices) > 1:
+                self.support_row, self.support_action = combo(support, 'Filesystem', choices, 'keep')
+                support.set_description('Save to switch this app only. Updates keep one previous filesystem. '
+                                        'Rolling back leaves your game files and saves as they are.')
+        support.add(label(summary, True))
         icon_group = group(self.advanced, '')
         self.icon_row = row(icon_group, 'App icon')
         self.icon = owner.icon(saved, 40); self.icon_row.add_prefix(self.icon)
@@ -303,5 +324,17 @@ class AppSettingsDialog(Adw.Dialog):
                 saved.get('wineConfigurationCustom', {}).pop(field, None)
         if not saved.get('wineConfigurationCustom'):
             saved.pop('wineConfigurationCustom', None)
-        self.owner.library.validate_app(saved); self.owner.library.update(saved)
+        self.owner.library.validate_app(saved)
+        action = self.support_action()
+        if action != 'keep':
+            update = self.wine_release if action == 'update' else None
+            title = 'Updating Windows support' if update else 'Rolling back Windows support'
+            def apply(*_):
+                if self.owner.can_modify(saved):
+                    self.owner.perform(title, lambda work: self.owner.library.change_wine(saved, update, work),
+                                       lambda _: self.owner.toast('App settings saved'))
+            self.connect('closed', apply)
+            self.close()
+            return
+        self.owner.library.update(saved)
         self.close(); self.owner.refresh(); self.owner.toast('App settings saved')

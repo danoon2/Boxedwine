@@ -345,7 +345,9 @@ internal static class Dialogs
         list.MouseDoubleClick += (_, _) => Choose();
         form.ShowDialog(); return result;
     }
-    public static LibraryApp? Edit(Window owner, LibraryRepository repository, LibraryApp original, System.Runtime.InteropServices.Architecture architecture, Func<LibraryApp, ImageSource?> resolveIcon)
+    public sealed record AppEdit(LibraryApp App, CatalogWine? Update, bool RollBack);
+
+    public static AppEdit? Edit(Window owner, LibraryRepository repository, LibraryApp original, CatalogWine? update, System.Runtime.InteropServices.Architecture architecture, Func<LibraryApp, ImageSource?> resolveIcon)
     {
         var app = DataFormat.Clone(original); var form = new FormWindow(owner, "App settings", null, 620);
         var iconEditor = new AppIconEditor(form, app, resolveIcon);
@@ -387,7 +389,11 @@ internal static class Dialogs
         var discs = new CdromImagesEditor(form, app.CdromImages ?? []);
         form.Body.Children.Add(discs);
         var advanced = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
-        advanced.Children.Add(FormWindow.Paragraph("Wine " + (app.SavedWineVersion ?? repository.DefaultWine?.WineVersion ?? "not configured") + " · " + (app.SavedWineVersion != null ? "saved for this app" : "library default")));
+        var summary = app.WinePackage is { } current
+            ? $"Wine {current.WineVersion} · Filesystem {current.FilesystemVersion} · saved for this app"
+            : "Wine " + (app.SavedWineVersion ?? repository.DefaultWine?.WineVersion ?? "not configured") +
+                (app.SavedWineVersion != null ? " · saved for this app" : " · library default");
+        advanced.Children.Add(FormWindow.Paragraph(summary));
         form.UseTabs(("General", form.Body), ("Advanced", advanced));
         TextBlock? Field(string label, FrameworkElement control, string? description = null, string? hint = null, Button? action = null)
         {
@@ -405,6 +411,21 @@ internal static class Dialogs
             AutomationProperties.SetHelpText(control, string.Join(" ", new[] { hint, description }.Where(s => s != null)));
             if (description == null) return null;
             var help = FormWindow.Paragraph(description); help.Margin = new Thickness(0, 6, 0, 0); field.Children.Add(help); return help;
+        }
+        var options = new Dictionary<string, string> { ["keep"] = "Keep current filesystem" };
+        if (update != null)
+        {
+            string size = System.IO.File.Exists(repository.PackagePath(update.Reference)) ? "" : $" ({update.Bytes / 1048576.0:0} MB download)";
+            options["update"] = $"Update to filesystem {update.FilesystemVersion}{size}";
+        }
+        if (app.PreviousWinePackage is { } previous)
+            options["rollback"] = $"Roll back to filesystem {previous.FilesystemVersion}";
+        ComboBox? support = null;
+        if (options.Count > 1)
+        {
+            support = FormWindow.Choices(options, "keep");
+            AutomationProperties.SetName(support, "Windows support");
+            Field("Windows support", support, "Save to switch this app only. Updates keep one previous filesystem. Rolling back leaves your game files and saves as they are.");
         }
         Field("App icon", iconEditor);
         var renderer = FormWindow.Choices(new() { ["wineDefault"] = "Use Wine's default", ["openGL"] = "OpenGL", ["gdi"] = "GDI (compatibility)" }, app.PreferredRenderer);
@@ -476,7 +497,7 @@ internal static class Dialogs
         var args = FormWindow.Text(string.Join("\n", app.Arguments), true);
         Field("App arguments", args, "Spaces are preserved; omit surrounding quotes.", "One argument per line");
         AutomationProperties.SetName(args, "App arguments — one argument per line");
-        LibraryApp? result = null;
+        AppEdit? result = null;
         void Save()
         {
             TransferMouseSensitivity();
@@ -487,7 +508,9 @@ internal static class Dialogs
             app.CdromImages = discs.Images.Count == 0 ? null : discs.Images;
             var overrides = LaunchArguments.Overrides(LaunchArguments.Lines(bw.Text));
             app.BoxedwineArguments = LaunchArguments.WithMouseSensitivity(overrides, (int)Math.Round(mouse.Value));
-            repository.ValidateApp(app); result = app; form.DialogResult = true;
+            repository.ValidateApp(app);
+            result = new(app, support?.SelectedValue is "update" ? update : null, support?.SelectedValue is "rollback");
+            form.DialogResult = true;
         }
         form.Cancel(); form.Button("Save", Save, true);
         WindowSizing.FitHeightOnOpen(form);

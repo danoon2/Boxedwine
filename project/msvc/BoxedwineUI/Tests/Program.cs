@@ -57,11 +57,11 @@ sealed partial class TestSuite
         DemoSettings = new() { WindowsVersion = "winxp", Gdi = true }
     };
     private static void Put(ZipArchive archive, string name, byte[] bytes) { var entry = archive.CreateEntry(name, CompressionLevel.NoCompression); using var output = entry.Open(); output.Write(bytes); }
-    private string WineFixture(string name, Action<ZipArchive>? extra = null)
+    private string WineFixture(string name, Action<ZipArchive>? extra = null, string revision = "14")
     {
         string path = Path.Combine(work, name);
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
-        Put(archive, "wineVersion.txt", Encoding.UTF8.GetBytes("11.0\n")); Put(archive, "version.txt", Encoding.UTF8.GetBytes("14\n"));
+        Put(archive, "wineVersion.txt", Encoding.UTF8.GetBytes("11.0\n")); Put(archive, "version.txt", Encoding.UTF8.GetBytes(revision + "\n"));
         Put(archive, "bin/wine.link", Encoding.UTF8.GetBytes("../opt/wine/bin/wine"));
         byte[] elf = new byte[64]; new byte[] {127,69,76,70,1,1,1}.CopyTo(elf, 0); elf[16] = 2; elf[18] = 3; Put(archive, "opt/wine/bin/wine", elf);
         Put(archive, "opt/wine/lib/wine/ntdll.dll", [1]); Put(archive, "opt/wine/lib/wine/kernel32.dll", [1]); extra?.Invoke(archive); return path;
@@ -213,7 +213,7 @@ sealed partial class TestSuite
             await Throws(() => { using var second = new LibraryRepository(repository.DirectoryPath); return Task.CompletedTask; }, "concurrent writer");
             var app = repository.AddBuiltIn("notepad", wine); repository.Remove(app.Id); Check(repository.Load().Apps.Count == 0); Check(Directory.Exists(repository.Root(app)));
             repository.Restore(app.Id); Check(repository.Load().Apps.Single().Id == app.Id); repository.Delete(app.Id); Check(!Directory.Exists(repository.AppDirectory(app))); Check(repository.Load().RemovedApps.Count == 0);
-            await Throws(() => { repository.Save(new LibraryDocument { Version = 15 }); return Task.CompletedTask; }, "newer format");
+            await Throws(() => { repository.Save(new LibraryDocument { Version = 16 }); return Task.CompletedTask; }, "newer format");
         });
         await Test("Portable import, companion files and cancellation rollback", async () =>
         {
@@ -277,6 +277,37 @@ sealed partial class TestSuite
             Check(app.Id != restored.Id && restored.WinePackage == app.WinePackage); Check(File.ReadAllText(Path.Combine(repository.Root(restored), "save.dat")) == "Important save");
             Check(LaunchArguments.MouseSensitivity(restored.BoxedwineArguments!) == 75, "Backup lost mouse sensitivity");
             File.WriteAllText(Path.Combine(backup, "Application/root/save.dat"), "Changed"); await Throws(() => Backups.Restore(repository, backup, default, null), "changed backup"); Check(repository.Load().Apps.Count == 2);
+        });
+        await Test("App filesystem updates and offline rollback preserve saves and survive cleanup", async () =>
+        {
+            using var repository = Repository("wine-update");
+            var old = await Packages.Import(repository, fixture, default, null);
+            var app = repository.AddBuiltIn("notepad", old);
+            string save = Path.Combine(repository.Root(app), "progress.dat");
+            File.WriteAllText(save, "progress");
+            var next = await Packages.Import(repository, WineFixture("new.zip", revision: "15"), default, null);
+            var release = new CatalogWine("Wine", next.WineVersion, "https://boxedwine.org/test.zip", next.Bytes, next.Sha256, next.FilesystemVersion);
+            Check(Packages.UpdateFor(old, [release]) == release && Packages.UpdateFor(next, [release]) == null);
+            Check(Packages.UpdateFor(old, [release with { WineVersion = "12.0" }]) == null);
+            var updated = await repository.ChangeWine(app, release, default);
+            Check(updated.Id == app.Id && updated.WinePackage == next && updated.PreviousWinePackage == old);
+            Check(repository.Load().Version == 15 && repository.DefaultWine == null);
+            await Throws(() => repository.ChangeWine(app, release, default), "stale settings");
+            repository.Remove(app.Id); repository.PruneWine(); repository.Restore(app.Id);
+            Check(File.Exists(repository.PackagePath(old)));
+            var trial = await repository.Trial(updated, "Trial", next, default, null);
+            Check(trial.PreviousWinePackage == null);
+            var backup = Path.Combine(work, "update.boxedwinebackup");
+            await Backups.Export(repository, updated, backup, default, null);
+            var restored = await Backups.Restore(repository, backup, default, null);
+            Check(restored.WinePackage == next && restored.PreviousWinePackage == null);
+            File.WriteAllText(repository.PackagePath(old), "broken");
+            await Throws(() => repository.ChangeWine(updated, null, default), "damaged rollback package");
+            Check(repository.Load().Apps.Single(a => a.Id == app.Id).WinePackage == next);
+            File.Copy(fixture, repository.PackagePath(old), true);
+            var reverted = await repository.ChangeWine(updated, null, default);
+            Check(reverted.WinePackage == old && reverted.PreviousWinePackage == null);
+            Check(File.ReadAllText(save) == "progress" && repository.WinePath(reverted) == repository.PackagePath(old));
         });
         await Test("Wine trial preserves source and shared package collection", async () =>
         {

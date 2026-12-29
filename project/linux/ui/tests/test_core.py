@@ -17,7 +17,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from boxedwine.files import Work, Cancelled, atomic_json, beneath, copy_tree, digest, extract_zip, inventory
-from boxedwine.library import Library, DRIVE_C, new_app
+from boxedwine.library import Library, DRIVE_C, new_app, wine_update
 from boxedwine.packages import Resources, WineChecks, import_wine, validate_wine, download, trusted_url, ensure_current_wine
 from boxedwine.runtime import (OPTIONS_HELP, Session, WindowMarker, build_arguments, configuration_script, read_configuration,
                               run_configuration, validate_overrides, apply_configuration, WINE_TOOLS, refresh_configuration, read_graphics_settings)
@@ -25,10 +25,10 @@ from boxedwine.demos import load_catalog, configure_cnc, install as install_demo
 from boxedwine.icons import Reader
 
 
-def wine_fixture(path):
+def wine_fixture(path, revision='14'):
     elf = bytearray(64); elf[:7] = b'\x7fELF\x01\x01\x01'; elf[16] = 3; elf[18] = 3
     with zipfile.ZipFile(path, 'w') as archive:
-        for name, data in {'wineVersion.txt': '11.0', 'version.txt': '14', 'bin/wine.link': '../opt/wine/bin/wine',
+        for name, data in {'wineVersion.txt': '11.0', 'version.txt': revision, 'bin/wine.link': '../opt/wine/bin/wine',
                            'opt/wine/bin/wine': elf, 'opt/wine/lib/ntdll.dll': b'MZ', 'opt/wine/lib/kernel32.dll': b'MZ',
                            DRIVE_C + '/windows/system32/glide2x.dll': b'MZ', DRIVE_C + '/ddraw/ddraw.ini': '[ddraw]\nrenderer=auto\n'}.items():
             archive.writestr(name, data)
@@ -625,6 +625,49 @@ class CoreTests(unittest.TestCase):
             if not session.done.is_set():
                 session.force_stop()
                 session.done.wait()
+
+    def test_update_and_rollback_app_filesystem(self):
+        app = self.portable()
+        app.update(arguments=['hello'], boxedwineArguments=['-nosound'])
+        self.library.update(app)
+        saved = inventory(self.library.path(app))
+        new = self.directory / 'new.zip'
+        wine_fixture(new, '15')
+        target = import_wine(self.library, new, Work())
+        release = dict(reference=target, url='https://boxedwine.org/test.zip')
+        self.assertEqual(wine_update(app, [release]), release)
+        self.assertIsNone(wine_update(app, [dict(reference=dict(target, wineVersion='12.0'))]))
+        cancelled = Work()
+        cancelled.cancel.set()
+        with self.assertRaises(Cancelled):
+            self.library.change_wine(app, release, cancelled)
+        self.assertEqual(self.library.load()['apps'], [app])
+        updated = self.library.change_wine(app, release, Work())
+        self.assertEqual(self.library.load()['version'], 15)
+        self.assertEqual(updated, dict(app, winePackage=target, previousWinePackage=self.wine))
+        self.assertEqual(self.library.default_wine(), self.wine)
+        self.assertIsNone(wine_update(updated, [release]))
+        with self.assertRaises(ValueError):
+            self.library.change_wine(app, release, Work())
+        self.library.set_default_wine(target)
+        self.library.remove(updated)
+        self.library.prune_wine()
+        self.library.restore(updated)
+        old = self.library.package_path(self.wine)
+        self.assertTrue(old.exists())
+        backup = self.directory / 'game.boxedwinebackup'
+        self.library.backup(updated, backup, Work())
+        restored = self.library.restore_backup(backup, Work())
+        self.assertEqual(restored['winePackage'], target)
+        self.assertNotIn('previousWinePackage', restored)
+        old.write_bytes(b'damaged')
+        with self.assertRaises((ValueError, zipfile.BadZipFile)):
+            self.library.change_wine(updated, None, Work())
+        self.assertIn(updated, self.library.load()['apps'])
+        old.write_bytes(self.wine_source.read_bytes())
+        self.assertEqual(self.library.change_wine(updated, None, Work()), app)
+        self.assertEqual(inventory(self.library.path(app)), saved)
+        self.assertEqual(self.library.default_wine(), target)
 
     def test_pruning_keeps_removed_and_default_wine(self):
         app = self.portable(); self.library.remove(app)

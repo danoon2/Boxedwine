@@ -241,7 +241,8 @@ implemented only by the Linux UI.
 ## Data and process behavior
 
 - Library JSON uses Mac-compatible field names, UUIDs, base64 PNGs, and Swift's
-  2001 date epoch; versions 1–13 are accepted and writes use version 13.
+  2001 date epoch. Versions 1–15 are accepted. Writes use version 13, version
+  14 for installer Windows versions or version 15 for [filesystem rollback](../../../docs/Filesystem.md#update-an-installed-apps-filesystem).
 - Apps have private `Applications/<UUID>/root` trees. Identical Wine ZIPs share
   `WinePackages/<sha256>.zip`. Removed apps and unfinished copies retain their Wine.
 - The backup format matches the Mac format through version 8. Restoring creates a

@@ -365,7 +365,7 @@ final class LibraryStore: ObservableObject {
     func isLaunching(_ app: LibraryApp) -> Bool { launching.contains(app.id) }
     func wineDescription(for app: LibraryApp) -> String {
         let windows = app.preferredWindowsVersion == .wineDefault ? "" : " - \(app.preferredWindowsVersion.title)"
-        if let reference = app.winePackage { return "Wine \(reference.wineVersion)\(windows) · pinned for this app" }
+        if let reference = app.winePackage { return "Wine \(reference.wineVersion)\(windows) · Filesystem \(reference.filesystemVersion) · pinned for this app" }
         if let version = app.savedWineVersion { return "Wine \(version)\(windows) · saved with this app" }
         if let support = runtimeSupport, runtimeAvailable { return "Wine \(support.package.info.wineVersion)\(windows) · library default" }
         return runtimeChecking ? "Checking library default…" : "Library default unavailable"
@@ -384,7 +384,7 @@ final class LibraryStore: ObservableObject {
         var urls = [runtimeSupport?.package, includedDemoRuntime, importedWinePackage].compactMap { $0 }
             .filter { wine.matches($0) && $0.isCurrent }.map(\.url)
         if let repository {
-            let reference = WinePackageReference(sha256: wine.sha256, bytes: wine.bytes, wineVersion: wine.wineVersion, filesystemVersion: wine.filesystemVersion)
+            let reference = wine.packageReference
             if let shared = try? repository.sharedWineURL(reference), !urls.contains(shared) { urls.insert(shared, at: 0) }
             for app in apps + removedApps.map(\.app) where app.savedWineVersion == wine.wineVersion {
                 if let url = try? repository.savedRuntimeURL(for: app), !urls.contains(url) { urls.append(url) }
@@ -1364,11 +1364,36 @@ final class LibraryStore: ObservableObject {
     }
 
     func save(_ app: LibraryApp) {
-        _ = saveChanges(app)
+        save(app, wineChange: .keep)
+    }
+
+    func save(_ app: LibraryApp, wineChange: AppWineChange) {
+        guard canModify(app) else { return }
+        guard wineChange != .keep else { _ = saveChanges(app); return }
+        guard let repository, let original = apps.first(where: { $0.id == app.id }),
+              original.winePackage == app.winePackage, original.previousWinePackage == app.previousWinePackage else { return }
+        let update = wineChange == .update ? app.wineUpdate(in: wineVersions) : nil
+        guard wineChange == .rollback || update != nil else { return }
+        let candidates = update.map(catalogWineCandidates) ?? []
+        let allowDownload = update.map { wineDownloadStatus($0) == .required } ?? false
+        let control = beginImport(name: app.name, runtime: true)
+        editingApp = nil
+        Task {
+            defer { finishImport() }
+            do {
+                let updated = try await repository.changingWine(for: app, update: update, candidates: candidates,
+                                                                 allowDownload: allowDownload, control: control)
+                guard apps.contains(original), !isRunning(original) else { throw SharedWineError.busy }
+                try control.beginFinishing()
+                _ = saveChanges(updated)
+            } catch is CancellationError {
+                // No pin or settings are saved until both packages pass verification.
+            } catch { errorMessage = error.localizedDescription }
+        }
     }
 
     func saveAndBackUp(_ app: LibraryApp) {
-        guard hasRuntime(app), let saved = saveChanges(app) else { return }
+        guard canModify(app), hasRuntime(app), let saved = saveChanges(app) else { return }
         backupAfterSettingsSheet = saved
     }
 
@@ -1409,8 +1434,8 @@ final class LibraryStore: ObservableObject {
         presentNextProgramChoice()
     }
 
+    // Callers check canModify before they start the settings operation.
     private func saveChanges(_ app: LibraryApp) -> LibraryApp? {
-        guard canModify(app) else { return nil }
         do {
             guard !app.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             guard let original = apps.first(where: { $0.id == app.id }) else { return nil }

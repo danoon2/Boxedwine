@@ -180,6 +180,23 @@ def main():
                 assert window.library.load()['apps'][0]['cdromImages'] == owned['cdromImages']
                 assert not errors
                 print('PASS settings:', scheme.value_nick, flush=True)
+            wine_fixture(root / 'upgrade.zip', '15')
+            target = import_wine(window.library, root / 'upgrade.zip', Work())
+            release = dict(reference=target, url='https://boxedwine.org/test.zip')
+            for action, expected in [('update', target), ('rollback', wine)]:
+                with patch.object(window.resources, 'wines', return_value=[release],
+                                  side_effect=FileNotFoundError() if action == 'rollback' else None):
+                    dialog = dialogs.app_settings(window, window.library.load()['apps'][0]); yield from delay()
+                    dialog.set_visible_page_name('Advanced')
+                    assert dialog.support_action() == 'keep'
+                    dialog.support_row.set_selected(1)
+                    assert dialog.support_action() == action
+                    dialog.save_button.emit('clicked'); yield from delay()
+                    while window.busy:
+                        yield from delay()
+                    assert window.library.load()['apps'][0]['winePackage'] == expected, errors
+            assert not errors
+            print('PASS filesystem update and offline rollback', flush=True)
             state['done'] = True
 
         sequence = steps(); started = time.monotonic()

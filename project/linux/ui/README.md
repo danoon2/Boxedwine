@@ -322,6 +322,8 @@ frames before closing, and finishes closing before the launch callback runs.
   **Browse disc** opens Explorer directly. Use Ctrl+Shift+F12 to switch discs.
   Images stay in place. Keep CUE tracks beside the sheet or in a subfolder.
   Backups save the paths, so keep the original media available.
+- In **App Settings → Advanced → Windows support**, [update or roll back
+  the filesystem](../../../docs/Filesystem.md#update-an-installed-apps-filesystem) for one app.
 - Choose an installed program after setup; run another program in the same
   Windows environment, including an external EXE/MSI after folder-access consent.
   Run Another Program includes Wine Configuration, Registry Editor, Command

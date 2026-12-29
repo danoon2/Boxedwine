@@ -50,6 +50,9 @@ internal static partial class Program
             {
                 double height = dialog.ActualHeight;
                 SelectSettingsTab(dialog, "Advanced");
+                var support = Descendants<ComboBox>(dialog).Single(c => AutomationProperties.GetName(c) == "Windows support");
+                if (support.SelectedValue is not "keep" || support.Items.Count != 2) throw new Exception("Expected an optional filesystem update.");
+                support.SelectedValue = "update";
                 var choice = OpenGL(dialog);
                 foreach (var (driver, keyword) in new[] { ("native", "graphics card"), ("llvmpipe", "CPU"), ("d3d12", "Direct3D 12"), ("zink", "Vulkan") })
                 {
@@ -68,7 +71,8 @@ internal static partial class Program
                 if (!repository.Load().Apps[0].CustomIconPNG!.SequenceEqual(customIcon)) throw new Exception("Previewing an icon change saved it before confirmation.");
             });
             var unchanged = repository.Load().Apps[0];
-            if (unchanged.WindowsOpenGL != "default" || !unchanged.CustomIconPNG!.SequenceEqual(customIcon)) throw new Exception("Cancel changed advanced settings.");
+            if (unchanged.WinePackage?.FilesystemVersion != "21" || unchanged.PreviousWinePackage != null ||
+                unchanged.WindowsOpenGL != "default" || !unchanged.CustomIconPNG!.SequenceEqual(customIcon)) throw new Exception("Cancel changed advanced settings.");
             Check("arguments", dialog =>
             {
                 SelectSettingsTab(dialog, "Advanced");
