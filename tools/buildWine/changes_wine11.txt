@@ -1,3 +1,5 @@
+v74 Dec 29, 2026 Fix DirectPlay 8 LAN discovery from macOS. Use revision 74 on both computers so the Mac can find a Rise of Nations game hosted on Windows.
+
 v73 Dec 28, 2026 Host and join Rise of Nations games on a trusted IPv4 LAN with matching Boxedwine peers. This DirectPlay 8 transport is incompatible with Microsoft DirectPlay.
 
 v72 Dec 27, 2026 Restore X11 focus when a game window appears after a startup dialog. Halo Trial keeps full mouse turning with Wine's normal capture checks in place.

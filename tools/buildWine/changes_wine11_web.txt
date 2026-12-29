@@ -1,3 +1,5 @@
+v74 Dec 29, 2026 Reduce DirectPlay 8 discovery broadcast size to fit a standard LAN packet. Browser networking still requires a configured gateway.
+
 v73 Dec 28, 2026 Include the Boxedwine DirectPlay 8 LAN transport. Browser networking requires a configured gateway.
 
 v72 Dec 27, 2026 Restore X11 focus when a game window appears after a startup dialog. Halo Trial keeps full mouse turning with Wine's normal capture checks in place.

@@ -15,13 +15,13 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 73 adds [DirectPlay 8 LAN sessions](probes/dpnet-lan.md) for Rise
-of Nations between matching Boxedwine peers. Rebuild `dpnet.dll.so` for
+Revision 74 fixes [DirectPlay 8 LAN discovery](probes/dpnet-lan.md) from
+macOS. Use revision 74 on both peers. Rebuild `dpnet.dll.so` for
 both variants. The browser requires a configured network gateway.
 
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/73/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v73-release`.
+numbered archives at `/v2/74/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v74-release`.
 
 Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
 
