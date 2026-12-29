@@ -598,6 +598,30 @@ void runD9PrecisionControl(bool big, U16 cw, U32 expected, const char* name) {
     assertF32MemoryBits(OUT, expected, name);
 }
 
+void runD9SingleRounding(bool big, U16 cw, U32 positive, U32 negative) {
+    constexpr U32 CW_IN = MEM_BASE + 0x2b0;
+    constexpr U32 STEP = MEM_BASE + 0x2b4;
+    constexpr U32 VALUE = MEM_BASE + 0x2b8;
+    constexpr U32 OUT = MEM_BASE + 0x2bc;
+
+    begin(big);
+    fninit();
+    writeI16(CW_IN, cw);
+    writeF32Bits(STEP, 0x33c00000); // Three quarters of the spacing above 1.0f.
+    pushCode8(0xd9);
+    emitMemModRM(5, CW_IN, big); // FLDCW
+    for (U32 i = 0; i < 2; i++) {
+        writeF32(VALUE + 8 * i, i ? -1.0f : 1.0f);
+        fldF32(VALUE + 8 * i, big);
+        pushCode8(0xd8);
+        emitMemModRM(i ? 4 : 0, STEP, big); // FSUB or FADD m32fp
+        fstF32(OUT + 8 * i, true, big);
+    }
+    runTestCPU();
+    assertF32MemoryBits(OUT, positive, "x87 positive single rounding");
+    assertF32MemoryBits(OUT + 8, negative, "x87 negative single rounding");
+}
+
 void runD9StackControl(bool big, const char* name) {
     begin(big);
     fninit();
@@ -1679,6 +1703,10 @@ void runD9(bool big) {
     runD9Control(big, "fpu control d9");
     runD9PrecisionControl(big, 0x007f, 0x3e86d94a, "fpu single precision control d9");
     runD9PrecisionControl(big, 0x027f, 0x3e86d949, "fpu double precision control d9");
+    runD9SingleRounding(big, 0x007f, 0x3f800001, 0xbf800001); // nearest
+    runD9SingleRounding(big, 0x047f, 0x3f800000, 0xbf800001); // down
+    runD9SingleRounding(big, 0x087f, 0x3f800001, 0xbf800000); // up
+    runD9SingleRounding(big, 0x0c7f, 0x3f800000, 0xbf800000); // toward zero
     runD9StackControl(big, "fpu stack control d9");
     runD9FldSt0(big, "fld st0 d9");
     runFTST(big, 0.0f, FPU_EQUAL, "ftst d9");
