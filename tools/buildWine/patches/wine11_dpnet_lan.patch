@@ -289,7 +289,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
      client->components = malloc(sizeof(*client->components) * client->comp_array_size);
 --- a/dlls/dpnet/peer.c
 +++ b/dlls/dpnet/peer.c
-@@ -33,8 +33,112 @@
+@@ -33,8 +33,119 @@
  #include "wine/debug.h"
  
  #include "dpnet_private.h"
@@ -310,7 +310,8 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +#define HOST_ID 1
 +
 +enum lan_type { LAN_QUERY, LAN_REPLY, LAN_JOIN, LAN_ACCEPT, LAN_REJECT,
-+                LAN_PLAYER, LAN_REMOVE, LAN_UPDATE, LAN_SEND, LAN_DESC, LAN_END };
++                LAN_PLAYER, LAN_REMOVE, LAN_UPDATE, LAN_SEND, LAN_DESC, LAN_END,
++                LAN_BROADCAST_QUERY };
 +
 +struct lan_header
 +{
@@ -346,6 +347,11 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +    struct lan_desc desc;
 +    BYTE data[LAN_DATA];
 +};
++
++/* macOS won't fragment UDP broadcasts. Only the two GUIDs are needed from
++ * desc for a query. Put the payload directly after them (48 + at most 983
++ * bytes). Keep the original layout for directed queries and replies. */
++#define LAN_QUERY_HEADER offsetof(struct lan_discovery, desc.flags)
 +
 +struct lan_player
 +{
@@ -393,6 +399,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +    struct lan_player players[LAN_PLAYERS];
 +    struct lan_link links[LAN_PLAYERS];
 +    struct lan_discovery request;
++    DWORD request_bytes;
 +    struct lan_operation enumeration, connection;
 +    DWORD remaining, interval, timeout, next_query;
 +    DPNID self, next_id;
@@ -402,7 +409,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  
  
  typedef struct IDirectPlay8PeerImpl
-@@ -46,9 +150,7 @@
+@@ -46,9 +157,7 @@
      DWORD flags;
      void *usercontext;
  
@@ -413,7 +420,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  
      DPN_SP_CAPS spcaps;
      DPN_CAPS_EX caps;
-@@ -59,6 +161,754 @@
+@@ -59,6 +168,762 @@
      return CONTAINING_RECORD(iface, IDirectPlay8PeerImpl, IDirectPlay8Peer_iface);
  }
  
@@ -723,7 +730,14 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +
 +    n = recvfrom(host ? s->discovery : s->query, (char *)&packet, sizeof(packet), 0,
 +            (struct sockaddr *)&from, &len);
-+    if (n < (int)base || packet.magic != LAN_MAGIC || packet.size != n - base) return;
++    if (n < (int)LAN_QUERY_HEADER || packet.magic != LAN_MAGIC || packet.size > LAN_DATA) return;
++    if (host && packet.type == LAN_BROADCAST_QUERY)
++    {
++        if (n != LAN_QUERY_HEADER + packet.size) return;
++        memcpy(packet.data, (BYTE *)&packet + LAN_QUERY_HEADER, packet.size);
++        packet.type = LAN_QUERY;
++    }
++    else if (n != base + packet.size) return;
 +    if (host)
 +    {
 +        if (packet.type != LAN_QUERY || (s->desc.flags & DPNSESSION_NOENUMS) ||
@@ -1024,8 +1038,9 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +        if (s->remaining)
 +        {
 +            s->request.tick = now;
-+            sendto(s->query, (char *)&s->request, offsetof(struct lan_discovery, data) + s->request.size,
-+                    0, (struct sockaddr *)&s->target, sizeof(s->target));
++            if (sendto(s->query, (char *)&s->request, s->request_bytes, 0,
++                    (struct sockaddr *)&s->target, sizeof(s->target)) == SOCKET_ERROR)
++                WARN("Discovery query failed: %d.\n", WSAGetLastError());
 +            s->next_query = now + (--s->remaining ? s->interval : s->timeout);
 +        }
 +        else lan_complete(peer, &s->enumeration, DPN_OK, NULL, 0);
@@ -1168,7 +1183,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  /* IUnknown interface follows */
  static HRESULT WINAPI IDirectPlay8PeerImpl_QueryInterface(IDirectPlay8Peer *iface, REFIID riid,
          void **ret_iface)
-@@ -87,14 +937,21 @@
+@@ -87,14 +952,21 @@
  static ULONG WINAPI IDirectPlay8PeerImpl_Release(IDirectPlay8Peer *iface)
  {
      IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
@@ -1193,7 +1208,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  
          free(This);
      }
-@@ -109,11 +966,13 @@
+@@ -109,11 +981,13 @@
  {
      IDirectPlay8PeerImpl* This = impl_from_IDirectPlay8Peer(iface);
  
@@ -1208,7 +1223,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
      This->usercontext = pvUserContext;
      This->msghandler = pfn;
      This->flags = dwFlags;
-@@ -247,9 +1106,25 @@
+@@ -247,9 +1121,25 @@
  static HRESULT WINAPI IDirectPlay8PeerImpl_CancelAsyncOperation(IDirectPlay8Peer *iface,
          const DPNHANDLE hAsyncHandle, const DWORD dwFlags)
  {
@@ -1237,7 +1252,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_Connect(IDirectPlay8Peer *iface,
-@@ -259,26 +1134,159 @@
+@@ -259,26 +1149,159 @@
          const DWORD dwUserConnectDataSize, void * const pvPlayerContext,
          void * const pvAsyncContext, DPNHANDLE * const phAsyncHandle, const DWORD dwFlags)
  {
@@ -1406,7 +1421,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_Host(IDirectPlay8Peer *iface,
-@@ -287,25 +1295,95 @@
+@@ -287,25 +1310,95 @@
          const DPN_SECURITY_CREDENTIALS * const pdpCredentials, void * const pvPlayerContext,
          const DWORD dwFlags)
  {
@@ -1511,7 +1526,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_CreateGroup(IDirectPlay8Peer *iface,
-@@ -364,9 +1442,26 @@
+@@ -364,9 +1457,26 @@
  static HRESULT WINAPI IDirectPlay8PeerImpl_EnumPlayersAndGroups(IDirectPlay8Peer *iface,
          DPNID * const prgdpnid, DWORD * const pcdpnid, const DWORD dwFlags)
  {
@@ -1541,7 +1556,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_EnumGroupMembers(IDirectPlay8Peer *iface,
-@@ -381,75 +1476,147 @@
+@@ -381,75 +1491,147 @@
          const DPN_PLAYER_INFO * const pdpnPlayerInfo, void * const pvAsyncContext,
          DPNHANDLE * const phAsyncHandle, const DWORD dwFlags)
  {
@@ -1739,7 +1754,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
      return DPN_OK;
  }
  
-@@ -459,46 +1626,115 @@
+@@ -459,46 +1641,117 @@
          const DWORD dwUserEnumDataSize, const DWORD dwEnumCount, const DWORD dwRetryInterval,
          const DWORD dwTimeOut, void * const pvUserContext, DPNHANDLE * const pAsyncHandle, const DWORD dwFlags)
  {
@@ -1793,11 +1808,13 @@ wire protocol. Password-protected and signed sessions are unsupported.
 +    }
 +    memset(&s->request, 0, sizeof(s->request));
 +    s->request.magic = LAN_MAGIC;
-+    s->request.type = LAN_QUERY;
++    s->request.type = target.sin_addr.s_addr == INADDR_BROADCAST ? LAN_BROADCAST_QUERY : LAN_QUERY;
 +    s->request.desc.app = pApplicationDesc->guidApplication;
 +    s->request.desc.instance = pApplicationDesc->guidInstance;
 +    s->request.size = dwUserEnumDataSize;
-+    if (dwUserEnumDataSize) memcpy(s->request.data, pUserEnumData, dwUserEnumDataSize);
++    s->request_bytes = s->request.type == LAN_BROADCAST_QUERY ? LAN_QUERY_HEADER : offsetof(struct lan_discovery, data);
++    if (dwUserEnumDataSize) memcpy((BYTE *)&s->request + s->request_bytes, pUserEnumData, dwUserEnumDataSize);
++    s->request_bytes += dwUserEnumDataSize;
 +    s->remaining = dwEnumCount ? dwEnumCount : peer->spcaps.dwDefaultEnumCount;
 +    s->interval = dwRetryInterval ? dwRetryInterval : peer->spcaps.dwDefaultEnumRetryInterval;
 +    s->timeout = dwTimeOut ? dwTimeOut : peer->spcaps.dwDefaultEnumTimeout;
@@ -1879,7 +1896,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_GetGroupContext(IDirectPlay8Peer *iface, const DPNID dpnid,
-@@ -589,9 +1825,16 @@
+@@ -589,9 +1842,16 @@
  static HRESULT WINAPI IDirectPlay8PeerImpl_GetConnectionInfo(IDirectPlay8Peer *iface, const DPNID dpnid,
          DPN_CONNECTION_INFO * const pdpConnectionInfo, const DWORD dwFlags)
  {
@@ -1899,7 +1916,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static HRESULT WINAPI IDirectPlay8PeerImpl_RegisterLobby(IDirectPlay8Peer *iface, const DPNHANDLE dpnHandle,
-@@ -605,9 +1848,21 @@
+@@ -605,9 +1865,21 @@
  static HRESULT WINAPI IDirectPlay8PeerImpl_TerminateSession(IDirectPlay8Peer *iface, void * const pvTerminateData,
          const DWORD dwTerminateDataSize, const DWORD dwFlags)
  {
@@ -1924,7 +1941,7 @@ wire protocol. Password-protected and signed sessions are unsupported.
  }
  
  static const IDirectPlay8PeerVtbl DirectPlay8Peer_Vtbl =
-@@ -682,6 +1937,10 @@
+@@ -682,6 +1954,10 @@
  
      Client->IDirectPlay8Peer_iface.lpVtbl = &DirectPlay8Peer_Vtbl;
      Client->ref = 1;

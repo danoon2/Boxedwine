@@ -17,6 +17,11 @@ separate DirectPlay client/server support.
 * The host binds a TCP listener and a UDP discovery socket on the requested
   port (6073 by default, 34987 for Rise of Nations Gold). Directed and
   broadcast queries match the application and optional session GUIDs.
+* Broadcast queries carry a 48-byte header and up to 983 bytes of application
+  data. This fits the 1472-byte UDP payload limit on a Mac with a 1500-byte
+  IPv4 MTU. The original 4672-byte header prevented macOS from broadcasting.
+  Updated hosts accept both formats. A revision 73 host requires a directed
+  IP query from an updated client. Replies and TCP sessions are unchanged.
 * The host accepts or rejects joins through the application's callback,
   assigns player IDs and relays messages. All payloads use ordered TCP,
   including sends for which the caller did not request guaranteed delivery.
@@ -49,6 +54,13 @@ with [the Windows reference](dpnet-startup.windows.txt). The LAN probe
 uses two independent DirectPlay peers. It checks local player callbacks,
 session descriptions, discovery and address duplication, rejection, joining,
 unicast and broadcast, retained buffers, disconnect, rejoining and removal.
+
+For a two-machine discovery test, start `lan.exe host.txt host` on one peer.
+Once `host.txt` says `waiting for broadcast`, run
+`lan.exe guest.txt broadcast` on the other within 60 seconds. The guest
+uses the maximum enumeration payload. Check that both files end in `PASS`
+and that the guest reports the host's LAN address. Swap roles and repeat.
+Include a Mac as the searching peer to exercise the broadcast size limit.
 
 For the game check, launch two isolated Rise of Nations Gold installations.
 Select Multiplayer Game and Local Area Network or Direct Internet. Click

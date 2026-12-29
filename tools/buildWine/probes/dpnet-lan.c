@@ -25,6 +25,8 @@ static const GUID app = {0x62a5f26a, 0x9421, 0x4dbc, {0xb8,0x27,0x0b,0x7e,0x10,0
 static DWORD port = 32987;
 static WCHAR session[] = L"Test session";
 static char query[] = "hello", response[] = "found", payload[] = "packet";
+static BYTE broadcast_data[983];
+static BOOL broadcast_test;
 
 static HRESULT WINAPI on_message(void *context, DWORD id, void *data)
 {
@@ -69,13 +71,19 @@ static HRESULT WINAPI on_message(void *context, DWORD id, void *data)
     case DPN_MSGID_ENUM_HOSTS_QUERY:
     {
         DPNMSG_ENUM_HOSTS_QUERY *m = data;
-        check(m->dwReceivedDataSize == sizeof(query) && !memcmp(m->pvReceivedData, query, sizeof(query)));
+        if (broadcast_test)
+        {
+            check(m->dwReceivedDataSize == sizeof(broadcast_data));
+            check(!memcmp(m->pvReceivedData, broadcast_data, sizeof(broadcast_data)));
+        }
+        else check(m->dwReceivedDataSize == sizeof(query) && !memcmp(m->pvReceivedData, query, sizeof(query)));
         m->pvResponseData = response;
         m->dwResponseDataSize = sizeof(response);
         break;
     }
     case DPN_MSGID_RETURN_BUFFER:
         ep->returned++;
+        if (broadcast_test) SetEvent(ep->discovery);
         break;
     case DPN_MSGID_ENUM_HOSTS_RESPONSE:
     {
@@ -93,7 +101,9 @@ static HRESULT WINAPI on_message(void *context, DWORD id, void *data)
             check(IDirectPlay8Address_IsEqual(ep->found, m->pAddressSender) == DPNSUCCESS_EQUAL);
             ok(IDirectPlay8Address_QueryInterface(ep->found, &IID_IDirectPlay8AddressIP, (void **)&ip));
             ok(ip->lpVtbl->GetAddress(ip, name, &length, &found_port));
-            check(found_port == port && !wcscmp(name, L"127.0.0.1"));
+            check(found_port == port);
+            if (broadcast_test) wprintf(L"Found host %ls\n", name);
+            else check(!wcscmp(name, L"127.0.0.1"));
             ip->lpVtbl->Release(ip);
         }
         SetEvent(ep->discovery);
@@ -187,8 +197,6 @@ int main(int argc, char **argv)
     if (argc > 1 && !freopen(argv[1], "w", stdout)) return 2;
     setbuf(stdout, NULL);
     ok(CoInitialize(NULL));
-    init(&host, L"Host");
-    init(&guest, L"Guest");
     ok(CoCreateInstance(&CLSID_DirectPlay8Address, NULL, CLSCTX_INPROC_SERVER,
             &IID_IDirectPlay8Address, (void **)&address));
     ok(IDirectPlay8Address_SetSP(address, &CLSID_DP8SP_TCPIP));
@@ -196,6 +204,35 @@ int main(int argc, char **argv)
     desc.guidApplication = app;
     desc.dwMaxPlayers = 2;
     desc.pwszSessionName = session;
+    if (argc > 2)
+    {
+        unsigned int i;
+        broadcast_test = TRUE;
+        for (i = 0; i < sizeof(broadcast_data); ++i) broadcast_data[i] = (BYTE)i;
+        if (!strcmp(argv[2], "host"))
+        {
+            init(&host, L"Host");
+            ok(IDirectPlay8Peer_Host(host.peer, &desc, &address, 1, NULL, NULL, &host, 0));
+            puts("waiting for broadcast");
+            check(WaitForSingleObject(host.discovery, 60000) == WAIT_OBJECT_0);
+            finish(&host);
+        }
+        else
+        {
+            check(!strcmp(argv[2], "broadcast"));
+            init(&guest, L"Guest");
+            check(IDirectPlay8Peer_EnumHosts(guest.peer, &desc, address, NULL, broadcast_data,
+                    sizeof(broadcast_data), 5, 1000, 1000, NULL, &handle, 0) == DPNSUCCESS_PENDING);
+            check(WaitForSingleObject(guest.discovery, 6000) == WAIT_OBJECT_0);
+            finish(&guest);
+        }
+        IDirectPlay8Address_Release(address);
+        CoUninitialize();
+        puts("PASS");
+        return 0;
+    }
+    init(&host, L"Host");
+    init(&guest, L"Guest");
     ok(IDirectPlay8Peer_Host(host.peer, &desc, &address, 1, NULL, NULL, &host, 0));
     check(host.self && host.created == 1);
     check(IDirectPlay8Peer_GetApplicationDesc(host.peer, NULL, &size, 0) == DPNERR_BUFFERTOOSMALL);
