@@ -1,3 +1,5 @@
+v73 Dec 28, 2026 Host and join Rise of Nations games on a trusted IPv4 LAN with matching Boxedwine peers. This DirectPlay 8 transport is incompatible with Microsoft DirectPlay.
+
 v72 Dec 27, 2026 Restore X11 focus when a game window appears after a startup dialog. Halo Trial keeps full mouse turning with Wine's normal capture checks in place.
 
 v71 Dec 27, 2026 Fix the 90-degree turning limit in Halo Trial. Wine now captures relative mouse movement when a startup dialog closes and leaves X11 focus on the desktop.

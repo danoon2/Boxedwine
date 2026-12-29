@@ -15,13 +15,15 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 72 restores X11 focus when an active game window becomes visible.
-Halo Trial keeps continuous mouse turning after the startup dialog closes.
-Rebuild `winex11.so` for both variants.
+Revision 73 adds [DirectPlay 8 LAN sessions](probes/dpnet-lan.md) for Rise
+of Nations between matching Boxedwine peers. Rebuild `dpnet.dll.so` for
+both variants. The browser requires a configured network gateway.
 
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/72/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v72-release`.
+numbered archives at `/v2/73/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v73-release`.
+
+Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
 
 Revision 70 fixes music volume control in Rise of Nations and adds
 [DirectSound host mixing](#directsound-host-mixing-and-directmusic-volume).
