@@ -19,7 +19,7 @@
 #include "boxedwine.h"
 #include "knativeaudio.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "knativeaudiosdl.h"
 #include "knativesystem.h"
 

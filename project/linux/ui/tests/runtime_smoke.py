@@ -48,9 +48,9 @@ def main():
                     # initial startup; let the normal event loop settle.
                     time.sleep(2)
                     session.stop()
-                    if session.code not in (0, -9) or session.error or not session.stopped:
+                    if session.code != 0 or session.error or not session.stopped:
                         raise RuntimeError(program + ' did not stop cleanly: ' + str(session.error or session.code))
-                    print(program + ': window shown; ' + ('clean stop.' if session.code == 0 else 'stopped by the process-group timeout fallback.'), flush=True)
+                    print(program + ' opened and stopped cleanly.', flush=True)
                 finally:
                     if not session.done.is_set():
                         session.force_stop(); session.done.wait()

@@ -18,7 +18,7 @@
 
 #include "boxedwine.h"
 #include "x11.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 // http://www.techhelpmanual.com/57-keyboard_scan_codes.html
 

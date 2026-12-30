@@ -11,6 +11,22 @@ import publish_site_state as state_tool
 
 
 class SiteStateTests(unittest.TestCase):
+    def test_demo_revision_tracks_contents_without_extracting_payloads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'game.zip'
+
+            def revision(data, year):
+                with zipfile.ZipFile(path, 'w') as archive:
+                    archive.writestr(zipfile.ZipInfo('game.exe', (year, 1, 1, 0, 0, 0)), data)
+                with mock.patch.object(zipfile.ZipFile, 'open', side_effect=AssertionError):
+                    return state_tool.demo_archive_info(path)['archive']
+
+            first = revision(b'original', 2000)
+            self.assertEqual(first, revision(b'original', 2026))
+            replacement = revision(b'modified', 2026)
+            self.assertEqual(first['bytes'], replacement['bytes'])
+            self.assertNotEqual(first['revision'], replacement['revision'])
+
     def test_snapshot_ignores_retired_archives_without_opening_or_deleting_them(self):
         with tempfile.TemporaryDirectory() as temporary:
             site = Path(temporary)

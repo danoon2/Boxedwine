@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {inputHandlers} from './browserInputTestHelpers.mjs';
 import test from 'node:test';
 import vm from 'node:vm';
-
-const source = readFileSync(process.argv[2] || new URL('../../platform/sdl/knativeinputSDL.cpp', import.meta.url), 'utf8');
-const start = source.indexOf('    var capturingMouse =');
-const end = source.indexOf('    })());', start);
-assert(start >= 0 && end > start);
 
 function browser(threaded) {
     // Run the production handlers with only DOM geometry and the WASM boundary
     // stubbed. Test both preprocessor branches used by the browser builds.
-    const code = source.slice(start, end).replace(
-        /#if !defined\(BOXEDWINE_MULTI_THREADED\)([\s\S]*?)#endif/g,
-        (_, body) => threaded ? '' : body);
+    const code = inputHandlers(threaded);
     const windowHandlers = new Map();
     const documentHandlers = new Map();
     const events = [];

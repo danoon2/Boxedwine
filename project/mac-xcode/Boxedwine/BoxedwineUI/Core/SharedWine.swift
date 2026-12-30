@@ -17,8 +17,31 @@ struct WinePackageReference: Codable, Hashable, Sendable {
               !wineVersion.isEmpty, wineVersion.utf8.count <= 128,
               !filesystemVersion.isEmpty, filesystemVersion.utf8.count <= 128 else { throw SharedWineError.invalidReference }
     }
+    func isUpgrade(from installed: WinePackageReference) -> Bool {
+        guard wineVersion == installed.wineVersion, sha256 != installed.sha256,
+              let new = Int(filesystemVersion), let old = Int(installed.filesystemVersion) else { return false }
+        return new > old
+    }
     func matches(_ package: RuntimePackage) -> Bool {
         package.stamp.size == UInt64(bytes) && package.info.wineVersion == wineVersion && package.info.filesystemVersion == filesystemVersion
+    }
+}
+
+enum AppWineChange: Hashable, Sendable {
+    case keep, update, rollback
+}
+
+extension CatalogWine {
+    var packageReference: WinePackageReference {
+        WinePackageReference(sha256: sha256, bytes: bytes, wineVersion: wineVersion, filesystemVersion: filesystemVersion)
+    }
+}
+
+extension LibraryApp {
+    func wineUpdate(in catalog: [CatalogWine]) -> CatalogWine? {
+        guard let current = winePackage else { return nil }
+        return catalog.filter { $0.packageReference.isUpgrade(from: current) }
+            .max { (Int($0.filesystemVersion) ?? 0) < (Int($1.filesystemVersion) ?? 0) }
     }
 }
 
@@ -100,6 +123,31 @@ extension LibraryRepository {
             ?? validateWine(savedRuntimeURL(for: app), control: control)
         guard package.info.wineVersion == app.savedWineVersion else { throw SharedWineError.changed }
         return package
+    }
+
+    /// Prepare both pins before the settings save. Rollback never needs the catalog or network.
+    func changingWine(for app: LibraryApp, update: CatalogWine?, candidates: [URL],
+                      allowDownload: Bool, control: ImportControl) async throws -> LibraryApp {
+        guard let current = app.winePackage else { throw SharedWineError.invalidReference }
+        var edited = app
+        if let update {
+            guard update.packageReference.isUpgrade(from: current) else { throw SharedWineError.invalidReference }
+            _ = try validatedSharedWine(current, control: control)
+            let reference = try await CatalogWineProvider.withPackage(update, candidates: candidates, control: control,
+                                                                       allowDownload: allowDownload, validator: wineValidator) { package in
+                try self.storeWine(WineImportSelection(package: package), control: control)
+            }
+            guard reference == update.packageReference else { throw WineCatalogError.mismatch }
+            edited.winePackage = reference
+            edited.previousWinePackage = current
+        } else {
+            guard let previous = app.previousWinePackage, current.isUpgrade(from: previous) else { throw SharedWineError.invalidReference }
+            _ = try validatedSharedWine(previous, control: control)
+            edited.winePackage = previous
+            edited.previousWinePackage = nil
+        }
+        try control.checkCancellation()
+        return edited
     }
 
     /// Verify, then publish without replacing anything at an existing content identity.
@@ -261,7 +309,9 @@ extension LibraryRepository {
         try Self.wineLock.withLock {
             guard FileManager.default.fileExists(atPath: winePackagesDirectory.path) else { return 0 }
             let document = try loadDocument()
-            var retained = Set((document.apps + document.removedApps.map(\.app)).compactMap { $0.winePackage?.sha256 })
+            let apps = document.apps + document.removedApps.map(\.app)
+            var retained = Set(apps.compactMap { $0.winePackage?.sha256 })
+            retained.formUnion(apps.compactMap { $0.previousWinePackage?.sha256 })
             if let reference = try importedWineReference() { retained.insert(reference.sha256) }
             let operations = directory.appendingPathComponent("Operations")
             if FileManager.default.fileExists(atPath: operations.path) {
@@ -272,6 +322,7 @@ extension LibraryRepository {
                           let record = try? readOperation(id), record.phase == .ready else { return 0 }
                     if record.kind == .runtime && record.winePackage == nil { return 0 }
                     if let reference = record.app?.winePackage ?? record.winePackage { retained.insert(reference.sha256) }
+                    if let previous = record.app?.previousWinePackage { retained.insert(previous.sha256) }
                 }
             }
             var removed = 0

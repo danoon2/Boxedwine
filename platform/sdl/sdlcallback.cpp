@@ -17,13 +17,31 @@
  */
 
 #include "boxedwine.h"
-#ifdef BOXEDWINE_MULTI_THREADED
-
-#include <SDL.h>
+#include "knativesystem.h"
+#include "sdlEvents.h"
 #include "sdlcallback.h"
 
-extern U32 sdlCustomEvent;
-extern SDL_threadID sdlMainThreadId;
+Uint32 sdlCustomEvent;
+
+bool registerBoxedwineEvents() {
+    if (sdlCustomEvent) return true;
+    const Uint32 first = SDL_RegisterEvents(2);
+    if (!first) return false;
+    sdlCustomEvent = first;
+    return true;
+}
+
+void KNativeSystem::processMainThreadCallbacks() {
+#ifdef BOXEDWINE_MULTI_THREADED
+    if (!sdlCustomEvent) return;
+    SDL_Event event = {};
+    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, sdlCustomEvent, sdlCustomEvent) == 1) {
+        static_cast<SdlCallback*>(event.user.data1)->run();
+    }
+#endif
+}
+
+#ifdef BOXEDWINE_MULTI_THREADED
 
 static SdlCallback* freeSdlCallbacks;
 static BOXEDWINE_MUTEX freeSdlCallbacksMutex;
@@ -34,12 +52,8 @@ SdlCallback* allocSdlCallback() {
         SdlCallback* result = freeSdlCallbacks;
         freeSdlCallbacks = freeSdlCallbacks->next;
         return result;
-    } else {
-        SdlCallback* result = new SdlCallback();
-        result->sdlEvent.type = sdlCustomEvent;
-        result->sdlEvent.user.data1 = result;
-        return result;
-    }    
+    }
+    return new SdlCallback();
 }
 
 void freeSdlCallback(SdlCallback* callback) {
@@ -60,11 +74,15 @@ U32 sdlDispatch(std::function<U32()> p) {
         return p();
     }
     SdlCallback* callback = allocSdlCallback();
+    // SDL copies the event into its queue. The callback lives until completion.
+    SDL_Event event = {};
+    event.type = sdlCustomEvent;
+    event.user.data1 = callback;
     callback->pfn = p;
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_CONDITION(callback->cond);
         callback->completed = false;
-        if (SDL_PushEvent(&callback->sdlEvent) != 1) {
+        if (!SDL_PushEvent(&event)) {
             callback->pfn = nullptr;
             freeSdlCallback(callback);
             kpanic("Failed to queue SDL callback");

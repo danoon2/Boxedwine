@@ -242,7 +242,7 @@ void testX11ClearArea() {
         if (pixel(window, x, y) != expected) testFail("XClearArea child/border clipping mismatch at %u,%u", x, y);
     }
     if (pixel(child, 0, 0)) testFail("XClearArea changed child backing store");
-    XEvent event;
+    GuestXEvent event;
     U32 exposedPixels = 0, eventCount = 0;
     S32 remaining = -1;
     while (display->findAndRemoveEvent(window->id, Expose, event)) {
@@ -319,7 +319,7 @@ void testX11MapBackground() {
     };
     window->mapWindow();
     checkBackground(42);
-    XEvent event;
+    GuestXEvent event;
     if (!display->findAndRemoveEvent(window->id, MapNotify, event) ||
         !display->findAndRemoveEvent(window->id, Expose, event) ||
         display->findAndRemoveEvent(window->id, Expose, event))
@@ -556,6 +556,34 @@ void testX11MonochromeCopy() {
     check(32, 0, 0, 0, 32, 1, 1, false);
     check(32, (-2147483647 - 1), (-2147483647 - 1), 0xffffffff, 0xffffffff,
         (-2147483647 - 1), (-2147483647 - 1), false);
+
+    // Wine builds monochrome cursor masks with GXorReverse, then adds a
+    // shifted shadow with GXor. Plain copies erase all-black cursors.
+    auto src = std::make_shared<GuardedBitmap>(32, visual);
+    auto dst = std::make_shared<GuardedBitmap>(32, visual);
+    auto gc = std::make_shared<XGC>(dst);
+    // The four low bits cover (src,dst) = (1,1), (1,0), (0,1), (0,0).
+    // In this order each GX function's result is its own four-bit opcode.
+    src->getData()[0] = 0x03;
+    for (U32 op = GXclear; op <= GXset; ++op) {
+        dst->getData()[0] = 0xa5;
+        gc->values.function = op;
+        if (dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 0, 0) != Success ||
+            dst->getData()[0] != (0xa0 | op))
+            testFail("monochrome copy ignored raster operation %u", op);
+    }
+    gc->values.function = GXor;
+    gc->values.plane_mask = 0;
+    dst->getData()[0] = 0x08;
+    dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 1, 0);
+    if (dst->getData()[0] != 0x08) testFail("monochrome copy ignored plane mask");
+    gc->values.plane_mask = 1;
+    gc->hasClipRects = true;
+    XRectangle clip;
+    clip.x = 2; clip.y = 0; clip.width = 1; clip.height = 1;
+    gc->clip_rects = {clip};
+    dst->copy(testContext().thread, gc, src, 0, 0, 4, 1, 1, 0);
+    if (dst->getData()[0] != 0x0c) testFail("monochrome copy ignored destination clipping");
 }
 
 void testX11ImageReadback() {
@@ -725,7 +753,7 @@ void testX11ImageRasterOperations() {
     const U32 results[] = {0, 0x12, 0x84, 0x96, 0x48, 0x5a, 0xcc, 0xde,
         0xffffff21, 0xffffff33, 0xffffffa5, 0xffffffb7, 0xffffff69,
         0xffffff7b, 0xffffffed, 0xffffffff};
-    for (U32 bits : {1u, 8u, 16u, 32u}) {
+    for (U32 bits : {1u, 8u, 16u, 24u, 32u}) {
         auto visual = std::make_shared<Visual>(); visual->bits_per_rgb = bits;
         auto target = server->createNewPixmap(5, 3, bits, visual);
         auto gc = server->createGC(target);
@@ -748,27 +776,54 @@ void testX11ImageRasterOperations() {
         thread->memory->memcpy(TEST_HEAP_ADDRESS, source.data(), (U32)source.size());
         XImage image{};
         image.data = TEST_HEAP_ADDRESS; image.bytes_per_line = pitch; image.bits_per_pixel = bits;
-        for (U32 mask : {0xffffffffu, 0x3cu}) for (U32 op = 0; op < 16; ++op) {
-            for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(target->getData(), x, y, 0x5a);
-            gc->values.function = op; gc->values.plane_mask = mask;
-            if (target->putImage(thread, gc, &image, 1, 1, 1, 1, 3, 1) != Success)
-                testFail("%u-bit image raster operation %u rejected", bits, op);
-            U32 expected = ((0x5a & ~mask) | (results[op] & mask)) & limit;
-            for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) {
-                if (pixel(x, y) != (y == 1 && x >= 1 && x < 4 ? expected : 0x5a & limit))
-                    testFail("%u-bit image raster operation %u mask %x at %u,%u", bits, op, mask, x, y);
+        XRectangle clip; clip.x = 0; clip.y = 0; clip.width = 5; clip.height = 3;
+        for (bool clipped : {false, true}) {
+            gc->hasClipRects = clipped;
+            if (clipped) gc->clip_rects = {clip};
+            for (U32 mask : {0xffffffffu, 0x3cu}) for (U32 op = 0; op < 16; ++op) {
+                for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(target->getData(), x, y, 0x5a);
+                gc->values.function = op; gc->values.plane_mask = mask;
+                if (target->putImage(thread, gc, &image, 1, 1, 1, 1, 3, 1) != Success)
+                    testFail("%u-bit image raster operation %u rejected", bits, op);
+                U32 expected = ((0x5a & ~mask) | (results[op] & mask)) & limit;
+                for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) {
+                    if (pixel(x, y) != (y == 1 && x >= 1 && x < 4 ? expected : 0x5a & limit))
+                        testFail("%u-bit image raster operation %u mask %x clipped %d at %u,%u", bits, op, mask, clipped, x, y);
+                }
             }
         }
         // Clipping must use destination coordinates, including a negative
         // destination and a source bitmap that starts between byte boundaries.
         for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < 5; ++x) write(target->getData(), x, y, 0x5a);
         gc->values.function = GXcopy; gc->values.plane_mask = 0xffffffff;
-        XRectangle clip; clip.x = 2; clip.y = 1; clip.width = 1; clip.height = 1;
+        clip.x = 2; clip.y = 1; clip.width = 1; clip.height = 1;
         gc->hasClipRects = true; gc->clip_rects = {clip};
         if (target->putImage(thread, gc, &image, 0, 0, -1, 1, 5, 1) != Success)
             testFail("%u-bit clipped image upload rejected", bits);
         if (pixel(1, 1) != (0x5a & limit) || pixel(2, 1) != (0x96 & limit) || pixel(3, 1) != (0x5a & limit))
             testFail("%u-bit image upload ignored GC clipping", bits);
+        if (bits == 8) {
+            // Shift an exact-fit clip by one pixel to exercise both paths.
+            // The pitches differ and each source row has distinct bytes.
+            const U8 rows[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+            thread->memory->memcpy(TEST_HEAP_ADDRESS, rows, sizeof(rows));
+            image.bytes_per_line = 6;
+            clip.x = -1; clip.y = -1; clip.width = 4; clip.height = 2;
+            gc->clip_rects = {clip};
+            gc->values.clip_y_origin = 2;
+            for (S32 origin : {1, 2}) {
+                gc->values.clip_x_origin = origin;
+                memset(target->getData(), 0xcc, target->getDataSize());
+                if (target->putImage(thread, gc, &image, 1, 0, -1, 1, 5, 2) != Success)
+                    testFail("8-bit bounded row copy rejected");
+                for (U32 y = 0; y < 3; ++y) for (U32 x = 0; x < pitch; ++x) {
+                    bool visible = y >= 1 && x >= (U32)(origin - 1) && x < 4;
+                    U8 expected = visible ? rows[(y - 1) * 6 + x + 2] : 0xcc;
+                    if (target->getData()[y * pitch + x] != expected)
+                        testFail("8-bit row copy origin %d at %u,%u", origin, x, y);
+                }
+            }
+        }
         if (bits == 1) {
             // An unaligned bitmap copy must preserve neighboring bits and
             // must not round the source offset up to the next byte.
@@ -1263,7 +1318,7 @@ void testX11RelativeMouseCoordinates() {
     const CapturedMouse::HostPosition staleHost = {199, 149};
     auto lastEvent = [&]() {
         U32 count = display->lockEvents();
-        XEvent event = count ? *display->getEvent(count - 1) : XEvent{};
+        GuestXEvent event = count ? *display->getEvent(count - 1) : GuestXEvent{};
         display->unlockEvents();
         return event;
     };
@@ -1305,6 +1360,54 @@ void testX11RelativeMouseCoordinates() {
     server->ungrabPointer(0, display->displayId);
     server->destroyWindow(game->id);
     server->closeDisplay(context.thread, display);
+}
+
+void testX11CursorLifetime() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(paletteTestMutex);
+    x11_init();
+    testNewInstruction(0);
+    initPaletteTestServer();
+    auto server = XServer::getServer();
+    CPU* cpu = testContext().cpu;
+    auto memory = cpu->memory;
+    auto call = [&](U32 function, std::initializer_list<U32> args) {
+        U32 offset = 4;
+        for (U32 arg : args) {
+            memory->writed(cpu->seg[SS].address + cpu->reg[4].u32 + offset, arg);
+            offset += 4;
+        }
+        callX11(cpu, function);
+        return EAX;
+    };
+    auto root = server->getRoot();
+    auto window = server->createNewWindow(0, root, 8, 8, root->getDepth(), 0, 0, InputOutput, 0, root->getVisual());
+    auto child = server->createNewWindow(0, window, 4, 4, root->getDepth(), 0, 0, InputOutput, 0, root->getVisual());
+    U32 images = TEST_HEAP_ADDRESS, image = images + 16, pixels = image + 32;
+    XcursorImages::write(memory, images, 1, images + 12);
+    memory->writed(images + 12, image);
+    XcursorImage::write(memory, image, 2, 1, pixels);
+    memory->writed(image + 16, 1);
+    memory->writed(image + 20, 0);
+    memory->writed(pixels, 0xff123456);
+    memory->writed(pixels + 4, 0);
+    U32 id = call(X11_CURSOR_IMAGES_LOAD_CURSOR, {0, images});
+    memory->writed(pixels, 0); // The client owns and can reuse the image buffer.
+    std::weak_ptr<XCursor> selected = server->getCursor(id);
+    if (!id || call(X11_DEFINE_CURSOR, {0, window->id, id}) != Success ||
+            call(X11_FREE_CURSOR, {0, id}) != Success || server->getCursor(id))
+        testFail("XFreeCursor did not retire the selected cursor ID");
+    if (call(X11_FREE_CURSOR, {0, id}) != BadCursor || call(X11_DEFINE_CURSOR, {0, window->id, id}) != BadCursor)
+        testFail("A freed cursor ID was still usable");
+    {
+        auto inherited = child->getCursor();
+        if (!inherited || inherited != selected.lock() || inherited->x != 1 ||
+                inherited->pixels.size() != 2 || inherited->pixels[0] != 0xff123456)
+            testFail("A selected cursor lost its image or hotspot after XFreeCursor");
+    }
+    if (call(X11_DEFINE_CURSOR, {0, window->id, None}) != Success || !selected.expired())
+        testFail("Replacing the final window reference leaked a cursor");
+    server->destroyWindow(child->id);
+    server->destroyWindow(window->id);
 }
 
 void testX11PointerGrabOwnership() {

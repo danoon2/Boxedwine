@@ -28,7 +28,7 @@ DisplayData::DisplayData()
 {
 }
 
-void DisplayData::putEvent(const XEvent& event, bool inFront) {
+void DisplayData::putEvent(const GuestXEvent& event, bool inFront) {
 	{
 		BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(eventMutex);
 		if (inFront) {
@@ -52,13 +52,13 @@ void DisplayData::putEvent(const XEvent& event, bool inFront) {
 	}
 }
 
-bool DisplayData::findAndRemoveEvent(U32 window, S32 type, XEvent& event) {
+bool DisplayData::findAndRemoveEvent(U32 window, S32 type, GuestXEvent& event) {
 #ifdef BOXEDWINE_MULTI_THREADED
 	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(eventMutex);
 #endif
 	U32 count = (U32)eventQueue.size();
 	for (U32 i = 0; i < count; i++) {
-		XEvent* e = &eventQueue.at(i);
+		GuestXEvent* e = &eventQueue.at(i);
 		if (e->type == type && e->xany.window == window) {
 			event = *e;
 			removeEvent(i);
@@ -82,7 +82,7 @@ U32 DisplayData::lockEvents() {
 	return (U32)eventQueue.size();
 }
 
-XEvent* DisplayData::getEvent(U32 index) {
+GuestXEvent* DisplayData::getEvent(U32 index) {
 	if (index >= eventQueue.size()) {
 		return nullptr;
 	}

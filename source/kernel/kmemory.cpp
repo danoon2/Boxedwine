@@ -539,6 +539,10 @@ U32 MappedFileCache::retireMapping(bool& accountingCommitted) {
     return result.bytesWritten == context.preparedBytes ? 0 : (U32)-K_EIO;
 }
 
+#ifdef __TEST
+thread_local std::function<void()> KMemory::testBeforeMremapShrink;
+#endif
+
 void KMemory::shutdown() {
     KMemoryData::shutdown();
 }
@@ -632,7 +636,8 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
     bool write = (prot & K_PROT_WRITE) != 0;
     // from https://man7.org/linux/man-pages/man2/mprotect.2.html
     // On some hardware architectures(e.g., i386), PROT_WRITE implies PROT_READ.
-    bool read = (prot & K_PROT_READ) != 0 || write;
+    // mremap restores the exact permissions, including write-only after mprotect.
+    bool read = (prot & K_PROT_READ) != 0 || (write && !remap);
     bool exec = (prot & K_PROT_EXEC) != 0;
     U32 pageStart = addr >> K_PAGE_SHIFT;
     U32 pageCount = (U32)(((U64)len + K_PAGE_SIZE - 1) >> K_PAGE_SHIFT); // U64 to avoid overflow
@@ -645,7 +650,9 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
     const bool fixedReplacement = (flags & K_MAP_FIXED) && !(flags & K_MAP_FIXED_NOREPLACE);
     std::vector<MappedFilePtr> replacementRetirements;
 
-    if (0xFFFFFFFF - addr < len || len == 0) {
+    // A non-fixed hint need not fit. Only a fixed mapping has to use addr.
+    const bool fixed = (flags & (K_MAP_FIXED | K_MAP_FIXED_NOREPLACE)) != 0;
+    if (!len || (fixed && (U64)addr + len > 0x100000000ULL)) {
         return -K_EINVAL;
     }
     if ((shared && priv) || (!shared && !priv)) {
@@ -760,33 +767,34 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
         }
 
         bool reservedAddress = false;
-        if (flags & (K_MAP_FIXED | K_MAP_FIXED_NOREPLACE)) {
+        if (fixed) {
             if (addr & (K_PAGE_SIZE - 1)) {
                 klog_fmt("tried to call mmap with invalid address: %X", addr);
                 return -K_EINVAL;
             }
-            if (flags & K_MAP_FIXED_NOREPLACE) {
-                if (!remap && addr != 0 && pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
-                    return -K_ENOMEM;
+            const bool noReplace = (flags & K_MAP_FIXED_NOREPLACE) != 0;
+            if (noReplace && !remap && addr != 0 && pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
+                return -K_ENOMEM;
+            }
+            // MAP_FIXED may replace guest mappings, but reserved emulator
+            // pages (including the signal callback) lack PAGE_MAPPED.
+            for (U32 page = pageStart; page < pageStart + pageCount; ++page) {
+                const U32 existing = getPageFlags(page);
+                if (existing && noReplace) {
+                    return -K_EEXIST;
                 }
-                for (U32 page = pageStart; page < pageStart + pageCount; page++) {
-                    if (isPageMapped(page)) {
-                        return -K_EEXIST;
-                    }
+                if (existing && !(existing & PAGE_MAPPED)) {
+                    return -K_EINVAL;
                 }
             }
         } else {
-            if (pageStart + pageCount > ADDRESS_PROCESS_MMAP_START) {
-                return -K_ENOMEM;
-            }
-            if (pageStart == 0) {
-                // :TODO: this seems like a hack, there must be something wrong with how I implemented mmap
-                if (KSystem::wineMajorVersion >= 7 && (flags & K_MAP_BOXEDWINE) == 0) {
-                    pageStart = 0x10000;
-                } else {
-                    pageStart = ADDRESS_PROCESS_MMAP_START;
-                }
-            }
+            bool internal = (flags & K_MAP_BOXEDWINE) != 0;
+            // Like Linux, an address hint is only advisory. A hint that would
+            // reach the internal area, or that has no room above it, falls
+            // back to the default search instead of failing.
+            bool hinted = pageStart != 0 && pageStart + pageCount <= ADDRESS_PROCESS_MMAP_START;
+            // :TODO: this seems like a hack, there must be something wrong with how I implemented mmap
+            U32 defaultStart = (KSystem::wineMajorVersion >= 7 && !internal) ? ADDRESS_PROCESS_MMAP_LOW_START : ADDRESS_PROCESS_MMAP_START;
             bool alignForLinearMemory = data->useLinearMemoryJit() && ramPageLinearMemoryPageCount() > 1;
             U32 alignmentPhase = 0;
             if (mappedFile && ramPageUseLinearMemoryFileCacheBlock()) {
@@ -799,8 +807,28 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
                 // extent and permissions, but prefer an aligned stack top.
                 alignmentPhase = (0u - pageCount) & (ramPageLinearMemoryPageCount() - 1);
             }
-            if (!data->reserveAddress(pageStart, pageCount, &pageStart, false,
-                addr == 0 || alignForLinearMemory, PAGE_MAPPED, alignmentPhase)) {
+            auto reserveDefault = [&](bool alignNative) {
+                if (data->reserveAddress(defaultStart, pageCount, &pageStart, false,
+                    alignNative, PAGE_MAPPED, alignmentPhase)) {
+                    return true;
+                }
+                // Plain Linux and older Wine share the high area with Boxedwine.
+                // Only guest allocations may spill into the low area.
+                return !internal && defaultStart == ADDRESS_PROCESS_MMAP_START &&
+                    data->reserveAddress(ADDRESS_PROCESS_MMAP_LOW_START, pageCount, &pageStart, false,
+                        alignNative, PAGE_MAPPED, alignmentPhase);
+            };
+            bool reserved = hinted && data->reserveAddress(pageStart, pageCount, &pageStart, false,
+                alignForLinearMemory, PAGE_MAPPED, alignmentPhase);
+            if (!reserved) {
+                reserved = reserveDefault(true);
+            }
+            // Native alignment speeds up linear memory, but the guest MMU can
+            // still use a page-aligned hole in a fragmented address space.
+            if (!reserved && !internal && (alignForLinearMemory || Platform::getPageAllocationGranularity() > 1)) {
+                reserved = reserveDefault(false);
+            }
+            if (!reserved) {
                 return -K_ENOMEM;
             }
             addr = pageStart << K_PAGE_SHIFT;
@@ -845,6 +873,12 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
             }
             this->data->allocPages(thread, pageStart, pageCount, permissions, 0, 0, nullptr);
         }
+        if (flags & K_MAP_BOXEDWINE) {
+            // Internal owners keep guest addresses until they explicitly unmap.
+            for (U32 i = 0; i < pageCount; ++i) {
+                data->mmu[pageStart + i].addressBound = 1;
+            }
+        }
         mappingCommitted = true;
         return addr;
     }();
@@ -866,14 +900,7 @@ U32 KMemory::mmap(KThread* thread, U32 addr, U32 len, S32 prot, S32 flags, FD fi
         return mappingResult;
     }
 
-    for (const MappedFilePtr& mapping : replacementRetirements) {
-        U32 result = mapping->lease->retire();
-        if ((S32)result < 0) {
-            if (!mapping->lease->isRetired()) {
-                process->queuePendingMappedFileRetirement(mapping, (S32)result);
-            }
-        }
-    }
+    retireUnmappedFiles(replacementRetirements);
     return mappingResult;
 }
 
@@ -918,6 +945,35 @@ U32 KMemory::mprotect(KThread* thread, U32 address, U32 len, U32 prot) {
     return 0;
 }
 
+// Called under the memory lock. A base can have several live attachments,
+// and holes in any of them may already contain replacement mappings.
+static bool isShmAttachmentRange(KMemoryData* data, U32 startPage, U32 count) {
+    for (const auto& entry : data->attachedShm) {
+        const U32 base = entry.key >> K_PAGE_SHIFT;
+        if (base > startPage) {
+            continue;
+        }
+        const U32 offset = startPage - base;
+        for (const auto& attached : entry.value) {
+            const auto& pages = attached->shm->pages;
+            if (offset + count > pages.size()) {
+                continue;
+            }
+            U32 i = 0;
+            for (; i < count; ++i) {
+                MMU& mmu = data->mmu[startPage + i];
+                if (!mmu.addressBound || mmu.getRamPageIndex().value != pages[offset + i].value) {
+                    break;
+                }
+            }
+            if (i == count) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U32 flags) {
     if (flags > 1) {
         kpanic_fmt("mremap not implemented: flags=%X", flags);
@@ -935,80 +991,130 @@ U32 KMemory::mremap(KThread* thread, U32 oldaddress, U32 oldsize, U32 newsize, U
     U64 roundedOldSize = ((U64)oldsize + K_PAGE_MASK) & ~(U64)K_PAGE_MASK;
     U64 roundedNewSize = ((U64)newsize + K_PAGE_MASK) & ~(U64)K_PAGE_MASK;
     constexpr U64 ADDRESS_SPACE_SIZE = 0x100000000ULL;
-    if ((U64)oldaddress + roundedOldSize > ADDRESS_SPACE_SIZE ||
-        (U64)oldaddress + roundedNewSize > ADDRESS_SPACE_SIZE) {
+    const U64 oldRangeEnd = (U64)oldaddress + roundedOldSize;
+    if (oldRangeEnd > ADDRESS_SPACE_SIZE) {
         return -K_EINVAL;
     }
-    U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
-    U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
-    U32 pageFlags = getPageFlags(oldPageStart);
-
-    for (U32 i = 0; i < oldPageCount; i++) {
-        if (getPageFlags(oldPageStart + i) != pageFlags) {
+    const U32 oldPageCount = (U32)(roundedOldSize >> K_PAGE_SHIFT);
+    const U32 oldPageStart = oldaddress >> K_PAGE_SHIFT;
+    std::vector<MappedFilePtr> retirements;
+    if (roundedNewSize < roundedOldSize) {
+        process->retryPendingMappedFileRetirements();
+    }
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+        // PAGE_FUTEX records use of one page, not a mapping boundary.
+        const U32 pageFlags = getPageFlags(oldPageStart) & ~PAGE_FUTEX;
+        if (!(pageFlags & PAGE_MAPPED)) {
             return -K_EFAULT;
         }
-    }
-    if (roundedNewSize < roundedOldSize) {
-        U32 result = this->unmap((U32)((U64)oldaddress + roundedNewSize), (U32)(roundedOldSize - roundedNewSize));
+        // shmdt already handles partially unmapped segments. Other owners
+        // release the original extent and must not lose or reuse the tail.
+        const bool shrinkShm = roundedNewSize < roundedOldSize && (pageFlags & PAGE_SHARED) &&
+            data->mmu[oldPageStart].addressBound && isShmAttachmentRange(data, oldPageStart, oldPageCount);
+        for (U32 i = 0; i < oldPageCount; i++) {
+            if (!shrinkShm && roundedOldSize != roundedNewSize && data->mmu[oldPageStart + i].addressBound) {
+                return -K_ENOMEM;
+            }
+            if ((getPageFlags(oldPageStart + i) & ~PAGE_FUTEX) != pageFlags || !data->isPageAllocated(oldPageStart + i)) {
+                return -K_EFAULT;
+            }
+        }
+        if (roundedNewSize > roundedOldSize) {
+            {
+                BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->mappedFilesMutex);
+                for (const auto& entry : process->mappedFiles) {
+                    const MappedFilePtr& mapping = entry.value;
+                    if (mapping->address < oldRangeEnd && (U64)mapping->address + mapping->len > oldaddress) {
+                        // Growing a file mapping requires its cache, offset and lease.
+                        return -K_ENOMEM;
+                    }
+                }
+            }
+            const U32 prot = GET_PAGE_PERMISSIONS(pageFlags);
+            const U32 mapFlags = K_MAP_ANONYMOUS | ((pageFlags & PAGE_SHARED) ? K_MAP_SHARED : K_MAP_PRIVATE);
+            const U32 growth = (U32)(roundedNewSize - roundedOldSize);
+            // In-place growth must stay in the original allocation area.
+            // A move can search either area using the normal mmap policy.
+            const U64 growthLimit = oldPageStart < ADDRESS_PROCESS_MMAP_START ?
+                (U64)ADDRESS_PROCESS_MMAP_START << K_PAGE_SHIFT : ADDRESS_SPACE_SIZE;
+            if (oldRangeEnd + growth <= growthLimit &&
+                mmap(thread, (U32)oldRangeEnd, growth, prot, mapFlags | K_MAP_FIXED_NOREPLACE, -1, 0, true) == oldRangeEnd) {
+                return oldaddress;
+            }
+            if (!(flags & 1)) { // MREMAP_MAYMOVE
+                return -K_ENOMEM;
+            }
+
+            const U32 result = mmap(thread, 0, newsize, prot, mapFlags, -1, 0, true);
+            // Valid guest addresses can have bit 31 set. Only -4095 through -1 are errors.
+            if (result >= (U32)-4095) {
+                return result;
+            }
+            // Retain backed pages without guest reads or writes. Untouched
+            // anonymous pages can stay lazy at the new address.
+            const U32 newPageStart = result >> K_PAGE_SHIFT;
+            const U32 newPageCount = (U32)(roundedNewSize >> K_PAGE_SHIFT);
+            for (U32 i = 0; i < oldPageCount; ++i) {
+                MMU& source = data->mmu[oldPageStart + i];
+                RamPage ram = source.getRamPageIndex();
+                if (!ram.value) {
+                    continue;
+                }
+                const U32 page = newPageStart + i;
+                MMU& target = data->mmu[page];
+                target.setFlags(source.flags);
+                if (ramPageIsNative(ram)) {
+                    // mapPages can supply unguarded native backing. The host may
+                    // release it after the move. Preserve the whole mapped page,
+                    // including bytes beyond a non-page-aligned oldsize.
+                    RamPage copy;
+                    try {
+                        copy = ramPageAlloc();
+                    } catch (const std::bad_alloc&) {
+                        data->setPagesInvalid(newPageStart, newPageCount);
+                        return -K_ENOMEM;
+                    }
+                    ::memcpy(ramPageGet(copy), ramPageGet(ram), K_PAGE_SIZE);
+                    target.setPage(this, page, PageType::Ram, copy);
+                    ramPageRelease(copy);
+                } else {
+                    // Code is cached by address. Preserve copy-on-write if a
+                    // fork still shares the underlying page.
+                    PageType type = source.getPageType();
+                    if (type == PageType::Code) {
+                        type = PageType::CopyOnWrite;
+                    }
+                    target.setPage(this, page, type, ram);
+                }
+                data->onPageChanged(page);
+            }
+            // No file leases are involved. If code invalidation fails, drop
+            // the new references without allocating again.
+            U32 unmapResult = unmapLocked(oldaddress, (U32)roundedOldSize, retirements);
+            if (unmapResult) {
+                data->setPagesInvalid(newPageStart, newPageCount);
+                return unmapResult;
+            }
+            data->rebuildMovedLinearMemory(newPageStart, newPageCount);
+            return result;
+        }
+        if (roundedNewSize == roundedOldSize) {
+            return oldaddress;
+        }
+#ifdef __TEST
+        if (testBeforeMremapShrink) {
+            testBeforeMremapShrink();
+        }
+#endif
+        // A concurrent MAP_FIXED must not replace the validated tail before removal.
+        U32 result = unmapLocked((U32)((U64)oldaddress + roundedNewSize),
+            (U32)(roundedOldSize - roundedNewSize), retirements);
         if (result) {
             return result;
         }
-        return oldaddress;
-    } else if (roundedNewSize > roundedOldSize) {
-        const U64 oldRangeStart = oldaddress;
-        const U64 oldRangeEnd = oldRangeStart + roundedOldSize;
-        {
-            BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(process->mappedFilesMutex);
-            for (const auto& entry : process->mappedFiles) {
-                const MappedFilePtr& mapping = entry.value;
-                const U64 mappingStart = mapping->address;
-                const U64 mappingEnd = mappingStart + mapping->len;
-                if (mappingStart < oldRangeEnd && mappingEnd > oldRangeStart) {
-                    // Growing or moving a file-backed mapping must retain its
-                    // cache, file offset, and lease. The generic mmap paths
-                    // below cannot do that without the original descriptor,
-                    // which may already be closed.
-                    return -K_ENOMEM;
-                }
-            }
-        }
-        U32 prot = 0;
-        U32 f = 0;
-        if (pageFlags & PAGE_READ) {
-            prot |= K_PROT_READ;
-        }
-        if (pageFlags & PAGE_WRITE) {
-            prot |= K_PROT_WRITE;
-        }
-        if (pageFlags & PAGE_EXEC) {
-            prot |= K_PROT_EXEC;
-        }
-        if (pageFlags & PAGE_SHARED) {
-            f |= K_MAP_SHARED;
-        } else {
-            f |= K_MAP_PRIVATE;
-        }        
-        U32 oldEnd = (U32)((U64)oldaddress + roundedOldSize);
-        U32 growth = (U32)(roundedNewSize - roundedOldSize);
-        U32 result = this->mmap(thread, oldEnd, growth, prot, f | K_MAP_FIXED_NOREPLACE, -1, 0, true);
-        if (result == oldEnd) {
-            return oldaddress;
-        }
-        if ((flags & 1) != 0) { // MREMAP_MAYMOVE
-            result = this->mmap(thread, 0, newsize, prot, f | K_MAP_ANONYMOUS, -1, 0);
-            if ((S32)result < 0) {
-                return result;
-            }
-            this->memcpy(result, oldaddress, oldsize);
-            U32 unmapResult = this->unmap(oldaddress, (U32)roundedOldSize);
-            if (unmapResult) {
-                this->unmap(result, (U32)roundedNewSize);
-                return unmapResult;
-            }
-            return result;
-        }
-        return -K_ENOMEM;
     }
+    retireUnmappedFiles(retirements);
     return oldaddress;
 }
 
@@ -1087,7 +1193,45 @@ U32 KMemory::unmapLocked(U32 address, U32 len, std::vector<MappedFilePtr>& retir
         return -K_ENOMEM;
     }
 
-    this->data->setPagesInvalid(pageStart, pageCount, preparedCodeInvalidation);
+    if (preparedCodeInvalidation) {
+        commitPreparedCodeInvalidation();
+    }
+    // Reserved emulator pages (the signal callback) lack PAGE_MAPPED. Like any
+    // address the guest never mapped, munmap ignores them instead of failing.
+    const U32 pageEnd = pageStart + pageCount;
+    bool removedShm = false;
+    for (U32 page = pageStart; page < pageEnd;) {
+        const U32 runStart = page;
+        while (page < pageEnd && (!getPageFlags(page) || isPageMapped(page))) {
+            removedShm = removedShm || (data->mmu[page].addressBound && mapShared(page));
+            ++page;
+        }
+        if (page > runStart) {
+            this->data->setPagesInvalid(runStart, page - runStart, preparedCodeInvalidation);
+        }
+        while (page < pageEnd && getPageFlags(page) && !isPageMapped(page)) {
+            ++page;
+        }
+    }
+    if (removedShm) {
+        // Both munmap and MAP_FIXED can remove the last fragment. Retire it
+        // now so IPC_STAT sees the updated count even if shmdt is never called.
+        auto& table = data->attachedShm;
+        for (auto it = table.begin(); it != table.end();) {
+            auto current = it++;
+            const U32 base = current->key >> K_PAGE_SHIFT;
+            if (base >= pageEnd) {
+                continue;
+            }
+            std::erase_if(current->value, [&](const auto& attached) {
+                const auto& pages = attached->shm->pages;
+                return base + pages.size() > pageStart && !hasShmPages(current->key, pages);
+            });
+            if (current->value.empty()) {
+                table.erase(current);
+            }
+        }
+    }
     for (const MappedFilePtr& mapping : mappings) {
         U64 mappingStart = mapping->address;
         U64 mappingEnd = mappingStart + mapping->len;
@@ -1151,6 +1295,12 @@ U32 KMemory::unmap(U32 address, U32 len) {
     if (result) {
         return result;
     }
+    retireUnmappedFiles(retirements);
+    return 0;
+}
+
+// Lease writeback takes file locks, so callers must release the memory lock first.
+void KMemory::retireUnmappedFiles(const std::vector<MappedFilePtr>& retirements) {
     for (const MappedFilePtr& mapping : retirements) {
         U32 retireResult = mapping->lease->retire();
         if ((S32)retireResult < 0) {
@@ -1159,15 +1309,99 @@ U32 KMemory::unmap(U32 address, U32 len) {
             }
         }
     }
+}
+
+U32 KMemory::unmapShm(U32 address, const std::vector<RamPage>& pages) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+    const U32 startPage = address >> K_PAGE_SHIFT;
+    if (pages.size() > K_NUMBER_OF_PAGES - startPage) {
+        return -K_EINVAL;
+    }
+
+    // MAP_FIXED or munmap can split an attachment. Check the original backing
+    // under the same lock as the unmap, since even another System V attachment
+    // can now occupy a hole.
+    auto belongsToAttachment = [&](U32 i) {
+        MMU& mmu = data->mmu[startPage + i];
+        return mmu.addressBound && mmu.getRamPageIndex().value == pages[i].value;
+    };
+    // shmat requires a free range. Any file mapping installed later is a
+    // replacement and must keep its pages, mapping record and lease intact.
+    std::vector<std::pair<U32, U32>> ranges;
+    bool hasCode = false;
+    try {
+        for (U32 i = 0; i < pages.size();) {
+            if (!belongsToAttachment(i)) {
+                ++i;
+                continue;
+            }
+            const U32 first = i;
+            do {
+                if (data->mmu[startPage + i].getPageType() == PageType::Code) {
+                    hasCode = true;
+                }
+                ++i;
+            } while (i < pages.size() && belongsToAttachment(i));
+            ranges.emplace_back((startPage + first) << K_PAGE_SHIFT, (i - first) << K_PAGE_SHIFT);
+        }
+        // Prepare every fragment before changing any page. Code blocks may
+        // overlap multiple fragments and must be retired only once.
+        if (hasCode) {
+            prepareCodeInvalidationRanges(ranges.data(), ranges.size());
+        }
+    } catch (const std::bad_alloc&) {
+        return -K_ENOMEM;
+    } catch (const std::length_error&) {
+        return -K_ENOMEM;
+    }
+
+    if (hasCode) {
+        commitPreparedCodeInvalidation();
+    }
+    for (const auto& range : ranges) {
+        data->setPagesInvalid(range.first >> K_PAGE_SHIFT, range.second >> K_PAGE_SHIFT, hasCode);
+    }
     return 0;
+}
+
+bool KMemory::hasShmPages(U32 address, const std::vector<RamPage>& pages) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
+    const U32 startPage = address >> K_PAGE_SHIFT;
+    for (U32 i = 0; i < pages.size() && startPage + i < K_NUMBER_OF_PAGES; ++i) {
+        MMU& mmu = data->mmu[startPage + i];
+        if (mmu.addressBound && mmu.getRamPageIndex().value == pages[i].value) {
+            return true;
+        }
+    }
+    return false;
 }
 
 U32 KMemory::mapPages(KThread* thread, U32 startPage, const std::vector<RamPage>& pages, U32 permissions) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(mutex);
-    if (startPage == 0 && !data->reserveAddress(ADDRESS_PROCESS_MMAP_START, (U32)pages.size(), &startPage, false, false, PAGE_MAPPED)) {
-        return 0;        
+    if (pages.empty() || startPage >= K_NUMBER_OF_PAGES || pages.size() > K_NUMBER_OF_PAGES - startPage) {
+        return 0;
+    }
+    if (!startPage) {
+        if (!data->reserveAddress(ADDRESS_PROCESS_MMAP_START, (U32)pages.size(), &startPage, false, false, PAGE_MAPPED)) {
+            return 0;
+        }
+    } else if (permissions & PAGE_SHARED) {
+        // An ordinary shmat at an explicit address cannot replace any part
+        // of an existing mapping. Check the whole range under the memory lock.
+        for (U32 i = 0; i < pages.size(); ++i) {
+            if (getPageFlags(startPage + i)) {
+                return 0;
+            }
+        }
     }
     this->data->allocPages(thread, startPage, (U32)pages.size(), permissions | PAGE_MAPPED, 0, 0, nullptr, pages.data());
+    // shmat supplies shared pages here and records the initial address for
+    // shmdt. Anonymous MAP_SHARED mappings go through mmap and remain movable.
+    if (permissions & PAGE_SHARED) {
+        for (U32 i = 0; i < pages.size(); ++i) {
+            data->mmu[startPage + i].addressBound = 1;
+        }
+    }
     return startPage << K_PAGE_SHIFT;
 }
 
@@ -1245,6 +1479,7 @@ void KMemory::execvReset(bool cloneVM) {
     } else {
         // data no longer shared with parent
         data = KMemoryData::create(this);
+        mutex = ownedMutex;
     }
 }
 
@@ -1438,6 +1673,11 @@ static bool getCodeBlockOffset(DecodedOp* blockStart, DecodedOp* op, U32& offset
 #endif
 
 void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
+    const std::pair<U32, U32> range(address, len);
+    prepareCodeInvalidationRanges(&range, 1);
+}
+
+void KMemory::prepareCodeInvalidationRanges(const std::pair<U32, U32>* ranges, size_t count) {
     if (codeInvalidationPrepared) {
         kpanic("nested code invalidation preparation");
     }
@@ -1462,24 +1702,26 @@ void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
         struct CollectContext {
             std::vector<PreparedCodeInvalidationBlock>* blocks;
         } context = {&preparedCodeBlocks};
-        data->opCache.iterateOps(address, len,
-            [](U32 opAddress, DecodedOp* op, void* opaque) {
-                if (!op->blockStart) {
+        auto collectBlock = [](U32 opAddress, DecodedOp* op, void* opaque) {
+            if (!op->blockStart) {
+                return;
+            }
+            CollectContext& context = *static_cast<CollectContext*>(opaque);
+            DecodedOp* blockStart = op->blockStart;
+            for (const PreparedCodeInvalidationBlock& block : *context.blocks) {
+                if (block.blockStart == blockStart) {
                     return;
                 }
-                CollectContext& context = *static_cast<CollectContext*>(opaque);
-                DecodedOp* blockStart = op->blockStart;
-                for (const PreparedCodeInvalidationBlock& block : *context.blocks) {
-                    if (block.blockStart == blockStart) {
-                        return;
-                    }
-                }
-                U32 prefixLen = 0;
-                if (!getCodeBlockOffset(blockStart, op, prefixLen)) {
-                    return;
-                }
-                context.blocks->push_back({opAddress - prefixLen, blockStart, {}, {}, nullptr});
-            }, &context);
+            }
+            U32 prefixLen = 0;
+            if (!getCodeBlockOffset(blockStart, op, prefixLen)) {
+                return;
+            }
+            context.blocks->push_back({opAddress - prefixLen, blockStart, {}, {}, nullptr});
+        };
+        for (size_t i = 0; i < count; ++i) {
+            data->opCache.iterateOps(ranges[i].first, ranges[i].second, collectBlock, &context);
+        }
 
         // Wasm JIT blocks can overlap. Removing one block's range removes ops
         // the others still run, so invalidate them together. Each op's owner
@@ -1549,8 +1791,9 @@ void KMemory::prepareCodeInvalidation(U32 address, U32 len) {
             }
         }
 #endif
-        // The requested range goes last; commit counts only it as a write.
-        preparedCodeRemovalRanges.push_back({address, len});
+        // Write invalidations have one requested range, which goes last.
+        // Unmaps can remove multiple ranges and never count as writes.
+        preparedCodeRemovalRanges.insert(preparedCodeRemovalRanges.end(), ranges, ranges + count);
         data->opCache.prepareRemoveRanges(preparedCodeRemovalRanges);
         if (codeMemoryFreeCount >
             pendingCodeMemoryFrees.max_size() - pendingCodeMemoryFrees.size()) {
@@ -1980,6 +2223,7 @@ U32 KMemory::mapNativeMemory(void* hostAddress, U32 size) {
         mmu.setFlags(PAGE_MAPPED | PAGE_READ | PAGE_WRITE);
         RamPage ramPage = ramPageAllocNative((U8*)hostAddress + K_PAGE_SIZE * i);
         mmu.setPage(this, result + i, PageType::Ram, ramPage);
+        mmu.addressBound = 1; // unmapNativeMemory releases this exact range and its guards.
         data->onPageChanged(result + i);
         ramPageRelease(ramPage); // setPage retains
     }
@@ -2197,6 +2441,7 @@ void KMemory::cloneLocked(KMemory* from, bool vfork) {
     if (vfork) {
         KMemoryData::destroy(this->data);
         this->data = from->data;
+        mutex = from->mutex;
         return;
     }
 

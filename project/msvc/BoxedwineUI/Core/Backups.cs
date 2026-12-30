@@ -45,7 +45,7 @@ public static class Backups
             else if (app.WinePackage != null || app.SavedWineVersion == null) { File.Delete(snapshot); await SafeFiles.CopyFile(wine, snapshot, cancellation, progress); }
             var package = await Packages.ValidateWine(snapshot, cancellation, progress);
             if (app.WinePackage != null && package != app.WinePackage) throw new IOException("The Wine package changed while backing up.");
-            var saved = DataFormat.Clone(app); saved.WinePackage = null; saved.SavedWineVersion = package.WineVersion;
+            var saved = DataFormat.Clone(app); saved.WinePackage = null; saved.PreviousWinePackage = null; saved.SavedWineVersion = package.WineVersion;
             var manifest = new BackupManifest { App = saved, WineVersion = package.WineVersion, Entries = await Inventory(application, cancellation, progress) };
             cancellation.ThrowIfCancellationRequested(); SafeFiles.AtomicJson(Path.Combine(staging, "Manifest.json"), manifest);
             repository.MarkExportReady(operation);
@@ -73,7 +73,7 @@ public static class Backups
         string application = Path.Combine(source, "Application");
         var expected = manifest.Entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToList();
         if (!(await Inventory(application, cancellation, progress)).SequenceEqual(expected)) throw new InvalidDataException("The backup files do not match their contents list. Nothing has been restored.");
-        var app = DataFormat.Clone(manifest.App); app.Id = Guid.NewGuid(); app.Name += " (restored)"; app.CreatedAt = DataFormat.Now; app.LastOpened = null; app.WinePackage = null; app.SavedWineVersion = manifest.WineVersion;
+        var app = DataFormat.Clone(manifest.App); app.Id = Guid.NewGuid(); app.Name += " (restored)"; app.CreatedAt = DataFormat.Now; app.LastOpened = null; app.WinePackage = null; app.PreviousWinePackage = null; app.SavedWineVersion = manifest.WineVersion;
         repository.ValidateApp(app);
         var operation = repository.Begin(app, "restore");
         try

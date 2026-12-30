@@ -575,7 +575,7 @@ void testMemoryThreadCleanupUsesMemoryMutex() {
     std::atomic<bool> started(false);
     std::atomic<bool> finished(false);
 
-    BOXEDWINE_MUTEX_LOCK(context.memory->mutex);
+    std::unique_lock<std::recursive_mutex> memoryLock(context.memory->mutex);
     std::thread worker([&]() {
         started.store(true, std::memory_order_release);
         context.memory->threadCleanup(context.thread->id);
@@ -589,7 +589,7 @@ void testMemoryThreadCleanupUsesMemoryMutex() {
     if (finished.load(std::memory_order_acquire)) {
         testFail("KMemory::threadCleanup ran while KMemory::mutex was held");
     }
-    BOXEDWINE_MUTEX_UNLOCK(context.memory->mutex);
+    memoryLock.unlock();
     worker.join();
 #endif
 }

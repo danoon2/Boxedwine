@@ -13,7 +13,7 @@
 #include "boxedwine.h"
 
 #ifdef BOXEDWINE_OPENGL_SDL
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "kopengl.h"
 
 class SDLGlWindow : public std::enable_shared_from_this<SDLGlWindow> {
@@ -84,7 +84,8 @@ public:
 #endif
 
     std::weak_ptr<SDLGlWindow> currentWindow;
-    U32 lastUpdateTime = 0;
+    // Written by guest flush/swap calls, read by the UI thread in tick().
+    std::atomic<U32> lastUpdateTime{0};
     bool presented = false;
 
     static U32 nextId;

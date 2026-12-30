@@ -13,6 +13,11 @@ if [ "$(dpkg --print-architecture)" != "$architecture" ]; then
     exit 1
 fi
 
+if [ "${4:-}" = --test-only ]; then
+    make test JOBS="$jobs"
+    exec ./Build/Test/boxedwine
+fi
+
 # The input archive excludes host objects, libraries and staged executables.
 # Both executables must be linked against the container's Ubuntu libraries.
 make release JOBS="$jobs"

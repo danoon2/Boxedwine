@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Full Tilt! Pinball · Boxedwine Web</title>
+  <link rel="icon" href="assets/boxedwine.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="assets/boxedwine.png" alt="" width="46" height="46">Boxedwine <span>Web</span></a>
+    <a class="guide" href="guide.html">Setup guide <span aria-hidden="true">→</span></a>
+  </header>
+  <main class="demo">
+    <div class="poster">
+      <svg class="sky" viewBox="0 0 560 480" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <path id="star" d="M0 -10L2 -2L9 0L2 2L0 10L-2 2L-9 0L-2 -2Z"/>
+          <pattern id="dots" width="118" height="92" patternUnits="userSpaceOnUse" fill="#a6c6ec">
+            <circle cx="14" cy="24" r="1.5"/><circle cx="52" cy="62" r="1"/><circle cx="93" cy="49" r="1.5"/>
+          </pattern>
+        </defs>
+        <path fill="url(#dots)" d="M0 0h560v480H0z"/>
+        <g fill="none" stroke="#5874ae" stroke-width="1.4" transform="rotate(-34 280 240)">
+          <ellipse cx="280" cy="240" rx="402" ry="152"/><ellipse cx="280" cy="240" rx="370" ry="139"/>
+        </g>
+        <g fill="#fff2bb">
+          <use href="#star" x="30" y="93"/><use href="#star" x="128" y="34"/>
+          <use href="#star" x="518" y="371"/><use href="#star" x="220" y="447"/>
+          <use href="#star" x="466" y="26"/><use href="#star" x="36" y="302"/>
+        </g>
+        <g transform="translate(58 423) rotate(-32)">
+          <circle r="28" fill="#ff905a"/><ellipse rx="49" ry="11" fill="none" stroke="#fff2bb" stroke-width="5"/>
+          <path d="M-27 0a27 27 0 0 1 54 0" fill="#ff905a"/>
+        </g>
+        <g transform="translate(508 52) scale(2.4)" fill="#ffce60"><use href="#star"/></g>
+      </svg>
+      <img class="game" src="assets/full-tilt-pinball-640.webp" alt="The Space Cadet pinball table with a ball ready to launch">
+    </div>
+    <section>
+      <p class="edition">Windows demo <b>✦</b> 1995</p>
+      <h1>Full Tilt! Pinball</h1>
+      <p class="intro">Play the Space Cadet table in your browser. Pick a Boxedwine build to start.</p>
+      <nav class="choices" aria-label="Launch Pinball">
+        <a href="st-jit/boxedwine.html?@@QUERY@@"><strong>ST-JIT</strong><span>Single-threaded JIT</span><em>Recommended</em></a>
+        <a href="mt-jit/boxedwine.html?@@QUERY@@"><strong>MT-JIT</strong><span>Multithreaded JIT</span></a>
+        <a href="st/boxedwine.html?@@QUERY@@"><strong>ST</strong><span>Single-threaded interpreter</span></a>
+        <a href="mt/boxedwine.html?@@QUERY@@"><strong>MT</strong><span>Multithreaded interpreter</span></a>
+      </nav>
+      <p hidden id="notice" role="status"></p>
+    </section>
+  </main>
+  <footer>
+    <span>Boxedwine @@RELEASE@@ · Wine 11.0 · FS @@FS@@</span>
+    <div><a href="https://boxedwine.org/">More demos ↗</a><a href="https://github.com/danoon2/Boxedwine/discussions">GitHub help ↗</a></div>
+  </footer>
+  <script src="checks.js"></script>
+</body>
+</html>

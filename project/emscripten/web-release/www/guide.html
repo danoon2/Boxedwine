@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Setup guide · Boxedwine Web</title>
+  <link rel="icon" href="assets/boxedwine.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="assets/boxedwine.png" width="46" height="46" alt="">Boxedwine <span>Web</span></a>
+    <a class="guide" href="index.html">Pinball demo <span aria-hidden="true">→</span></a>
+  </header>
+  <main>
+    <article>
+      <p class="edition">Boxedwine Web · @@RELEASE@@</p>
+      <h1>Setup guide</h1>
+      <p>Boxedwine runs 16-bit and 32-bit Windows games and apps in a browser. This download includes four WebAssembly builds and the Full Tilt! Pinball demo.</p>
+      <p>@@GUIDE_SETUP@@</p>
+      <h2>Play Pinball locally</h2>
+      <ol>
+        <li>Extract the entire ZIP. Keep the launchers and the <code>www</code> folder together.</li>
+        <li>On Windows, double-click <strong>Start Windows.cmd</strong>. On a Mac with Apple silicon, double-click <strong>Start Mac.command</strong>. On Linux, open a terminal in the extracted folder and run <code>./"Start Linux.sh"</code>.</li>
+        <li>In the browser, choose <strong>ST-JIT</strong>. Click the game once to give it keyboard focus and allow audio. Press <kbd>F2</kbd> to start a game, then hold and release the space bar to launch the ball. Use your browser’s Back button to try a different build.</li>
+        <li>Keep the server window open while playing. Press <kbd>Ctrl+C</kbd> there to stop it.</li>
+      </ol>
+      <p>The server listens only on this computer. It opens <code>http://127.0.0.1:8123/</code> or picks a free port if 8123 is busy. If your browser doesn’t open, use the address printed in the server window. Opening the game directly from disk won’t work.</p>
+      <p>The launchers are unsigned. If your system blocks one, you can <a href="#apache">serve the example yourself</a>. If a Linux or Mac ZIP utility lost the executable permissions, re-extract with <code>unzip</code>. The included launcher source is in <code>launchers/source</code>.</p>
+      <h2 id="targets">Which build should I use?</h2>
+      <p><strong>Start with ST-JIT.</strong> Single-threaded (ST) builds take turns running the program’s threads. Multithreaded (MT) builds use browser workers. Coordinating those workers often costs more time than it saves, especially for a game that does most of its work on one thread.</p>
+      <p>MT can win when different tasks can make progress together. If loading slows down while music plays, try MT-JIT. Compare the same scene in the same browser and give each build time to warm up.</p>
+      <dl>
+        <dt>ST-JIT · Single-threaded, just-in-time compiler</dt>
+        <dd>Translates frequently executed x86 code into WebAssembly. A good balance of speed and compatibility for most games. Compilation takes some time, and a busy guest thread can delay other work.</dd>
+        <dt>MT-JIT · Multithreaded, just-in-time compiler</dt>
+        <dd>Combines compiled code with parallel execution. Useful for busy games and loading alongside audio. Worker startup, memory use and synchronization can make lighter programs slower. Requires isolation.</dd>
+        <dt>ST · Single-threaded interpreter</dt>
+        <dd>Runs instructions directly without compiling new blocks. A smaller download and a good comparison if a game fails with JIT. CPU-intensive games will usually run more slowly.</dd>
+        <dt>MT · Multithreaded interpreter</dt>
+        <dd>Try this when an app needs concurrent threads and you want to rule out a JIT issue. It retains the interpreter’s CPU cost and the overhead of workers. Requires isolation.</dd>
+      </dl>
+      <h2 id="apache">Hosting on Apache</h2>
+      <p>The included server already sends the required headers. For a website, copy the <strong>contents of www</strong>, including its hidden <code>.htaccess</code> file, into a dedicated directory on your HTTPS site. Keep the game, filesystem, scripts and WebAssembly on that same origin. No launchers are needed on your server.</p>
+      <p>Enable Apache’s <code>mod_headers</code> and <code>mod_mime</code>. With <code>AllowOverride FileInfo</code> set for this directory, Apache reads the following rules from the included <code>.htaccess</code> file. You can also put them directly in your server’s directory configuration.</p>
+      <pre>@@HEADERS@@</pre>
+      <p>Open the page over HTTPS. Localhost and <code>127.0.0.1</code> also work over HTTP on the same computer. For another device on your network, use HTTPS with a certificate that device trusts.</p>
+      <p>Both MT builds need <code>SharedArrayBuffer</code>. All four can use <code>AudioWorklet</code> for audio when shared memory and the worklet are available. Without isolation, use ST or ST-JIT with SDL audio. An embedded player needs isolation on the surrounding page too. Test in a top-level tab first.</p>
+      <p>On the player page, check these two values in the browser console. Both should be <code>true</code>.</p>
+      <pre>window.isSecureContext &amp;&amp; window.crossOriginIsolated
+typeof SharedArrayBuffer === "function"</pre>
+      <p>For audio diagnostics, click inside the running game and enter <code>Module.boxedwineAudio?.snapshot()</code>. Append <code>&amp;audioBackend=sdl</code> to a launch URL to compare the fallback. A restrictive Content Security Policy may prevent the worklet from loading its Blob module.</p>
+      <p>See <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated">MDN on isolation</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/AudioWorklet">AudioWorklet</a> and <a href="https://httpd.apache.org/docs/2.4/mod/mod_headers.html">Apache’s header directives</a>.</p>
+      <h2>Try your own program</h2>
+      <p>The four links in <code>index.html</code> point to independent player folders. They share a single Wine filesystem and game ZIP in <code>www/data/</code>. Here is the relative ST-JIT link for Pinball.</p>
+      <pre>st-jit/boxedwine.html?@@QUERY@@</pre>
+      <p>For a portable program, put <code>MYAPP.EXE</code> and its supporting files at the top level of <code>myapp.zip</code> and place it in <code>www/data/</code>. Change <code>app=pinball.zip</code> to <code>app=myapp.zip</code> and <code>p=DEMO.EXE</code> to <code>p=MYAPP.EXE</code>. Match the filename case. Keep the relative <code>rootBase</code> and <code>appBase</code> paths, even when hosting in a subdirectory.</p>
+      <p>By default, changes are stored in the current browser for that game and origin. A different port uses different storage. Add <code>&amp;storage=memory</code> for a clean test that discards changes when you leave.</p>
+      <p>The JIT builds look for an optional recording next to each game ZIP. The included <code>pinball-jit-modules.zip</code> is empty, so both builds compile the game as it runs. If your own game has no recording, a missing <code>-jit-modules.zip</code> in the browser’s network log is harmless.</p>
+      <h2>Examples and help</h2>
+      <p>Explore <a href="https://boxedwine.org/">more demos at boxedwine.org</a>. For setup questions, visit <a href="https://github.com/danoon2/Boxedwine/discussions">GitHub Discussions</a>. When <a href="https://github.com/danoon2/Boxedwine/issues">reporting a problem</a>, include your OS, browser version, chosen build and the steps to reproduce it.</p>
+      <p><a href="https://github.com/danoon2/Boxedwine/tree/@@COMMIT@@/project/emscripten">Engine source and build instructions</a> · Wine 11.0 filesystem @@FS@@</p>
+    </article>
+  </main>
+</body>
+</html>

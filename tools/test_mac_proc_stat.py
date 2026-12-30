@@ -18,7 +18,7 @@ class ProcStatTests(unittest.TestCase):
                 "xcrun", "clang++", "-std=c++20", "-Wl,-dead_strip",
                 "-I", str(ROOT / "include"),
                 "-I", str(ROOT / "source/util"),
-                "-I", str(ROOT / "lib/sdl2/include"),
+                "-F", str(ROOT / "lib/mac"),
                 "-I", str(ROOT / "lib/simde"),
                 str(ROOT / "platform/linux/platform.cpp"),
                 str(ROOT / "source/util/bfile.cpp"),

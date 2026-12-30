@@ -1,0 +1,25 @@
+winex11: Retry focus on map for the foreground window itself.
+
+An unmanaged window can be activated before it is viewable. XSetInputFocus
+then fails with BadMatch. MapNotify retries when a child has Win32 focus,
+but IsChild excludes the window itself. In Halo Trial the startup dialog
+and its temporary owner have already closed, leaving X focus on the root
+and preventing DirectInput from grabbing the mouse.
+
+Retry for the window itself only while it is still the foreground window.
+Keep the existing child path and the normal cursor clipping focus checks.
+
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -1030,7 +1030,10 @@
+     if (!data->managed && !data->embedded && data->desired_state.wm_state != WithdrawnState)
+     {
+         HWND hwndFocus = get_focus();
+-        if (hwndFocus && NtUserIsChild( hwnd, hwndFocus ))
++        /* Activation may precede mapping. Retry for a focused top-level
++         * window as well as its children, without activating a background window. */
++        if (hwndFocus && (NtUserIsChild( hwnd, hwndFocus ) ||
++                          (hwndFocus == hwnd && NtUserGetForegroundWindow() == hwnd)))
+             set_input_focus( data );
+     }
+     release_win_data( data );

@@ -46,15 +46,15 @@ for bundle in [app, engine]:
                 CFBundleName='Launch Test ' + name, CFBundleVersion='1',
                 CFBundlePackageType='APPL', LSMinimumSystemVersion='15.0')
     (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
-run('ditto', root / 'lib/mac/SDL2.framework', app / 'Contents/Frameworks/SDL2.framework')
-run('codesign', '--force', '--sign', '-', app / 'Contents/Frameworks/SDL2.framework')
+run('ditto', root / 'lib/mac/SDL3.framework', app / 'Contents/Frameworks/SDL3.framework')
+run('codesign', '--force', '--sign', '-', app / 'Contents/Frameworks/SDL3.framework')
 run('xcrun', 'clang', '-fobjc-arc', '-mmacosx-version-min=15.0',
     '-DBOXEDWINE_NATIVE_RUNTIME', '-DBOXEDWINE_DISABLE_UI', '-c',
     root / 'project/mac-xcode/Boxedwine/Boxedwine/MacPlatform.m', '-o', output / 'MacPlatform.o')
 run('xcrun', 'clang++', '-std=c++17', '-fobjc-arc', '-mmacosx-version-min=15.0',
-    '-I' + str(root / 'platform/mac'), '-I' + str(root / 'lib/mac/SDL2.framework/Headers'),
+    '-I' + str(root / 'platform/mac'), '-I' + str(root / 'lib/mac/SDL3.framework/Headers'),
     '-F' + str(root / 'lib/mac'), '-framework', 'Cocoa', '-framework', 'UniformTypeIdentifiers',
-    '-framework', 'SDL2', '-Wl,-rpath,@executable_path/../../../../Frameworks',
+    '-framework', 'SDL3', '-Wl,-rpath,@executable_path/../../../../Frameworks',
     source / 'engine.mm', root / 'platform/mac/macLaunch.mm', root / 'platform/mac/macStatusBar.mm',
     output / 'MacPlatform.o',
     '-o', engine / 'Contents/MacOS/Engine')

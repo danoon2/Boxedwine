@@ -36,6 +36,7 @@ struct LibraryApp: Codable, Identifiable, Equatable, Sendable {
     /// Nil uses the library default. Legacy entries without winePackage use a private ZIP.
     var savedWineVersion: String?
     var winePackage: WinePackageReference?
+    var previousWinePackage: WinePackageReference?
     /// Catalog provenance survives updates, backups and removal; no remote catalog lookup.
     var demo: DemoOrigin?
     var demoSettings: DemoSettings?
@@ -76,13 +77,14 @@ struct LibraryDocument: Codable, Sendable {
         if (apps + removedApps.map(\.app)).contains(where: { $0.customIconPNG != nil }) { version = 12 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.builtInProgram != nil }) { version = 13 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.demoSettings?.installWindowsVersion != nil }) { version = 14 }
+        if (apps + removedApps.map(\.app)).contains(where: { $0.previousWinePackage != nil }) { version = 15 }
     }
 
     private enum CodingKeys: String, CodingKey { case version, apps, removedApps }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
-        guard (1...14).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...15).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         apps = try values.decode([LibraryApp].self, forKey: .apps)
         removedApps = version == 1 ? [] : try values.decode([RemovedApp].self, forKey: .removedApps)
     }
@@ -205,6 +207,11 @@ struct LibraryRepository: Sendable {
                 try reference.validate()
                 guard document.version >= 7, reference.wineVersion == app.savedWineVersion else { throw SharedWineError.invalidReference }
             } else if app.savedWineVersion != nil { _ = try savedRuntimeURL(for: app) }
+            if let previous = app.previousWinePackage {
+                try previous.validate()
+                guard document.version >= 15, let current = app.winePackage, current.isUpgrade(from: previous)
+                else { throw SharedWineError.invalidReference }
+            }
             if let demo = app.demo {
                 guard DemoCatalog.validID(demo.id), DemoCatalog.validHash(demo.packageSHA256),
                       !demo.catalogRelease.isEmpty, demo.catalogRelease.utf8.count <= 128,
@@ -366,7 +373,21 @@ struct LibraryRepository: Sendable {
         var app = LibraryApp(name: program.name)
         if program == .notepad { app.isNotepad = true }
         else { app.builtInProgram = program }
-        _ = try beginOperation(kind: .folder, name: app.name, id: app.id)
+        return try createAppRoot(app, wine: wine, control: control)
+    }
+
+    func importDiscs(_ paths: [String], bookmarks: [String: Data], name: String, windowsVersion: WindowsVersion = .wineDefault,
+                     wine: WineImportSelection, control: ImportControl = ImportControl()) throws -> LibraryApp {
+        var app = LibraryApp(name: name, installFromDisc: true, cdromImages: paths, cdromBookmarks: bookmarks)
+        app.chooseWindowsVersion(windowsVersion)
+        try control.checkCancellation()
+        try CdromImages.validateImport(app)
+        return try createAppRoot(app, wine: wine, control: control)
+    }
+
+    private func createAppRoot(_ app: LibraryApp, wine: WineImportSelection, control: ImportControl) throws -> LibraryApp {
+        var app = app
+        _ = try beginOperation(kind: app.hasInstaller ? .installer : .folder, name: app.name, id: app.id)
         do {
             try prepare(app)
             try saveImportWine(wine, for: &app, control: control)
@@ -585,6 +606,7 @@ struct LaunchRequest: Sendable {
     let repository: LibraryRepository
     let wineZip: URL
     var installing = false
+    var browseDisc = false
     /// A one-time Windows utility launch; never written into the library entry.
     var alternateExecutable: String?
     var externalProgram: ExternalProgram?
@@ -592,6 +614,7 @@ struct LaunchRequest: Sendable {
 
     func arguments() throws -> [String] {
         guard !app.needsWineConfiguration(installing: installing) else { throw WindowsCompatibilityError.pending }
+        guard !browseDisc || (installing && app.installFromDisc == true) else { throw LibraryError.invalidInstaller }
         guard [installing, alternateExecutable != nil, externalProgram != nil, tool != nil].filter({ $0 }).count <= 1 else { throw LibraryError.invalidPath }
         if let externalProgram {
             guard !installing, alternateExecutable == nil else { throw LibraryError.invalidPath }
@@ -608,10 +631,12 @@ struct LaunchRequest: Sendable {
                       "-title", tool.map { $0.title + " · " + app.name } ?? app.name, "-resolution", resolution]
         if app.fullScreen { result.append("-fullscreenAspect") }
         result += ["-shared_folder", try SharedFiles.directory(repository, app: app).path]
-        result += try CdromImages.launchArguments(app.cdromImages ?? [], root: repository.root(for: app))
+        let discs = try CdromImages.launchArguments(app.cdromImages ?? [], root: repository.root(for: app))
+        result += discs
         if let tool { return result + overrides + ["-w", "/home/username", "/bin/wine"] + tool.arguments }
         if installing, app.installFromDisc == true {
-            guard !(app.cdromImages ?? []).isEmpty else { throw CdromImageError.invalid }
+            guard let drive = discs.last else { throw CdromImageError.invalid }
+            if browseDisc { return result + overrides + ["/bin/wine", "explorer", drive + ":\\"] }
             return result + overrides + ["-cdromInstall"]
         }
         if let program = app.wineProgram, !installing && alternateExecutable == nil && externalProgram == nil { return result + overrides + ["/bin/wine", program.command] + app.arguments }

@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import uuid
+from .cdrom import prepare_images, validate_images
 from .files import (Work, atomic_json, beneath, canonical_entries, copy_file,
                     copy_tree, delete_tree, inventory, no_links, read_json, walk, within)
 
@@ -69,6 +70,17 @@ def validate_reference(wine):
     if (not re.fullmatch('[a-f0-9]{64}', wine['sha256']) or not 0 < wine['bytes'] <= 4 * 1024**3 or
         not re.fullmatch(r'\d{1,3}\.\d{1,3}(?:[.\-][A-Za-z0-9]+)*', wine['wineVersion']) or int(wine['filesystemVersion']) < 1):
         raise ValueError('Invalid Wine package identity.')
+
+def is_wine_upgrade(current, offered):
+    return (current['wineVersion'] == offered['wineVersion'] and current['sha256'] != offered['sha256']
+            and int(current['filesystemVersion']) < int(offered['filesystemVersion']))
+
+
+def wine_update(app, releases):
+    current = app.get('winePackage')
+    return max((item for item in releases if current and is_wine_upgrade(current, item['reference'])),
+               key=lambda item: int(item['reference']['filesystemVersion']), default=None)
+
 
 def maintenance(path):
     return bool(re.match(r'(unins|unwise|setup|install|update|crash)', Path(path).stem, re.I))
@@ -137,7 +149,6 @@ class Library:
 
     def validate_app(self, app):
         from .runtime import validate_overrides
-        from .cdrom import validate_images
         identity(app['id'])
         if not isinstance(app['name'], str) or not app['name'].strip() or len(app['name']) > 1024:
             raise ValueError('Enter an app name of at most 1024 characters.')
@@ -169,6 +180,10 @@ class Library:
             validate_reference(app['winePackage'])
             if app['winePackage']['wineVersion'] != app.get('savedWineVersion'):
                 raise ValueError('Wine version does not match its package.')
+        if app.get('previousWinePackage') is not None:
+            validate_reference(app['previousWinePackage'])
+            if not app.get('winePackage') or not is_wine_upgrade(app['previousWinePackage'], app['winePackage']):
+                raise ValueError('Invalid previous Wine package.')
         for field, choices in [('windowsVersion', WINDOWS), ('wineRenderer', RENDERERS), ('openGLBackend', ('wineDefault', 'egl', 'glx'))]:
             if preference(app, field) not in choices or (app.get(field + 'Pending') and not app.get(field)):
                 raise ValueError('Invalid Wine configuration setting.')
@@ -195,7 +210,7 @@ class Library:
             raise ValueError('Invalid demo display or CPU setting.')
 
     def validate(self, document):
-        if not 1 <= document['version'] <= 14 or not isinstance(document['apps'], list) or not isinstance(document.get('removedApps', []), list):
+        if not 1 <= document['version'] <= 15 or not isinstance(document['apps'], list) or not isinstance(document.get('removedApps', []), list):
             raise ValueError('Unsupported or incomplete library format. Your files were kept.')
         seen = set()
         for app in document['apps'] + [r['app'] for r in document.get('removedApps', [])]:
@@ -219,8 +234,10 @@ class Library:
             path = self.directory / 'library.json'
             if path.exists():
                 atomic_json(self.directory / 'library-previous.json', self.load())
-            document['version'] = 14 if any((a.get('demoSettings') or {}).get('installWindowsVersion') for a in
-                                          document['apps'] + [r['app'] for r in document.get('removedApps', [])]) else 13
+            apps = document['apps'] + [r['app'] for r in document.get('removedApps', [])]
+            document['version'] = 14 if any((a.get('demoSettings') or {}).get('installWindowsVersion') for a in apps) else 13
+            if any(a.get('previousWinePackage') for a in apps):
+                document['version'] = 15
             atomic_json(path, document)
 
     def update(self, app):
@@ -232,6 +249,35 @@ class Library:
                     self.save(document)
                     return
             raise ValueError('This app is no longer in the library.')
+
+    def change_wine(self, edited, update, work):
+        """Save an app with a verified update, or restore its previous local package."""
+        from .packages import ensure_wine, validate_wine
+        result = copy.deepcopy(edited)
+        current = edited['winePackage']
+        if update is not None:
+            if not is_wine_upgrade(current, update['reference']):
+                raise ValueError('Choose a newer filesystem for the same Wine version.')
+            if validate_wine(self.package_path(current), work) != current:
+                raise ValueError('The current Wine package has changed.')
+            result['winePackage'] = ensure_wine(self, update, work)
+            result['previousWinePackage'] = current
+        else:
+            previous = result.pop('previousWinePackage', None)
+            if not previous or validate_wine(self.package_path(previous), work) != previous:
+                raise ValueError('The previous Wine package is missing or has changed.')
+            result['winePackage'] = previous
+        with self.mutex:
+            document = self.load()
+            for index, app in enumerate(document['apps']):
+                if identity(app['id']) == identity(edited['id']):
+                    if any(app.get(key) != edited.get(key) for key in ('winePackage', 'previousWinePackage')):
+                        break
+                    work.check()
+                    document['apps'][index] = result
+                    self.save(document)
+                    return result
+            raise ValueError('This app changed. Reopen App Settings.')
 
     def programs(self, app):
         drive = beneath(self.root(app), DRIVE_C)
@@ -332,10 +378,15 @@ class Library:
         self.operation_path(operation).unlink(missing_ok=True)
 
     def import_app(self, source, kind, wine, work, windows='wineDefault', installer=None, name=None, program=None, copy_installer=True):
-        source = no_links(source)
-        if source == self.directory or within(source, self.directory) or within(self.directory, source):
+        if kind == 'disc':
+            images = prepare_images(source, work)
+            sources = [Path(path) for path in images]
+        else:
+            sources = [no_links(source)]
+        if any(path == self.directory or within(path, self.directory) or within(self.directory, path) for path in sources):
             raise ValueError('Choose a source outside the Boxedwine library.')
-        app = new_app(name or (source.stem if kind == 'installer' else source.name), wine)
+        source = sources[0]
+        app = new_app(name or (source.stem if kind in ('installer', 'disc') else source.name), wine)
         if windows != 'wineDefault':
             app.update(windowsVersion=windows, windowsVersionPending=True)
         operation = self.begin(app, kind)
@@ -356,6 +407,8 @@ class Library:
                     app['executable'] = selected
                 elif len(primary) == 1:
                     app['executable'] = primary[0]
+            elif kind == 'disc':
+                app.update(installFromDisc=True, cdromImages=images)
             elif kind == 'installerFolder':
                 installer = check_installer(installer)
                 if not within(installer, source):
@@ -454,7 +507,10 @@ class Library:
             reference = validate_wine(snapshot, work)
             if app.get('winePackage') and reference != app['winePackage']:
                 raise ValueError('The Wine package changed while backing up.')
-            saved = copy.deepcopy(app); saved.pop('winePackage', None); saved['savedWineVersion'] = reference['wineVersion']
+            saved = copy.deepcopy(app)
+            saved.pop('winePackage', None)
+            saved.pop('previousWinePackage', None)
+            saved['savedWineVersion'] = reference['wineVersion']
             atomic_json(staging / 'Manifest.json', dict(format=8, createdAt=now(), app=saved, wineVersion=reference['wineVersion'], entries=inventory(application, work)))
             operation['ready'] = True; self.record(operation)
             self.finish_backup(operation, work)
@@ -495,6 +551,7 @@ class Library:
         source = no_links(source)
         manifest = self.check_backup(source, work)
         app = copy.deepcopy(manifest['app'])
+        app.pop('previousWinePackage', None)
         app.update(id=str(uuid.uuid4()).upper(), createdAt=now())
         app.pop('lastOpened', None)
         operation = self.begin(app, 'restore')
@@ -519,7 +576,7 @@ class Library:
         if any(p.get('problem') for p in pending):
             raise ValueError('Review unreadable recovery records before cleaning Wine packages.')
         apps = document['apps'] + [r['app'] for r in document['removedApps']] + [p['app'] for p in pending if p.get('app')]
-        referenced = {a['winePackage']['sha256'] for a in apps if a.get('winePackage')}
+        referenced = {a[key]['sha256'] for a in apps for key in ('winePackage', 'previousWinePackage') if a.get(key)}
         if default := self.default_wine():
             referenced.add(default['sha256'])
         for path in beneath(self.directory, 'WinePackages').glob('*.zip'):

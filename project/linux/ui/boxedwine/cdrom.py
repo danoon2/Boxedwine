@@ -1,8 +1,55 @@
 # Copyright (C) 2026 The Boxedwine Team
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Ordered host disc images, stored using the shared library metadata format."""
+import os
 from pathlib import Path, PureWindowsPath
-from .files import beneath, validate_relative
+import re
+from .files import Work, beneath, no_links, validate_relative, within
+
+
+def is_image(path):
+    return Path(path).suffix.lower() in ('.iso', '.cue')
+
+
+def prepare_images(paths, work=None):
+    """Check user-selected media without copying it or changing the source files."""
+    work = work or Work()
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    images = list(dict.fromkeys(os.path.abspath(path) for path in paths))
+    if not images:
+        raise ValueError('Choose an ISO or CUE disc image.')
+    validate_images(images)
+    for path in images:
+        work.check()
+        image = no_links(path)
+        if not is_image(image) or not image.is_file() or not os.access(image, os.R_OK):
+            raise ValueError('Choose a readable ISO or CUE disc image: ' + path)
+        if image.suffix.lower() == '.cue':
+            check_tracks(image, work)
+    return images
+
+
+def check_tracks(cue, work):
+    with cue.open('rb') as stream:
+        data = stream.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError('The CUE sheet is larger than 1 MB: ' + str(cue))
+    found = False
+    for line in data.splitlines():
+        if not re.match(rb'^\s*FILE(?:\s|$)', line, re.I):
+            continue
+        work.check()
+        entry = re.fullmatch(rb'\s*FILE\s+(?:"([^"]+)"|(\S+))\s+(?:BINARY|MOTOROLA|WAVE)\s*', line, re.I)
+        if not entry or b'\0' in line:
+            raise ValueError('Invalid or unsupported FILE entry in CUE sheet: ' + str(cue))
+        name = os.fsdecode(entry[1] or entry[2]).replace('\\', '/')
+        track = no_links(cue.parent / name)
+        if not within(track, cue.parent) or not track.is_file() or not os.access(track, os.R_OK):
+            raise ValueError('Keep this track file in the CUE sheet’s folder or a subfolder:\n' + name)
+        found = True
+    if not found:
+        raise ValueError('The CUE sheet contains no track files: ' + str(cue))
 
 
 def archive_paths(value):
@@ -34,7 +81,7 @@ def validate_images(paths):
     # the user can open settings and replace them before launching.
 
 
-def launch_options(paths, root):
+def launch_options(paths, root, installing=False):
     validate_images(paths)
     paths = [str(beneath(root.parent, path)) if path.startswith('Discs/') else path for path in paths]
     if not paths:
@@ -43,6 +90,9 @@ def launch_options(paths, root):
         if not Path(path).is_absolute() or not Path(path).is_file():
             raise ValueError('CD-ROM image is unavailable: ' + path +
                              '\nChoose or remove it in App Settings → General.')
+    if installing:
+        # The user may have moved track files or replaced discs since setup.
+        prepare_images(paths)
     devices = root / 'home/username/.wine/dosdevices'
     for letter in 'efghijklmnopqrstuvwxyz':
         # Include native symlinks (even dangling ones) and Boxedwine .link files.

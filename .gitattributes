@@ -2,6 +2,7 @@
 # Set default behavior to automatically normalize line endings.
 ###############################################################################
 * text=auto
+project/emscripten/emsdk-version text eol=lf
 tools/jenkins/*.py text eol=lf
 tools/jenkins/*.sh text eol=lf
 tools/d3dToWebGL/*.patch text eol=lf
@@ -11,6 +12,9 @@ tools/testing/wine/graphics-baseline-v*-candidate.json text eol=lf
 tools/fs_passthrough/*/*.sh text eol=lf
 tools/testing/opengl/*.sh text eol=lf
 tools/automation/BoxedWineRunner/bundle/*.sh text eol=lf
+project/emscripten/web-release/**/*.sh text eol=lf
+project/emscripten/web-release/*.command text eol=lf
+project/emscripten/web-release/*.cmd text eol=crlf
 
 ###############################################################################
 # Set default behavior for command prompt diff.

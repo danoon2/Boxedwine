@@ -52,7 +52,7 @@ public:
 #ifdef BOXEDWINE_RECORDER
 	virtual void startRecorderScreenShot() = 0;
 	virtual void finishRecorderScreenShot() = 0;
-	virtual void drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) = 0;
+	virtual void drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) = 0;
 #endif
 
 	virtual bool partialScreenShot(const BString& filepath, U32 x, U32 y, U32 w, U32 h, U8* buffer, U32 bufferlen) = 0;
@@ -60,7 +60,6 @@ public:
 	virtual bool saveBmp(const BString& filepath, U8* buffer, U32 bpp, U32 w, U32 h) = 0;
 
 	virtual void setCursor(const std::shared_ptr<XCursor>& cursor) = 0;
-	virtual void buildCursor(KThread* thread, const std::shared_ptr<XCursor>& cursor, U32 pixelsAddress, U32 width, U32 height, S32 xHot, S32 yHot) = 0;
 
 	virtual void warpMouse(int x, int y) = 0;
 	virtual bool isVisible() = 0;
