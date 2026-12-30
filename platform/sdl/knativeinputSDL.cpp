@@ -1357,21 +1357,16 @@ static void add(SDL_JoystickID id) {
 #endif
     Controller* c = find(0);
     if (!c) return;
+#ifdef __EMSCRIPTEN__
+    c->joystick = openBrowserJoystick(id, &c->pad);
+#else
     SDL_JoystickType type = SDL_GetJoystickTypeForID(id);
     if (type != SDL_JOYSTICK_TYPE_WHEEL && type != SDL_JOYSTICK_TYPE_FLIGHT_STICK &&
         type != SDL_JOYSTICK_TYPE_THROTTLE && SDL_IsGamepad(id)) {
         c->pad = SDL_OpenGamepad(id);
-#ifdef __EMSCRIPTEN__
-        // SDL's browser driver gives every joystick a default gamepad mapping.
-        // Only a standard Gamepad API layout gets a D-pad translated into a hat.
-        // Preserve the raw axes and button order for other devices.
-        if (c->pad && !SDL_GetNumJoystickHats(SDL_GetGamepadJoystick(c->pad))) {
-            SDL_CloseGamepad(c->pad);
-            c->pad = nullptr;
-        }
-#endif
     }
     c->joystick = c->pad ? SDL_GetGamepadJoystick(c->pad) : SDL_OpenJoystick(id);
+#endif
     if (!c->joystick) return;
     auto& state = c->state;
     state.slot = (U8)(c - controllers);
@@ -1392,6 +1387,13 @@ static void add(SDL_JoystickID id) {
         for (int i = 0; i < state.hatCount; ++i) state.hats[i] = SDL_GetJoystickHat(c->joystick, i);
     }
     publishJoystick(state);
+}
+
+static void fillSlots() {
+    SDL_JoystickID* ids = SDL_GetJoysticks(nullptr);
+    if (!ids) return;
+    for (int i = 0; ids[i] && find(0); ++i) add(ids[i]);
+    SDL_free(ids);
 }
 
 void init() {
@@ -1419,11 +1421,7 @@ void init() {
         testDevice = SDL_AttachVirtualJoystick(&desc);
     }
 #endif
-    SDL_JoystickID* ids = SDL_GetJoysticks(nullptr);
-    if (ids) {
-        for (int i = 0; ids[i]; ++i) add(ids[i]);
-        SDL_free(ids);
-    }
+    fillSlots();
 }
 
 void shutdown() {
@@ -1445,7 +1443,11 @@ void handleEvent(const SDL_Event& e) {
         add(e.jdevice.which);
         return;
     case SDL_EVENT_JOYSTICK_REMOVED:
-        if ((c = find(e.jdevice.which))) c->close();
+        if ((c = find(e.jdevice.which))) {
+            c->close();
+            // Devices added while all slots were full get no second add event.
+            fillSlots();
+        }
         return;
     case SDL_EVENT_JOYSTICK_AXIS_MOTION:
         c = find(e.jaxis.which);

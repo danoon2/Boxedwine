@@ -10,6 +10,8 @@ The direct path requires no guest SDL library.
 Each open receives connected devices followed by changes. The 96-byte
 little-endian format is in `include/devjoystick.h`. Four slots are available.
 The instance changes when a device is replaced. Zero means disconnected.
+When a slot opens, Boxedwine checks for controllers that connected while
+all four slots were occupied. Other controllers keep their slot numbers.
 Mapped gamepads use Wine's gamepad layout with signed sticks, positive
 triggers, a D-pad and XInput support. Other devices expose up to eight
 axes (X, Y, Z, Rx, Ry, Rz, slider, dial), four hats and 32 buttons.
@@ -80,10 +82,14 @@ The browser decides which devices it exposes. SDL3 converts the standard
 Gamepad API layout to a gamepad with a D-pad hat and analog triggers.
 Nonstandard devices keep the axes and buttons exposed by the browser.
 
-In the multithreaded builds SDL runs on a worker. SDL 3.4.2 uses the main
-browser thread for polling but reads the device ID directly when connecting.
-The linker wrappers in `source/sdl/emscripten/joystick.cpp` proxy those three
-queries. Check whether the wrappers are still necessary when upgrading SDL.
+SDL 3.4.2 caches the initial browser readings and sends only changes. The
+wrapper in `source/sdl/emscripten/joystick.cpp` gives the open-time poll a
+neutral baseline, initializes the axes with SDL's internal
+`SDL_SendJoystickAxis`, then polls the live controls before the first
+winebus report. This also centers the right stick on XInput controllers.
+In multithreaded builds the other wrappers proxy three device ID queries
+from the SDL worker to the browser thread. Recheck these workarounds when
+upgrading SDL.
 
 Build the three probes above, then run the following from the repository
 root with Python Playwright and Chromium installed. Use `--channel chrome`
@@ -97,8 +103,10 @@ for mode in Release MultiThreaded Jit MultiThreadedJit; do
 done
 ```
 
-The test serves an isolated copy of each build on loopback. It simulates
-a joystick connected after startup for DirectInput 7, DirectInput 8 and
+The test serves an isolated copy of each build on loopback. It first reads
+the guest device with five simulated controllers to check the centered
+right stick, held controls, first movement, releases and slot replacement.
+It then simulates a joystick connected after startup for DirectInput 7, DirectInput 8 and
 WinMM, then starts with a standard gamepad attached for XInput and two
 passes through the four Game Controllers tabs. It replaces only the
 page's Gamepad API input. Physical controller visibility still needs a
