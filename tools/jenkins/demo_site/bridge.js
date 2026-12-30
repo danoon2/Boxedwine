@@ -2,6 +2,7 @@
 // Opening the runner directly leaves the original Emscripten UI intact.
 const config = window.frameElement?.boxedwineConfig;
 if (!config) return;
+Module.boxedwineBeforeStart = window.frameElement.boxedwineBeforeStart;
 
 const notify = (type, text = '') =>
   parent.postMessage({source: 'boxedwine-player', type, text}, location.origin);

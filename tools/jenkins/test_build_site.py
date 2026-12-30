@@ -574,6 +574,61 @@ class PublishedAssetUrlTests(unittest.TestCase):
                 for link in links:
                     yield parse_qs(urlsplit(link).query)
 
+    def test_player_controller_prompt_requires_verified_support(self):
+        defaults = build_site.demo_manifest_entries(
+            json.loads(Path(__file__).with_name('demos.example.json').read_text(encoding='utf-8')))
+
+        def presentation(name, **entry):
+            fields = build_site.demo_display_fields(name, entry, defaults)
+            return build_site.demo_presentation(dict(title=name, **fields))
+
+        def supports(name, **entry):
+            return presentation(name, **entry)['supportsController']
+
+        self.assertTrue(supports('web-f16-v56-r2.zip'))
+        self.assertTrue(supports('web-descent3-v56-r3.zip'))
+        self.assertTrue(supports('halo.zip'))
+        setup = presentation('halo.zip')['controllerSetup']
+        self.assertIn('Settings → Gamepads', setup)
+        self.assertIn('Available Devices', setup)
+        self.assertIn('Settings → Controls Setup', setup)
+        racing = presentation('web-nfshp2-v56-r3.zip')
+        self.assertTrue(racing['supportsController'])
+        self.assertIn('Options → Controller Options', racing['controllerSetup'])
+        nitemare = presentation('web-nitemare-v56-r2.zip')
+        self.assertTrue(nitemare['supportsController'])
+        self.assertIn('Configure Game → Hardware', nitemare['controllerSetup'])
+        self.assertIn('Joystick', nitemare['controllerSetup'])
+        self.assertFalse(supports('web-f16-v56-r2.zip', supportsController=False))
+        self.assertFalse(supports('web-spherejongg-v56-r2.zip'))
+        self.assertFalse(supports('unknown.zip', type='Games'))
+        self.assertTrue(supports('other.zip', type='Games', supportsController=True))
+
+    def test_joystick_filter_marks_only_supported_games_on_both_indexes(self):
+        demos = [
+            dict(title=name, stem=name, zip=name + '.zip', program=name + '.exe',
+                 type=category, supportsController=supported)
+            for name, category, supported in [
+                ('flight', 'Games', True), ('puzzle', 'Games', False),
+                ('editor', 'Apps', True), ('benchmark', 'Benchmarks', True),
+            ]
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            build = site / 'demos' / 'build' / 'branch' / '1'
+            build.mkdir(parents=True)
+            build_site.render_demos_html(site, 'branch', 'branch', 1, demos, [])
+            build_site.render_build_demo_html(build, 'branch', 1, demos, [])
+            for folder in (site / 'demos', build):
+                page = (folder / 'index.html').read_text(encoding='utf-8')
+                self.assertIn('data-type="Joystick"', page)
+                cards = re.findall(r'<article class="demo-card" (.*?)</article>', page, re.S)
+                self.assertEqual(len(cards), 4)
+                eligible = [card for card in cards if 'data-controller' in card]
+                self.assertEqual(len(eligible), 1)
+                self.assertIn('data-category="Games"', eligible[0])
+                self.assertIn('<h2>flight</h2>', eligible[0])
+
     def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
         for query in self.example_demo_queries("f16"):
             self.assertEqual(["gl"], query["registry"])

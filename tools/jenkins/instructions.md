@@ -1746,6 +1746,40 @@ Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archiv
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.
 
+The **Joystick** tab on both demo indexes lists games with
+`"supportsController": true` in the demo manifest. These titles also appear
+under **Games**. Use `?type=Joystick` to link directly to the filtered list.
+The same flag enables controller detection and **Wait for controller** in
+the web player. Add the flag to `demos.example.json` after verifying that
+controller input works in the game. Older server manifests inherit this
+flag by archive name. An explicit
+`false` in the server manifest overrides it.
+
+Use the optional `controllerSetup` field for game-specific steps. The player
+links to these instructions from the controller bar. In Halo, open **Settings
+→ Gamepads** and select the controller from **Available Devices** on the
+right to add it to the profile. Then use **Settings → Controls Setup** to map
+the buttons.
+
+In Need for Speed: Hot Pursuit 2, open **Options → Controller Options** to
+change the controller mappings.
+
+In Nitemare 3D, open **Configure Game → Hardware**. Highlight **Joystick**,
+press **Space** to enable it, then select **Save**.
+
+In Descent 3, open **Options → Config → Joy/Mouse** to assign axes and
+buttons. For a Nintendo Switch Pro Controller connected via USB on Windows,
+use Firefox 155 or newer. Earlier versions can report phantom button presses
+even while the controller is idle. See [Mozilla bug 1704419](https://bugzilla.mozilla.org/show_bug.cgi?id=1704419).
+
+For F-16, press a controller button while the game loads. If the game has
+already started, select **Wait for controller** and choose **Restart**.
+The player remembers this setting per game in the browser. Downloads proceed
+normally, then Wine waits for a button press or stick movement. Input during
+downloads counts if the controller stays connected. **Start anyway** skips
+the wait once. Run the player tests with
+`node --test tools/jenkins/test_demo_controller.mjs`.
+
 Keep the interactive F-16 demo on `registry=gl` with Glide enabled. The
 automation recording uses GDI and explicitly disables Glide for software
 rendering. Copying its raw `-env` argument into the web catalog leaves Glide
