@@ -1,6 +1,7 @@
 # Wine 11 joystick and gamepad probe
 
-Native Boxedwine opens controllers with host SDL3. The Wine 11 patch reads
+Boxedwine opens controllers with SDL3 on desktop and in the browser.
+The Wine 11 patch reads
 `/dev/input/boxedwine-v1` and builds HID devices with Wine's report helpers.
 It reuses the SDL Unix call slots, so leave **Enable SDL** checked in
 `joy.cpl`. Older engines without the node fall back to Wine's SDL backend.
@@ -12,8 +13,7 @@ The instance changes when a device is replaced. Zero means disconnected.
 Mapped gamepads use Wine's gamepad layout with signed sticks, positive
 triggers, a D-pad and XInput support. Other devices expose up to eight
 axes (X, Y, Z, Rx, Ry, Rz, slider, dial), four hats and 32 buttons.
-The current bridge is input-only. Rumble, force feedback and browser input
-are outside this implementation.
+The bridge is input-only. Rumble and force feedback are unsupported.
 
 ## Build and run
 
@@ -70,3 +70,36 @@ twice and close it. Combine it with `--inspect` for an attached controller.
 On the first tab, a mapped pad belongs in **Connected (XInput devices)**,
 while an ordinary stick belongs in **Connected (DirectInput devices)**.
 Both should be selectable on the DInput and Windows.Gaming.Input tabs.
+
+## Browser builds
+
+Use a current Emscripten build and Wine 11 filesystem revision 75 or later.
+Open the player on HTTPS or localhost, focus it and press a controller button
+before launching a game that only checks for controllers at startup.
+The browser decides which devices it exposes. SDL3 converts the standard
+Gamepad API layout to a gamepad with a D-pad hat and analog triggers.
+Nonstandard devices keep the axes and buttons exposed by the browser.
+
+In the multithreaded builds SDL runs on a worker. SDL 3.4.2 uses the main
+browser thread for polling but reads the device ID directly when connecting.
+The linker wrappers in `source/sdl/emscripten/joystick.cpp` proxy those three
+queries. Check whether the wrappers are still necessary when upgrading SDL.
+
+Build the three probes above, then run the following from the repository
+root with Python Playwright and Chromium installed. Use `--channel chrome`
+to run the installed Chrome browser instead.
+
+```sh
+for mode in Release MultiThreaded Jit MultiThreadedJit; do
+    python3 tools/buildWine/probes/joystick_web.py \
+        "project/emscripten/Build/$mode" /path/to/TinyCore15Wine11.0-web.zip \
+        tmp/joystick/bin || exit 1
+done
+```
+
+The test serves an isolated copy of each build on loopback. It simulates
+a joystick connected after startup for DirectInput 7, DirectInput 8 and
+WinMM, then starts with a standard gamepad attached for XInput and two
+passes through the four Game Controllers tabs. It replaces only the
+page's Gamepad API input. Physical controller visibility still needs a
+manual check with the target browser and device.

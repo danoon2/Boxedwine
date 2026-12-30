@@ -1293,7 +1293,6 @@ static bool cdromMenuHotkeyDown;
     return e->key.key == SDLK_F12 && (e->key.mod & SDL_KMOD_CTRL) && (e->key.mod & SDL_KMOD_SHIFT);
 }
 
-#ifndef __EMSCRIPTEN__
 namespace SdlJoystick {
 struct Controller {
     SDL_Joystick* joystick = nullptr;
@@ -1362,6 +1361,15 @@ static void add(SDL_JoystickID id) {
     if (type != SDL_JOYSTICK_TYPE_WHEEL && type != SDL_JOYSTICK_TYPE_FLIGHT_STICK &&
         type != SDL_JOYSTICK_TYPE_THROTTLE && SDL_IsGamepad(id)) {
         c->pad = SDL_OpenGamepad(id);
+#ifdef __EMSCRIPTEN__
+        // SDL's browser driver gives every joystick a default gamepad mapping.
+        // Only a standard Gamepad API layout gets a D-pad translated into a hat.
+        // Preserve the raw axes and button order for other devices.
+        if (c->pad && !SDL_GetNumJoystickHats(SDL_GetGamepadJoystick(c->pad))) {
+            SDL_CloseGamepad(c->pad);
+            c->pad = nullptr;
+        }
+#endif
     }
     c->joystick = c->pad ? SDL_GetGamepadJoystick(c->pad) : SDL_OpenJoystick(id);
     if (!c->joystick) return;
@@ -1472,12 +1480,9 @@ void handleEvent(const SDL_Event& e) {
     publishJoystick(c->state);
 }
 }
-#endif
 
 bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
-#ifndef __EMSCRIPTEN__
     SdlJoystick::handleEvent(*e);
-#endif
 #ifdef __EMSCRIPTEN__
     if (handledByBrowserMouse(*e)) return true;
 #endif

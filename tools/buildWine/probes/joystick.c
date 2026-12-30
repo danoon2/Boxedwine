@@ -54,10 +54,10 @@ static BOOL CALLBACK open_stick(const DIDEVICEINSTANCEA *info, void *context)
     return SUCCEEDED(hr) ? DIENUM_STOP : DIENUM_CONTINUE;
 }
 
-static int sample(LONG x, BOOL pressed, DWORD pov)
+static int sample(LONG x, BOOL pressed, DWORD pov, BOOL raw)
 {
-    if (x < 12000 && !pressed && LOWORD(pov) == 0xffff) return 1;
-    if (x > 53000 && pressed && pov == 9000) return 2;
+    if (x < 12000 && !pressed && (raw || LOWORD(pov) == 0xffff)) return 1;
+    if (x > 53000 && pressed && (raw || pov == 9000)) return 2;
     return 0;
 }
 
@@ -67,6 +67,7 @@ int main(int argc, char **argv)
     HRESULT hr;
     DIDEVCAPS caps = {sizeof(caps)};
     int direct = 0, winmm = 0;
+    BOOL raw = argc > 2 && !strcmp(argv[2], "raw");
     BOOL inspect = argc > 2 && !strcmp(argv[2], "inspect");
     if (argc > 1 && !freopen(argv[1], "w", stdout)) return 2;
     setbuf(stdout, NULL);
@@ -102,8 +103,8 @@ int main(int argc, char **argv)
         device->lpVtbl->Poll(device);
         hr = device->lpVtbl->GetDeviceState(device, sizeof(state), &state);
         result = joyGetPosEx(JOYSTICKID1, &joy);
-        if (SUCCEEDED(hr)) direct |= sample(state.lX, state.rgbButtons[0] & 128, state.rgdwPOV[0]);
-        if (!result) winmm |= sample(joy.dwXpos, joy.dwButtons & 1, joy.dwPOV);
+        if (SUCCEEDED(hr)) direct |= sample(state.lX, state.rgbButtons[0] & 128, state.rgdwPOV[0], raw);
+        if (!result) winmm |= sample(joy.dwXpos, joy.dwButtons & 1, joy.dwPOV, raw);
         printf("DI %#lx %ld %u %lu MM %u %lu %lu %lu\n", hr, state.lX, state.rgbButtons[0],
                state.rgdwPOV[0], result, joy.dwXpos, joy.dwButtons, joy.dwPOV);
         if (inspect && SUCCEEDED(hr) && !result)
@@ -120,7 +121,7 @@ int main(int argc, char **argv)
     device->lpVtbl->Release(device);
     di->lpVtbl->Release(di);
     if (inspect && direct == 3 && winmm == 3) { puts("PASS read controller"); return 0; }
-    if (caps.dwAxes != 4 || caps.dwButtons != 8 || caps.dwPOVs != 1 || direct != 3 || winmm != 3)
+    if (caps.dwAxes != 4 || caps.dwButtons != 8 || caps.dwPOVs != (raw ? 0 : 1) || direct != 3 || winmm != 3)
     {
         printf("FAIL DI=%d WinMM=%d\n", direct, winmm);
         return 1;

@@ -26,12 +26,28 @@ static int items(HWND page, int id, BOOL combo)
     return count;
 }
 
+/* The WGI tab can repaint continuously in a slow browser. An ordinary
+ * WM_TIMER generated only when the queue is idle can starve indefinitely.
+ * Post each step from a one-shot timer and still run it on the UI thread. */
+static HANDLE pending;
+static void CALLBACK advance(HWND, UINT, UINT_PTR, DWORD);
+
+static void CALLBACK notify(PVOID parameter, BOOLEAN fired)
+{
+    PostMessageW((HWND)parameter, WM_TIMER, 0, (LPARAM)advance);
+}
+
 static void CALLBACK advance(HWND unused, UINT msg, UINT_PTR timer, DWORD time)
 {
     HWND page;
     if (!sheet) EnumThreadWindows(GetCurrentThreadId(), find_sheet, 0);
     if (!sheet || !(page = PropSheet_GetCurrentPageHwnd(sheet))) return;
-    KillTimer(NULL, timer);
+    if (timer) KillTimer(NULL, timer);
+    if (pending)
+    {
+        DeleteTimerQueueTimer(NULL, pending, INVALID_HANDLE_VALUE);
+        pending = NULL;
+    }
     printf("step %u\n", step);
     switch (step % 4)
     {
@@ -58,7 +74,11 @@ static void CALLBACK advance(HWND unused, UINT msg, UINT_PTR timer, DWORD time)
     }
     step++;
     if (!PropSheet_SetCurSel(sheet, NULL, step % 4)) failures++;
-    SetTimer(NULL, 0, 700, advance);
+    if (!CreateTimerQueueTimer(&pending, NULL, notify, sheet, 1400, 0, WT_EXECUTEONLYONCE))
+    {
+        failures++;
+        PostMessageW(sheet, WM_CLOSE, 0, 0);
+    }
 }
 
 int main(int argc, char **argv)
@@ -72,6 +92,7 @@ int main(int argc, char **argv)
     if (!run || !run(NULL, CPL_INIT, 0, 0)) { puts("FAIL init"); return 1; }
     SetTimer(NULL, 0, 700, advance);
     run(NULL, CPL_DBLCLK, 0, 0);
+    if (pending) DeleteTimerQueueTimer(NULL, pending, INVALID_HANDLE_VALUE);
     run(NULL, CPL_STOP, 0, 0);
     run(NULL, CPL_EXIT, 0, 0);
     if (step != 8 || failures) { printf("FAIL joy.cpl failures=%u\n", failures); return 1; }

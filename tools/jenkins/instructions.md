@@ -167,7 +167,8 @@ The browser manifest pins its size and SHA-256. On master, native and browser
 automation use the checkout's filesystem 75 pin at
 `https://boxedwine.org/v2/75/TinyCore15Wine11.0.zip`. Revision 75 adds
 native joystick and gamepad input through winebus. Both archives include the
-Game Controllers fixes. Browser controller input is not yet supported.
+Game Controllers fixes. The [browser controller probe](../buildWine/probes/joystick.md#browser-builds)
+exercises each Emscripten build against the web archive.
 The standalone automation105 bundle retains its original revision 73 pin.
 Jenkins uses the checkout's filesystem.properties for all workers.
 Artifacts and validation for revision 75 are in `tmp/filesystem-v75-release`.

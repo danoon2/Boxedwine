@@ -121,7 +121,7 @@ bool KNativeSystem::init(VideoOption videoOption, bool allowAudio) {
 
 void KNativeSystem::initWindow(U32 cx, U32 cy, U32 bpp, int scaleX, int scaleY, const BString& scaleQuality, U32 fullScreen, U32 vsync) {
     screen = std::make_shared<KNativeScreenSDL>(cx, cy, bpp, scaleX, scaleY, scaleQuality, fullScreen, vsync);
-#if !defined(__EMSCRIPTEN__) && !defined(__TEST)
+#ifndef __TEST
     SdlJoystick::init();
 #endif
 }
@@ -267,7 +267,7 @@ void KNativeSystem::closeVulkanWindow(U32 nativeId) {
 }
 
 void KNativeSystem::shutdown() {
-#if !defined(__EMSCRIPTEN__) && !defined(__TEST)
+#ifndef __TEST
     SdlJoystick::shutdown();
 #endif
 #ifdef __APPLE__

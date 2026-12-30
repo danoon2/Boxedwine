@@ -19,7 +19,7 @@ per-release Markdown notes or reports.
 
 Revision 75 adds [joystick and gamepad support](probes/joystick.md) through
 Wine 11 winebus on native builds. Both variants include the Game Controllers
-fixes. The browser does not yet supply controller input.
+fixes. Browser builds with the SDL3 controller bridge can use either archive.
 
 On master, native catalogs, automation, Wine tests and web builds use the
 numbered archives at `/v2/75/`. The `release/26R2` branch uses `/v2/26R2/`.
