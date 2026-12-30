@@ -4,6 +4,8 @@
 
 The current supported host environment is Debian or WSL running Debian/Ubuntu-style packages.
 
+For local Wine 11 controller testing, see the [winebus joystick probe](probes/joystick.md).
+
 For a patch release, start with the [filesystem release checklist](RELEASING.md).
 It covers both variants, native UI catalog hashes, web/Jenkins pins, automation
 bundles, validation, and publication order. Review it before starting builds.

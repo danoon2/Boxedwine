@@ -163,6 +163,7 @@ void testFinalMappedRetirementSerializesNewRetain();
 void testMmapRejectsFileOffsetOverflowBeforeReplacement();
 void testMlockValidatesMappedAccessibleRange();
 void testEventWriteAcceptsReadOnlySource();
+void testJoystickReportReads();
 void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
@@ -1348,6 +1349,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapRejectsFileOffsetOverflowBeforeReplacement, "Test mmap rejects file offset overflow before replacement", TEST_ENTRY_SERIAL},
     {testMlockValidatesMappedAccessibleRange, "Test mlock validates mapped accessible ranges", TEST_ENTRY_SERIAL},
     {testEventWriteAcceptsReadOnlySource, "Test eventfd write accepts read-only source", TEST_ENTRY_SERIAL},
+    {testJoystickReportReads, "Test winebus joystick snapshots, partial reads and disconnect", TEST_ENTRY_SERIAL},
     {testEventReadPreservesPrivateClone, "Test eventfd read preserves private clone", TEST_ENTRY_SERIAL},
     {testMemoryCompareAcceptsReadOnlyPages, "Test memory comparison accepts read-only pages", TEST_ENTRY_SERIAL},
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
