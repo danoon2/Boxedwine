@@ -484,6 +484,166 @@ void testWasmJitLoopRegisterFaults() {
     }
 }
 
+namespace {
+
+const U32 CARRY_FLAGS = CF | PF | AF | ZF | SF | OF;
+
+U32 resultFlags(U32 value) {
+    U32 parity = value & 0xff;
+    parity ^= parity >> 4; parity ^= parity >> 2; parity ^= parity >> 1;
+    return (value ? 0 : ZF) | ((value >> 31) ? SF : 0) | ((parity & 1) ? 0 : PF);
+}
+
+// a + b + carry
+U32 addFlags(U32 a, U32 b, U32 carry, U32& value) {
+    value = a + b + carry;
+    return resultFlags(value) | (((U64)a + b + carry) >> 32 ? CF : 0) |
+        (((a ^ b ^ value) & 0x10) ? AF : 0) | ((~(a ^ b) & (a ^ value)) >> 31 ? OF : 0);
+}
+
+// a - b - carry
+U32 subFlags(U32 a, U32 b, U32 carry, U32& value) {
+    value = a - b - carry;
+    return resultFlags(value) | ((U64)a < (U64)b + carry ? CF : 0) |
+        (((a ^ b ^ value) & 0x10) ? AF : 0) | (((a ^ b) & (a ^ value)) >> 31 ? OF : 0);
+}
+
+void pushBytes(std::initializer_list<U8> bytes) {
+    for (U8 b : bytes) testPushCode8(b);
+}
+
+void compileCarryBlock() {
+    CPU* cpu = testContext().cpu;
+    DecodedOp* entry = cpu->getNextOp();
+    entry->runCount = JIT_RUN_COUNT + 1;
+    startNewJIT(cpu, TEST_CODE_ADDRESS, entry);
+    if (!entry->pfnJitCode) testFail("WASM forwarded carry block did not compile");
+}
+
+// add eax,b
+void emitCarryAdd(U32 form, U32 b) {
+    if (form == 0) pushBytes({0x01, 0xc8});                       // add eax,ecx
+    else if (form == 1) { pushBytes({0x81, 0xc0}); testPushCode32(b); } // add eax,imm
+    else pushBytes({0x03, 0x47, 0x10});                           // add eax,[edi+16]
+}
+
+// adc/sbb ebx,d
+void emitCarryConsumer(U32 form, bool sbb, U32 d) {
+    const U8 op = sbb ? 3 : 2;
+    if (form == 0) pushBytes({(U8)(op * 8 + 1), 0xeb});           // adc ebx,ebp
+    else if (form == 1) { pushBytes({0x81, (U8)(0xc3 + op * 8)}); testPushCode32(d); } // adc ebx,imm
+    else pushBytes({(U8)(op * 8 + 3), 0x5e, 0x20});               // adc ebx,[esi+32]
+}
+
+} // namespace
+
+void testWasmJitForwardedCarry() {
+    const struct { U32 a, b; } sums[] = {{0, 0}, {1, 0xffffffff}, {0xffffffff, 1}, {0xffffffff, 0xffffffff},
+        {0x7fffffff, 1}, {0x80000000, 0x80000000}, {0x12345678, 0x12345678}, {0xffffffff, 0}};
+    // Between the add and its consumer: nothing, a load, a store, both with
+    // register moves, a move of the add's result, and an op that sets flags.
+    for (U32 between = 0; between < 6; ++between) for (U32 producer = 0; producer < 3; ++producer)
+    for (U32 consumer = 0; consumer < 3; ++consumer) for (bool sbb : {false, true})
+    for (const auto& operands : sums) for (U32 d : {0u, 0xffffffffu}) {
+        const U32 a = operands.a, b = operands.b;
+        const U32 c = 0x80000000;
+        testNewInstruction(CARRY_FLAGS);
+        auto& ctx = testContext(); CPU* cpu = ctx.cpu;
+        cpu->reg[0].u32 = a; cpu->reg[1].u32 = b; cpu->reg[2].u32 = 0x11223344;
+        cpu->reg[3].u32 = c; cpu->reg[5].u32 = d;
+        cpu->reg[6].u32 = 0x100; cpu->reg[7].u32 = 0x200;
+        ctx.memory->writed(TEST_HEAP_ADDRESS + 0x100, 0xa5);
+        ctx.memory->writed(TEST_HEAP_ADDRESS + 0x120, d);
+        ctx.memory->writed(TEST_HEAP_ADDRESS + 0x200, 0);
+        ctx.memory->writed(TEST_HEAP_ADDRESS + 0x210, b);
+        emitCarryAdd(producer, b);
+        if (between == 1 || between == 3) pushBytes({0x8a, 0x16});   // mov dl,[esi]
+        if (between == 2 || between == 3) pushBytes({0x88, 0x17});   // mov [edi],dl
+        if (between == 3) pushBytes({0x89, 0xc1, 0x8d, 0x49, 0x05}); // mov ecx,eax; lea ecx,[ecx+5]
+        if (between == 4) pushBytes({0x89, 0xc2, 0xb8, 9, 0, 0, 0}); // mov edx,eax; mov eax,9
+        if (between == 5) pushBytes({0x83, 0xc2, 0x01});             // add edx,1
+        emitCarryConsumer(consumer, sbb, d);
+        pushBytes({0x9c, 0x59}); // pushfd; pop ecx
+        compileCarryBlock();
+        testRunCPU();
+
+        U32 sum, other, value;
+        U32 carry = (addFlags(a, b, 0, sum) & CF) ? 1 : 0;
+        if (between == 5) carry = (addFlags(0x11223344, 1, 0, other) & CF) ? 1 : 0;
+        const U32 flags = sbb ? subFlags(c, d, carry, value) : addFlags(c, d, carry, value);
+        const U32 edx = between == 1 || between == 3 ? 0x112233a5 : between == 4 ? sum : between == 5 ? 0x11223345 : 0x11223344;
+        const U32 stored = between == 2 ? 0x44 : between == 3 ? 0xa5 : 0;
+        if (cpu->reg[0].u32 != (between == 4 ? 9 : sum) || cpu->reg[2].u32 != edx || cpu->reg[3].u32 != value ||
+            ((cpu->reg[1].u32 ^ flags) & CARRY_FLAGS) || ctx.memory->readd(TEST_HEAP_ADDRESS + 0x200) != stored) {
+            testFail("WASM forwarded carry between=%u producer=%u consumer=%u sbb=%u a=%x b=%x d=%x: ebx %x expected %x, flags %x expected %x",
+                between, producer, consumer, sbb, a, b, d, cpu->reg[3].u32, value, cpu->reg[1].u32 & CARRY_FLAGS, flags);
+            return;
+        }
+    }
+
+    // A jump that lands between the add and its consumer brings its own carry.
+    for (bool skip : {false, true}) for (bool toMove : {false, true}) for (bool wraps : {false, true}) for (bool incoming : {false, true}) {
+        testNewInstruction(0);
+        auto& ctx = testContext(); CPU* cpu = ctx.cpu;
+        cpu->reg[0].u32 = 0xffffffff; cpu->reg[1].u32 = wraps ? 1 : 0;
+        cpu->reg[2].u32 = incoming ? 0xffffffffu : 5; cpu->reg[3].u32 = 0;
+        cpu->reg[6].u32 = skip ? 0 : 1;
+        pushBytes({0x85, 0xf6});                                 // test esi,esi
+        pushBytes({0x0f, 0x94, 0xc3});                           // setz bl
+        pushBytes({0x83, 0xc2, 0x01});                           // add edx,1 (incoming carry)
+        pushBytes({0x8d, 0x4e, 0xff, 0xe3, (U8)(toMove ? 2 : 4)}); // lea ecx,[esi-1]; jecxz over the add
+        pushBytes({0x01, 0xf8});                                 // add eax,edi
+        pushBytes({0x89, 0xc5});                                 // mov ebp,eax
+        pushBytes({0x83, 0xd3, 0x00});                           // adc ebx,0
+        cpu->reg[7].u32 = wraps ? 1 : 0;
+        compileCarryBlock();
+        testRunCPU();
+        // esi=1 makes ecx zero, so the jump is taken when skip is false.
+        const U32 expected = (skip ? 1 : 0) + ((skip ? wraps : incoming) ? 1 : 0);
+        if (cpu->reg[3].u32 != expected) {
+            testFail("WASM forwarded carry at a jump target skip=%u toMove=%u wraps=%u incoming=%u: %x expected %x",
+                skip, toMove, wraps, incoming, cpu->reg[3].u32, expected);
+        }
+    }
+}
+
+void testWasmJitForwardedCarryFaults() {
+    // A fault after the add must report the add's own flags: the program can
+    // resume at the faulting instruction and then use the carry.
+    for (U32 access = 0; access < 3; ++access) for (U32 producer = 0; producer < 2; ++producer)
+    for (bool sbb : {false, true}) for (U32 a : {0u, 1u, 0x7fffffffu, 0xffffffffu}) {
+        testNewInstruction(CF | OF);
+        auto& ctx = testContext(); CPU* cpu = ctx.cpu;
+        const U32 page = TEST_HEAP_ADDRESS + 0x2000;
+        cpu->reg[0].u32 = a; cpu->reg[1].u32 = 1; cpu->reg[2].u32 = 0x11223344;
+        cpu->reg[3].u32 = 100; cpu->reg[5].u32 = 7;
+        cpu->reg[6].u32 = 0x2000; cpu->reg[7].u32 = 0x2000;
+        emitCarryAdd(producer, 1);
+        const U32 fault = ctx.codeIp;
+        if (access == 0) pushBytes({0x8a, 0x16});      // mov dl,[esi]
+        else if (access == 1) pushBytes({0x88, 0x17}); // mov [edi],dl
+        emitCarryConsumer(access == 2 ? 2 : 0, sbb, 7); // access 2: adc ebx,[esi+32] faults
+        auto oldAction = ctx.process->sigActions[K_SIGSEGV];
+        auto& action = ctx.process->sigActions[K_SIGSEGV];
+        action.reset(); action.flags = K_SA_SIGINFO; action.handlerAndSigAction = ctx.codeIp;
+        testPushCode8(0xcd); testPushCode8(0x97);
+        compileCarryBlock();
+        ctx.memory->mprotect(ctx.thread, page, K_PAGE_SIZE, access == 1 ? K_PROT_READ : 0);
+        testRunCPU();
+        ctx.memory->mprotect(ctx.thread, page, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
+        U32 sum;
+        const U32 flags = addFlags(a, 1, 0, sum);
+        const U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+        if (!uc || ctx.memory->readd(uc + 0x40) != sum || ctx.memory->readd(uc + 0x34) != 100 ||
+            ctx.memory->readd(uc + 0x4c) != fault - TEST_CODE_ADDRESS ||
+            ((ctx.memory->readd(uc + 0x54) ^ flags) & CARRY_FLAGS)) {
+            testFail("WASM forwarded carry fault access=%u producer=%u sbb=%u a=%x: flags %x expected %x", access, producer, sbb, a,
+                uc ? ctx.memory->readd(uc + 0x54) & CARRY_FLAGS : 0, flags);
+        }
+        ctx.process->sigActions[K_SIGSEGV] = oldAction;
+    }
+}
+
 void testWasmJitLoopRegisterCodeWrite() {
     testNewInstruction(0);
     auto& ctx = testContext();

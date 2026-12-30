@@ -5652,7 +5652,7 @@ JitWasmCodeGen::JitWasmCodeGen(CPU* cpu) : JitSSE(cpu) {
         { 1,  WasmType::I32 },  // direct-loop budget (local 67)
         { WASM_XMM_LOCAL_COUNT, WasmType::V128 }, // cached XMM registers (locals 68-75)
         { 8, WasmType::F64 },  // persistent x87 values (locals 76-83)
-        { 19, WasmType::I32 }, // x87 metadata (84-100), flag result (101), loop carry (102)
+        { 20, WasmType::I32 }, // x87 metadata (84-100), flag result (101), loop carry (102), forwarded carry (103)
     });
 
     m_gpLoaded.fill(false);
@@ -11395,7 +11395,58 @@ bool JitWasmCodeGen::canKeepPublishedFlagType(DecodedOp* op) const {
     }
 }
 
+static bool isCarryConsumer(DecodedOp* op) {
+    switch (op->inst) {
+    case AdcR32R32: case AdcR32E32: case AdcR32I32:
+    case SbbR32R32: case SbbR32E32: case SbbR32I32:
+        return !op->lock;
+    default:
+        return false;
+    }
+}
+
+// Generated code is entered only at the block start and at jump targets, so an
+// add and a later adc/sbb with nothing but moves between them always run
+// together and the carry can stay in a local. The lazy flags are still
+// published, because a move can fault and resume in another block, unless the
+// two are adjacent and the consumer cannot fault and replaces every flag.
+void JitWasmCodeGen::findCarryConsumer(DecodedOp* producer) {
+    m_carryProducer = nullptr;
+    m_carryConsumer = nullptr;
+    m_carryReady = false;
+    m_carryUnpublished = false;
+    if (producer->lock || (producer->inst != AddR32R32 && producer->inst != AddR32I32 && producer->inst != AddR32E32)) return;
+    U32 eip = currentEip + producer->len;
+    DecodedOp* op = producer->next;
+    for (U32 count = 0; op && count < 8 && eip <= lastOpEip; ++count, eip += op->len, op = op->next) {
+        if (op->flags2 & OP_FLAG2_JUMP_TARGET) return;
+        for (const auto& target : m_forwardTargets) if (target.eip == eip) return;
+        for (const auto& loop : m_directLoops) {
+            if (loop.targetEip == eip) return;
+            for (const auto& target : loop.forwardTargets) if (target.eip == eip) return;
+        }
+        if (isCarryConsumer(op)) {
+            m_carryProducer = producer;
+            m_carryConsumer = op;
+            m_carryUnpublished = !count && !instructionInfo[op->inst].readMemWidth;
+            return;
+        }
+        switch (op->inst) {
+        case Nop:
+        case MovR8R8: case MovR32R32: case MovR8I8: case MovR32I32: case LeaR32:
+        case MovR8E8: case MovE8R8: case MovR32E32: case MovE32R32:
+            break;
+        default:
+            return;
+        }
+    }
+}
+
 void JitWasmCodeGen::storeLazyFlagType(LazyFlagType flags) {
+    if (m_carryUnpublished && m_carryProducer == currentOp) {
+        m_publishedLazyFlagType = FLAGS_NULL;
+        return;
+    }
     if (flags == FLAGS_CFOF) {
         // Rotates replace CF/OF but retain the previous lazy state for the
         // other flags. Consecutive rotates must keep that original state.
@@ -11414,14 +11465,21 @@ void JitWasmCodeGen::storeLazyFlagsDest(RegPtr reg) {
     // isHigh regs point at the high byte of reg[0..3]; pushRegValue already
     // shifts right 8 for them, so a b8 store at dst.u32's low byte is
     // correct (the lazy-flag code reads dst.u8). Non-high regs go in as b32.
+    if (m_carryProducer && m_carryProducer == currentOp) {
+        pushRegValue(reg);
+        m_emitter.emitLocalSet(WASM_FORWARD_CARRY_LOCAL);
+        if (m_carryUnpublished) return;
+    }
     writeCPU(reg->isHigh ? JitWidth::b8 : JitWidth::b32,
              (U32)offsetof(CPU, dst.u32), reg);
 }
 void JitWasmCodeGen::storeLazyFlagsSrc(RegPtr reg) {
+    if (m_carryUnpublished && m_carryProducer == currentOp) return;
     writeCPU(reg->isHigh ? JitWidth::b8 : JitWidth::b32,
              (U32)offsetof(CPU, src.u32), reg);
 }
 void JitWasmCodeGen::storeLazyFlagsSrc(U32 value) {
+    if (m_carryUnpublished && m_carryProducer == currentOp) return;
     writeCPUValue(JitWidth::b32, (U32)offsetof(CPU, src.u32), value);
 }
 U32 JitWasmCodeGen::findFlagResultForwardEnd(DecodedOp* producer) const {
@@ -11439,6 +11497,15 @@ U32 JitWasmCodeGen::findFlagResultForwardEnd(DecodedOp* producer) const {
 }
 
 void JitWasmCodeGen::storeLazyFlagsResult(RegPtr reg) {
+    if (m_carryProducer && m_carryProducer == currentOp) {
+        // The local holds the original destination: carry = result < original.
+        pushRegValue(reg);
+        m_emitter.emitLocalGet(WASM_FORWARD_CARRY_LOCAL);
+        m_emitter.emitOp(WASM_I32_LT_U);
+        m_emitter.emitLocalSet(WASM_FORWARD_CARRY_LOCAL);
+        m_carryReady = true;
+        if (m_carryUnpublished) return;
+    }
     writeCPU(reg->isHigh ? JitWidth::b8 : JitWidth::b32,
              (U32)offsetof(CPU, result.u32), reg);
     U32 end = std::getenv("BOXEDWINE_WASM_FLAG_FORWARD") ? findFlagResultForwardEnd(currentOp) : 0;
@@ -11498,6 +11565,14 @@ RegPtr JitWasmCodeGen::getCF() {
         // The normal lazy-state stores still publish it for faults and exits.
         m_emitter.emitLocalGet(WASM_LOOP_CARRY_LOCAL);
         m_emitter.emitLocalSet(r->hardwareReg());
+        return r;
+    }
+
+    if (m_carryReady && m_carryConsumer == currentOp) {
+        m_emitter.emitLocalGet(WASM_FORWARD_CARRY_LOCAL);
+        m_emitter.emitLocalSet(r->hardwareReg());
+        // The skipped stores leave an older type in memory.
+        if (m_carryUnpublished) currentLazyFlags = FLAGS_NULL;
         return r;
     }
 
@@ -13594,6 +13669,7 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
     // warmup state, just as they do in the native backends.
     currentOp = op;
     m_currentWasmOp = op;
+    if (m_carryConsumer != op && instructionInfo[op->inst].flagsSets) findCarryConsumer(op);
     if ((op->flags2 & OP_FLAG2_JUMP_TARGET) || !canKeepPublishedFlagType(op)) m_publishedLazyFlagType = FLAGS_NULL;
     const bool insideResultSpan = m_forwardedResultEndEip && currentEip <= m_forwardedResultEndEip &&
         !instructionInfo[op->inst].flagsSets && canKeepPublishedFlagType(op);
