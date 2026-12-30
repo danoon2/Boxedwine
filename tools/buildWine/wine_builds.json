@@ -746,6 +746,14 @@
       },
       "apply_patch": "wine11_floodfill_color_mask.patch",
       "reason": "Ignore unused alpha bits when matching flood-fill colors so presenting a window cannot let Bang! Bang!'s ground fill cross its black terrain boundary"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_timezone_startup_lookup.patch",
+      "reason": "Try the stored time zone first and load tzres.dll names only when it changes, saving about 60 ms per process start in browser builds"
     }
   ]
 }
