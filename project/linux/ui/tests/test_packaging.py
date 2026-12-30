@@ -48,8 +48,9 @@ class PackagingTests(unittest.TestCase):
         for relative in ('boxedwine-ui', 'Runtime/boxedwine-engine', 'CommandLine/boxedwine'):
             self.assertTrue(os.access(destination / relative, os.X_OK), relative)
         for relative in ('ui/resources/org.boxedwine.Boxedwine.png', 'ui/resources/WindowsSupport/packages.json',
-                         'ui/resources/demo-catalog.lock.json', 'org.boxedwine.Boxedwine.desktop', 'README.md'):
+                         'ui/resources/demo-catalog.lock.json', 'org.boxedwine.Boxedwine.desktop'):
             self.assertTrue((destination / relative).is_file(), relative)
+        self.assertEqual((destination / 'README.md').read_bytes(), (UI / 'README.portable.md').read_bytes())
         self.assertFalse((destination / 'boxedwine-engine').exists())
         # Import the shipped module, not the checkout's module, from elsewhere.
         result = subprocess.check_output([sys.executable, '-c',

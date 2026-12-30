@@ -128,8 +128,8 @@ class PublishWorkflowTests(unittest.TestCase):
         artifact = self.root / "build.zip"
         artifact.write_bytes(b"stale or partial build")
         self.environment["BUILD_SITE_ARTIFACT"] = str(artifact)
-        for mode in ("SingleThreaded", "MultiThreaded", "SingleThreadedJit", "MultiThreadedJit"):
-            (self.root / "project/linux/Deploy/Web" / mode).mkdir(parents=True)
+        for mode in ("st", "mt", "st-jit", "mt-jit"):
+            (self.root / "project/linux/Deploy/Web/www" / mode).mkdir(parents=True)
         apps = self.remote / 'demos/apps'
         apps.mkdir(parents=True, exist_ok=True)
         (apps / 'demos.json').write_text('{"demos": {}}')
@@ -265,9 +265,9 @@ class PublishWorkflowTests(unittest.TestCase):
                 (demo / 'old.zip').write_bytes(b'historical archive')
                 (demo / 'boxedwine.wasm').write_bytes(b'historical runtime')
                 (demo / 'index.html').write_text('historical demo links')
-        for mode in ('SingleThreaded', 'MultiThreaded', 'SingleThreadedJit', 'MultiThreadedJit'):
-            runtime = self.root / 'project/linux/Deploy/Web' / mode
-            for name in ('boxedwine.html', 'boxedwine.js', 'boxedwine-shell.js', 'boxedwine.css', 'boxedwine.wasm'):
+        for mode in ('st', 'mt', 'st-jit', 'mt-jit'):
+            runtime = self.root / 'project/linux/Deploy/Web/www' / mode
+            for name in ('boxedwine.html', 'boxedwine.js', 'boxedwine-shell.js', 'boxedwine.css', 'boxedwine.wasm', 'fsfs.js'):
                 (runtime / name).write_bytes((mode + '/' + name).encode())
             (runtime / 'stale.zip').write_bytes(b'must not be published')
 
@@ -287,9 +287,22 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(1, sum(call['phase'] == 'upload' for call in calls))
         self.assertNotIn('--delete', next(call['args'] for call in calls if call['phase'] == 'upload'))
         build = self.remote / 'demos/build/test__branch/7'
+        player = (build / 'demo-player.js').read_text(encoding='utf-8')
+        settings = json.loads(re.search(r'^const config = (.*);$', player, re.M)[1])
+        self.assertEqual({'installed.zip', 'game.zip'}, set(settings['apps']))
+        for name, app in settings['apps'].items():
+            self.assertEqual((shared / name).stat().st_size, app['bytes'])
+            self.assertEqual('/builds/demos/apps/', app['base'])
+            self.assertRegex(app['revision'], '^[0-9a-f]{64}$')
+        root = settings['roots'][profile['filename']]
+        self.assertEqual(profile['filesystem_version'], root['version'])
+        self.assertEqual(profile['sha256'], root['sha256'])
+        self.assertEqual(profile['size'], root['bytes'])
         self.assertFalse(list(build.rglob('*.zip')))
         self.assertFalse(list(build.rglob('*.png')))
         self.assertEqual(4, len(list(build.rglob('boxedwine.wasm'))))
+        for mode in ('st', 'mt', 'st-jit', 'mt-jit'):
+            self.assertEqual((build / mode / 'fsfs.js').read_text(), mode + '/fsfs.js')
         for page in (build / 'index.html', self.remote / 'demos/index.html'):
             contents = page.read_text()
             queries = [parse_qs(urlsplit(unescape(link)).query) for link in re.findall(r'href="([^"]+boxedwine.html\?[^"]+)"', contents)]

@@ -1,3 +1,19 @@
+v74 Dec 29, 2026 Fix DirectPlay 8 LAN discovery from macOS. Use revision 74 on both computers so the Mac can find a Rise of Nations game hosted on Windows.
+
+v73 Dec 28, 2026 Host and join Rise of Nations games on a trusted IPv4 LAN with matching Boxedwine peers. This DirectPlay 8 transport is incompatible with Microsoft DirectPlay.
+
+v72 Dec 27, 2026 Restore X11 focus when a game window appears after a startup dialog. Halo Trial keeps full mouse turning with Wine's normal capture checks in place.
+
+v71 Dec 27, 2026 Fix the 90-degree turning limit in Halo Trial. Wine now captures relative mouse movement when a startup dialog closes and leaves X11 focus on the desktop.
+
+v70 Dec 27, 2026 Fix the music volume slider in Rise of Nations. DirectMusic now adjusts playing waves independently on each audio path. Compatible Boxedwine engines accelerate DirectSound resampling and mixing.
+
+v69 Dec 25, 2026 Restore music and sound effects in Rise of Nations. DirectMusic now decodes Microsoft ADPCM audio before sending it to DirectSound.
+
+v68 Dec 25, 2026 Fix the black screen at the Rise of Nations main menu. Disconnected DirectShow video renderers no longer open an empty window that takes focus from the game.
+
+v67 Dec 19, 2026 Fix half-speed voices in Spherejongg, F-22 Raptor and F-16 Multirole Fighter. Wine now converts audio when the OSS device cannot play the requested sample rate.
+
 v66 Dec 14, 2026 Fix a crash in F-22 Raptor when changing music after a flight. Wine now removes failed MIDI streams from its lookup table before freeing them.
 
 v65 Dec 14, 2026 Fix a hang when skipping the System Shock 2 intro. Wine now cancels pending GStreamer buffer reads before waiting for DirectShow playback threads to stop.

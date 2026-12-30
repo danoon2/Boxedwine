@@ -21,6 +21,8 @@
 
  // Not all Linux kenerals have the same layout, but this is a common one that seems to be used by many, other option is 0x80000
 #define ADDRESS_PROCESS_MMAP_START		     0xC0000
+// first page searched for guest mappings below ADDRESS_PROCESS_MMAP_START
+#define ADDRESS_PROCESS_MMAP_LOW_START	     0x10000
 #define ADDRESS_PROCESS_LOADER			     0xF0000
 #define ADDRESS_PROCESS_FRAME_BUFFER_ADDRESS 0xF8000000
 
@@ -343,7 +345,7 @@ public:
     user_desc* getLDT(U32 index);
     std::shared_ptr<SHM> allocSHM(U32 key, U32 afterIndex);
     std::shared_ptr<SHM> getSHM(U32 key);
-    void attachSHM(U32 address, const std::shared_ptr<SHM>& shm);
+    U32 attachSHM(KThread* thread, U32 address, const std::shared_ptr<SHM>& shm, U32 permissions);
     void printMappedFiles();
     void cleanupProcess();
     MappedFilePtr getMappedFile(U32 key);
@@ -449,8 +451,7 @@ private:
     BHashTable<U32, std::shared_ptr<SHM>> privateShm; // key is shmid
     BOXEDWINE_MUTEX privateShmMutex;
 
-    BHashTable<U32, std::shared_ptr<AttachedSHM>> attachedShm; // key is attached address
-    BOXEDWINE_MUTEX attachedShmMutex;
+    void cloneShmAttachmentsLocked(const KProcessPtr& from);
 
     friend class KMemory;
     friend class KSystem;

@@ -160,16 +160,29 @@ The downloaded ZIP is unchanged. See the
 [runner instructions](../automation/BoxedWineRunner/README.md#native-filesystem) for local use
 and the [release checklist](../buildWine/RELEASING.md) for advancing the pin.
 
-The current app archive is `automation102.zip`, served to Jenkins workers at
-`http://192.168.48.93/automation/automation102.zip` from `/automation` on that
+The current app archive is `automation105.zip`, served to Jenkins workers at
+`http://192.168.48.93/automation/automation105.zip` from `/automation` on that
 server. Apache restricts the route to the LAN and disables directory listings.
 The browser manifest pins its size and SHA-256. On master, native and browser
-automation use the checkout's filesystem 66 pin at
-`https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip`. Revision 66 fixes a
-crash when F-22 Raptor changes music after a failed MIDI stream open.
-The standalone automation102 bundle and the 26R2 branch use `/v2/26R2/`.
-Automation102 leaves all recordings and references unchanged. Artifacts and
-validation are in `tmp/filesystem-v66-release`.
+automation use the checkout's filesystem 74 pin at
+`https://boxedwine.org/v2/74/TinyCore15Wine11.0.zip`. Revision 74 fixes
+DirectPlay 8 LAN discovery from macOS with matching Boxedwine peers. Browser
+networking requires a configured gateway.
+The standalone automation105 bundle retains its original revision 73 pin.
+Jenkins uses the checkout's filesystem.properties for all workers.
+Artifacts and validation for revision 74 are in `tmp/filesystem-v74-release`.
+
+Automation105 uses the existing x86 NVIDIA reference for 3DMark2001's second
+image-quality scene on native Metal, Adreno and Asahi. All three ARM64
+renderers match it after the x87 rounding correction. The other scenes,
+WebGL recordings and pixel comparison rules are unchanged.
+
+Automation104 extends only Tropico's wait for `completed.png` to 600 seconds.
+The MT interpreter on the Linux M1 can spend more than five minutes copying
+files. The subsequent DirectX and launch dialogs use the default 300 seconds.
+On `linux-aarch64`, 3DMark2001 selects `webgl-asahi`. Its four quality images
+come from the M1's `IQ01I_LastI.bmp` through `IQ04I_LastI.bmp` outputs, using
+the original WebGL recording's rectangles. The native Asahi profile is separate.
 
 Automation101 checks the Pause label in the Steel Soldiers Metal browser
 recording, holds P for two seconds to resume and waits for the gameplay HUD
@@ -192,7 +205,7 @@ Ski Resort Extreme's music still needs DirectMusic scripting support.
 Revision 59's full and web archives are published and verified at `/v2/59/`;
 `/v2/latest` still selects revision 59. Release records
 are in `tmp/filesystem-v59-release`. Both local and published build site tools
-select the web ZIP under `/v2/66/` on master.
+select the web ZIP under `/v2/74/` on master.
 Automation98 installs System Shock 2's Indeo codec and checks the dialogs that
 the earlier recording skipped. Its clean Windows Win32 and x64 qualification
 includes successful codec installation and registration, all existing gameplay
@@ -547,6 +560,13 @@ to finish writing files and registry data. Success requires exit code 111, a
 successful filesystem flush and no uncaught browser errors. A premature browser
 exit or timeout fails. Failed apps retry from installation with a new profile;
 other apps and targets still run. No existing desktop Chrome process is killed.
+
+The four app automation targets use `-sEXIT_RUNTIME=1` so `Module.onExit` can
+flush IndexedDB and report the result. Leave `--emrun` off these targets.
+Emscripten 7.0.5 activates its browser exit hook on `127.0.0.1` and can close
+the tab before the flush completes. The client sends failure screenshots
+through `Module.boxedwineAutomationFileDump` and waits for uploads before
+reporting the result.
 
 Build and run locally from WSL with the pinned emsdk activated:
 
@@ -1315,6 +1335,28 @@ visible to the browser when its package isolates `/tmp`). Jenkins runs the
 JavaScript checks before each unit-test build and the Firefox checks once in
 the ST build.
 
+# Web package in the Jenkins build
+
+The Emscripten stage runs `tools/jenkins/package-web.sh` from
+`project/emscripten` after the four normal builds. It creates `Deploy/Web`
+for the `web` stash. The main build ZIP includes that folder directly.
+The publisher reads only the players in `Web/www/{st,st-jit,mt,mt-jit}`
+for the hosted demo pages and continues to reference shared demo assets.
+
+The Linux x64 worker uses Go 1.24+ if available. Otherwise the helper
+downloads a checksum-pinned Go SDK to the worker's user cache under
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/web`. Pinball is cached there
+after verification. Set `BOXEDWINE_PINBALL_ZIP` to use an existing local
+copy. Go is only needed to build the launchers.
+
+The build records the engine commit's web filesystem version, filename,
+size and SHA-256 in `Web/launchers/filesystem.json`. The first local launch
+downloads the numbered ZIP into `Web/www/data/`. If the download fails,
+the launcher prints the URL and exact destination. The same instructions
+are in `Web/README.txt` and `Web/www/guide.html` for manual hosting.
+The [offline release](../../project/emscripten/buildInstructions.md#package-the-offline-web-demo)
+continues to include the verified filesystem.
+
 # Local Build Site
 
 `local-build-site.sh` builds a local copy of the Boxedwine web demo site so Emscripten builds can be tested in a browser before publishing anything.
@@ -1328,7 +1370,7 @@ The script mirrors the existing public build site, builds single-threaded, multi
    - Otherwise it falls back to `wget` from `https://boxedwine.org/builds/`.
 2. Hydrates demo assets for local use.
    - Demo app ZIPs and `demos.json` are refreshed when the public files are newer; unchanged local files are retained.
-   - The web filesystem comes from `https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
+   - The web filesystem comes from `https://boxedwine.org/v2/74/TinyCore15Wine11.0-web.zip`. The release manifest pins its exact size and SHA-256.
    - A demo selects GDI with `"directDrawRenderer": "gdi"` in `demos.json`. The generated launcher sets the registry before running the executable or existing batch file. Other demos retain Wine's default renderer without a registry command.
    - Each app ZIP, or overlay ZIP list when no app ZIP is present, gets its own persistent Wine root and D: drive in IndexedDB. Games on the same origin keep separate registries, settings, and saves; the same game shares its storage across all four runtime modes and subsequent builds.
    - Existing full `TinyCore15Wine11.0.zip`, `boxedwine.3.zip`, and `boxedwine.gdi.3.zip` selections are migrated to the current web root when it is available; GDI selections become a launch setting. Old published ZIPs and build pages remain available.
@@ -1359,11 +1401,10 @@ The local workflow does not upload or publish anything.
 
 ## Prerequisites
 
-Run this from WSL. The default Emscripten SDK path is:
-
-```bash
-/home/james/emsdk
-```
+Run this from WSL. The default build uses the same
+[branch SDK pin](../../project/emscripten/emsdk-version) and
+[installation helper](../../BUILD.md#emscripten) as Jenkins.
+Use `--emsdk DIR` to test a different local toolchain explicitly.
 
 The script expects these tools to be available in WSL:
 
@@ -1536,7 +1577,7 @@ Revision 60 provides the captured-cursor fix at `/v2/60/` for master. Both ZIPs
 match the original revision 60 hashes. The separate 26R2 publication uploaded
 both ZIPs and `filesV2.xml` to `/v2/26R2/` without changing `/v2/latest`.
 The default manifest verifies the exact release hash. Newly generated build
-pages on master derive `/v2/66/` from the profiles' `publication_directory` field,
+pages on master derive `/v2/74/` from the profiles' `publication_directory` field,
 which is separate from the filesystem revision. Older manifests without that
 field continue to use their filesystem revision as the publication directory.
 Existing published build pages retain their original filesystem pins.
@@ -1573,13 +1614,13 @@ hashes. Archive payloads remain on the server. Failed builds skip demo inventory
 New demo launch links use the existing shared `demos/apps/<name>.zip` archives
 and images. The filesystem URL defaults to the publication directory and filename pinned in
 `tools/buildWine/webgl_filesystems.json`, currently
-`https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip`. Each build records that
+`https://boxedwine.org/v2/74/TinyCore15Wine11.0-web.zip`. Each build records that
 specific URL; updating the release pin affects subsequent builds only. To keep
 an older demo payload available, publish a changed demo under a new filename
 and update `demos.json`; overwriting a shared filename affects builds linking to it.
 
 Published launch links use site-relative paths for assets on the same origin,
-such as `rootBase=/v2/66/` and `overlayBase=/builds/demos/apps/`. External asset
+such as `rootBase=/v2/74/` and `overlayBase=/builds/demos/apps/`. External asset
 hosts retain absolute URLs. Links include `appBase` only when an `app` archive
 is selected and `overlayBase` only when an `overlay` archive is selected;
 launches using both keep both bases. Build identities remain in the links and
@@ -1645,7 +1686,7 @@ The local development script still downloads and validates the filesystem for
 offline/local demo testing:
 
 ```text
-https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip
+https://boxedwine.org/v2/74/TinyCore15Wine11.0-web.zip
 ```
 
 and save it as:
@@ -1660,17 +1701,77 @@ archives must be validated when published and kept unchanged at their versioned
 URLs. Locally supplied runtime files are hashed and their copies are checked.
 
 `demos/apps/demos.json` selects the demos shown by Jenkins and local builds.
-The shared catalog now contains the same 53 demos as `boxedwine.org/test/`.
-The current and per-build demo pages sort by displayed title, ignoring case,
-regardless of archive filename or manifest order.
-The 25 added browser overlays and screenshots are byte-identical copies of the
-test site's published assets. `demos.example.json` records all 53 launch recipes,
-including the test site's program, arguments, renderer, resolution, color depth,
-environment and Wine override settings. Asset base URLs point to the Jenkins
-shared directory, and newly generated pages use the pinned web filesystem 59.
+The shared and per-build galleries use the Family PC theme in `demo_site/`.
+Click a screenshot to try ST-JIT, or use the four direct links to compare
+runners. List view shows the archive name and program. Search, type, sort
+and layout are saved in the page URL. Older manifests inherit missing
+`type` (Games, Apps or Benchmarks), `genre`, `year` and optional `displayTitle`
+from `demos.example.json`. The active manifest still controls launch settings.
+
+Halo Trial uses the installed trial files at the top level of `halo.zip`
+and the gameplay thumbnail `images/halo.png`. Launch `halo.exe` with
+`-novideo -vidmode 640,480,60` on a 640×480 desktop. Keep `registry=gl`
+and `wine-override=nomono`. Filesystem 72 gives the game window X11 focus
+after the startup warning closes. In the player, select **Capture mouse**
+and check that you can turn all the way around in The Silent Cartographer.
+Press Esc to release the pointer.
+
+Each mode's `boxedwine.html` opens the Family PC player. It forwards the
+original query to a same-origin frame, keeping the runner beside its Wasm,
+workers and local ZIP files. The frame's filename contains the SHA-256 of the
+generated runner HTML, so changes to that HTML affect the graphics build ID.
+The bridge runs between `boxedwine-shell.js` and `boxedwine.js` and reports
+downloads, window creation, errors and log output to the surrounding page.
+Open **Troubleshooting** for the console and **Launch settings** to inspect
+the build parameters or open the original runner with its own controls.
+
+The generated player caches complete ZIP downloads in browser Cache Storage
+on HTTPS or localhost. Branches, builds and runner modes under the same
+origin and demos directory share entries. Each filesystem key includes the
+pinned version and SHA-256. Multiple versions can coexist, even with the
+same ZIP filename. Each demo key includes the filename, size and a revision
+derived from ZIP member names, sizes and CRCs. The server reads only the ZIP
+directory when collecting this metadata. No payload transfer is needed for
+publication. Use a new filename when replacing a published demo so historical
+builds can still download the original.
+
+The player leaves saved games, JIT modules, disc media and range requests
+alone. If storage is blocked or full, the demo can still run. To force a
+fresh download, remove the relevant entry under `boxedwine-jenkins-v1:` in
+the browser's Cache Storage inspector. Run the cache tests with
+`node --test tools/jenkins/test_demo_cache.mjs` on Node 18 or newer.
+
 Both 3DMark03 and 3DMark05 set `urlParams.extract` to `"1"` so their demo archives
 are extracted before Wine starts instead of repeatedly decompressing large DAT
 files during random reads. Preserve these flags when refreshing the catalog.
+
+Keep the interactive F-16 demo on `registry=gl` with Glide enabled. The
+automation recording uses GDI and explicitly disables Glide for software
+rendering. Copying its raw `-env` argument into the web catalog leaves Glide
+enabled because the browser launcher expects a quoted `"NAME:value"` parameter.
+With GDI, psVoodoo cannot create its Direct3D 9 device and crashes in
+`glide2x.dll` when loading the mission. To check a catalog update, select
+Quick Mission, accept Combat Air Patrol and its briefing, then check the
+runway, F1 cockpit and F2 HUD.
+
+The F-16 web overlay includes the [automation workaround](#f16-audio-mixer-race)
+that sets Wine's audio driver to an empty string. Keep that workaround in
+automation only. The interactive launch sets `HKCU\Software\Wine\Drivers\Audio`
+to `oss` before running `web-f16.bat` on every launch, including when the
+browser reuses a saved prefix. Check for menu music and the tower's takeoff
+clearance. The original mixer can still crash intermittently on exit.
+
+The Jenkins examples use `audioFreq=22050` for F-16 and F-22 for compatibility
+with filesystems through revision 66. Starting with revision 67, Wine converts
+the voices to the default web rate of 11025 Hz. To check F-22 without the
+override, start Quick Mission, accept Tophat and its briefing, then listen
+for the tower's takeoff clearance. It should take about 1.5 seconds.
+Spherejongg's two startup voices should last about 0.61 and 1.08 seconds.
+
+Keep `audioFreq=22050` for Motorhead. It writes directly to a 22050 Hz
+DirectSound primary buffer (`DSSCL_WRITEPRIMARY`). With filesystem 67,
+the default 11025 Hz device rejects that format and the race is silent.
+Check the countdown and engine sounds in both the automatic and playable races.
 
 Removing an entry retires it from newly generated pages while leaving its ZIP
 available for historical links. Old ZIPs are not automatically listed or opened

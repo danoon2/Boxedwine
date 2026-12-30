@@ -23,9 +23,9 @@ builds need a separate filesystem supplied as described below.
 
 ### Filesystem downloads
 
-- [Complete Wine 11 filesystem, revision 66](https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip)
+- [Complete Wine 11 filesystem, revision 74](https://boxedwine.org/v2/74/TinyCore15Wine11.0.zip)
   for desktop or browser use.
-- [Compact Wine 11 web filesystem, revision 66](https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip)
+- [Compact Wine 11 web filesystem, revision 74](https://boxedwine.org/v2/74/TinyCore15Wine11.0-web.zip)
   for browser use. Try the complete filesystem if an app needs additional Wine files.
 - [Base filesystem, revision 37](https://boxedwine.org/v2/37/TinyCore15WineBase.zip)
   for building Wine. This is the base pinned in
@@ -33,9 +33,9 @@ builds need a separate filesystem supplied as described below.
   Wine nor a Wine prefix and cannot run Windows apps by itself.
 
 Master uses numbered downloads so builds keep the same filesystem when
-`latest` changes. The [revision 66 catalog](https://boxedwine.org/v2/66/filesV2.xml)
-lists the full Wine 11 download. The legacy launcher looks up its catalog by
-application release, independently of the bundled native launcher catalog.
+`latest` changes. The [revision 74 catalog](https://boxedwine.org/v2/74/filesV2.xml)
+lists the full Wine 11 download. The legacy launcher fetches this catalog by
+default and caches it separately for each filesystem revision.
 
 ## Windows
 
@@ -145,11 +145,12 @@ engine. See [BUILD.md](../BUILD.md) for more on the Mac build and packaging.
 
 ## Browser (Emscripten)
 
-Install and activate the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html).
-The example assumes it is installed at `~/emsdk`:
+From the repository root in Bash on Linux or macOS, load the branch's
+[pinned SDK](../project/emscripten/emsdk-version) and build the JIT target.
+The [environment helper](../BUILD.md#emscripten) installs the SDK on first use.
 
 ```bash
-source ~/emsdk/emsdk_env.sh
+source tools/jenkins/emscripten-env.sh
 cd project/emscripten
 make jit
 ```
@@ -167,8 +168,6 @@ Each output contains `boxedwine.html` and the generated runtime files. The
 current browser targets use standardized Wasm exception handling; browser
 requirements and a legacy exception-encoding option are documented in the
 [Emscripten build instructions](../project/emscripten/buildInstructions.md).
-The Jenkins browser unit-test environment pins Emscripten 5.0.7; that pin is
-for reproducing those tests, not a claim that other SDK versions cannot build.
 
 ### Run a browser build locally
 
@@ -179,7 +178,7 @@ filesystem version dependencies. For example, from `project/emscripten` after
 `make jit`:
 
 ```bash
-curl -fL https://boxedwine.org/v2/66/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
+curl -fL https://boxedwine.org/v2/74/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
 node server.mjs --root Build/Jit --port 8000
 ```
 

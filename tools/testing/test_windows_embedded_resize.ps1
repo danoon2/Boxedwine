@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 $flags = Get-Content (Join-Path $tlogs 'CL.command.1.tlog') -Encoding Unicode | Where-Object { $_.StartsWith('/c ') } | Select-Object -First 1
 $flags = $flags -replace '/F[od]"[^"]*"', '' -replace ' /FC .*$', ''
 $flags += ' /UNDEBUG /DSDL_MAIN_HANDLED'
-foreach ($include in @('platform/sdl', 'lib/simde', 'lib/sdl2/include', 'lib/glew/include', 'lib/asmjit', 'lib/imgui', 'lib/zlib', 'lib/zlib/contrib/minizip', 'lib/pugixml/src')) {
+foreach ($include in @('platform/sdl', 'lib/simde', "project/msvc/BoxedWine/Build/sdl3/$Platform/install/Release/include", 'lib/glew/include', 'lib/asmjit', 'lib/imgui', 'lib/zlib', 'lib/zlib/contrib/minizip', 'lib/pugixml/src')) {
     $flags += " /I`"$repository\$include`""
 }
 [IO.File]::WriteAllText((Join-Path $output 'system.rsp'), "$flags /Dmain=boxedwineHarnessOriginalMain /Fo`"$output\system.obj`" /Fd`"$output\test.pdb`" `"$repository\platform\sdl\knativesystem.cpp`"")

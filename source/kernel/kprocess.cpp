@@ -19,6 +19,7 @@
 #include "boxedwine.h"
 
 #include "kinotify.h"
+#include "../emulation/softmmu/kmemory_soft.h"
 
 #include "kscheduler.h"
 #include "loader.h"
@@ -32,6 +33,7 @@
 #include "../x11/x11.h"
 #include "kunixsocket.h"
 #include "devcdrom.h"
+#include "dsound_mixer.h"
 #include "../io/fsiso.h"
 
 #include <stdlib.h>
@@ -260,7 +262,6 @@ void KProcess::onExec(KThread* thread) {
             clearFdHandle(fd->handle);
         }
     }
-    this->attachedShm.clear();
     this->privateShm.clear();
     // execvReset invalidated every old page before onExec, so no direct mapped
     // store can race the final identity-ordered retirement.
@@ -497,7 +498,6 @@ void KProcess::cleanupProcess() {
         // Destructors may signal socket pollers, which can need fdsMutex.
         // Release the retained references only after dropping that lock.
     }
-    this->attachedShm.clear();
     this->privateShm.clear();
     // Invalidate and release every directly accessible mapped page before a
     // last lease begins writeback. KFile owners retained by the cache remain
@@ -720,11 +720,6 @@ void KProcess::cloneFromPrepared(const KProcessPtr& from,
 
     this->privateShm = from->privateShm;
 
-    for (auto& n : from->attachedShm) {
-        std::shared_ptr<AttachedSHM> attached = std::make_shared<AttachedSHM>(n.value->shm, n.key, this->id);
-        this->attachedShm.set(n.key, attached);
-    }
-
     for (U32 i=0;i<LDT_ENTRIES;i++) {
         this->ldt[i] = from->ldt[i];
     }
@@ -741,6 +736,17 @@ void KProcess::cloneFromPrepared(const KProcessPtr& from,
     this->systemProcess = from->systemProcess;
 }
 
+void KProcess::cloneShmAttachmentsLocked(const KProcessPtr& from) {
+    // Capture the attachment records with the pages, before the parent can unmap them.
+    for (const auto& n : from->memory->getData()->attachedShm) {
+        std::vector<std::shared_ptr<AttachedSHM>> attachments;
+        for (const auto& attached : n.value) {
+            attachments.push_back(std::make_shared<AttachedSHM>(attached->shm, n.key, this->id));
+        }
+        memory->getData()->attachedShm.set(n.key, attachments);
+    }
+}
+
 void KProcess::clone(const KProcessPtr& from) {
     std::vector<PreparedClonedMapping> sourceMappings;
     std::vector<std::shared_ptr<MappedFileLease>> reservations;
@@ -755,6 +761,10 @@ void KProcess::clone(const KProcessPtr& from) {
     {
         BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(from->mappedFilesMutex);
         prepareMappedCloneLocked(from, sourceMappings, reservations);
+    }
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(from->memory->mutex);
+        cloneShmAttachmentsLocked(from);
     }
     cloneFromPrepared(from, sourceMappings);
 }
@@ -773,12 +783,16 @@ void KProcess::cloneMemoryAndProcess(const KProcessPtr& from, bool cloneVM) {
 
     try {
         {
-            // mmap/unmap take these in the same order. Only MMU/mapped-record
-            // copying and allocation-free lease reservation occur inside.
+            // Match the mmap/unmap lock order. Snapshotting the MMU, System V
+            // attachments and file records can allocate. Lease reservations
+            // keep the files alive until we can take file locks outside.
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(from->memory->mutex);
             {
                 BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(from->mappedFilesMutex);
                 memory->cloneLocked(from->memory, cloneVM);
+                if (!cloneVM) {
+                    cloneShmAttachmentsLocked(from);
+                }
                 prepareMappedCloneLocked(from, sourceMappings, reservations);
 #ifdef __TEST
                 if (from->testAfterCloneMemorySnapshotHook) {
@@ -2927,6 +2941,9 @@ U32 KProcess::memfd_create(BString name, U32 flags) {
 }
 
 U32 KProcess::prctl(U32 option, U32 arg2) {
+    if (option == DSoundMixer::option) {
+        return DSoundMixer::process(memory, arg2);
+    }
     if (option == 15) { // PR_SET_NAME
         this->name = memory->readString(arg2);
         return 0;
@@ -3818,22 +3835,68 @@ std::shared_ptr<SHM> KProcess::getSHM(U32 key) {
     return this->privateShm[key];
 }
 
-void KProcess::attachSHM(U32 address, const std::shared_ptr<SHM>& shm) {
-    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(attachedShmMutex);
-    std::shared_ptr<AttachedSHM> attached = std::make_shared<AttachedSHM>(shm, address, this->id);
-    this->attachedShm.set(address, attached);
+U32 KProcess::attachSHM(KThread* thread, U32 address, const std::shared_ptr<SHM>& shm, U32 permissions) {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(memory->mutex);
+    const U32 base = memory->mapPages(thread, address >> K_PAGE_SHIFT, shm->pages, permissions | PAGE_SHARED);
+    if (!base) {
+        return 0;
+    }
+    auto* data = memory->getData();
+    auto& table = data->attachedShm;
+    auto it = table.find(base);
+    const bool newBase = it == table.end();
+    auto rollback = [&]() {
+        if (newBase) {
+            table.remove(base);
+        }
+        // mapPages required a vacant range. These fresh RAM pages have no
+        // code or file leases, so rollback need not allocate unmap records.
+        data->setPagesInvalid(base >> K_PAGE_SHIFT, (U32)shm->pages.size());
+        return (U32)-K_ENOMEM;
+    };
+    try {
+        if (newBase) {
+            table.set(base, {});
+            it = table.find(base);
+        }
+        auto& attachments = it->value;
+        // Constructing AttachedSHM updates IPC_STAT. Reserve its slot first
+        // so publishing the record cannot fail after those updates.
+        attachments.reserve(attachments.size() + 1);
+        attachments.push_back(std::make_shared<AttachedSHM>(shm, base, this->id));
+    } catch (const std::bad_alloc&) {
+        return rollback();
+    } catch (const std::length_error&) {
+        return rollback();
+    }
+    return base;
 }
 
 U32 KProcess::shmdt(U32 shmaddr) {
-    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(attachedShmMutex);
-
-    std::shared_ptr<AttachedSHM> attached = this->attachedShm[shmaddr];
-    if (attached) {
-        memory->unmap(shmaddr, (U32)attached->shm->pages.size());
-        this->attachedShm.remove(shmaddr);
-        return 0;
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(memory->mutex);
+    auto& attachedShm = memory->getData()->attachedShm;
+    auto it = attachedShm.find(shmaddr);
+    if (it == attachedShm.end()) {
+        return -K_EINVAL;
     }
-    return -K_EINVAL;
+    auto& attachments = it->value;
+    // The newest live attachment has the lowest remaining page. Ignore records
+    // with no matching pages, even if only one record remains at this address.
+    std::erase_if(attachments, [&](const auto& attached) {
+        return !memory->hasShmPages(shmaddr, attached->shm->pages);
+    });
+    U32 result = -K_EINVAL;
+    if (!attachments.empty()) {
+        result = memory->unmapShm(shmaddr, attachments.back()->shm->pages);
+        if (result) {
+            return result;
+        }
+        attachments.pop_back();
+    }
+    if (attachments.empty()) {
+        attachedShm.erase(it);
+    }
+    return result;
 }
 
 void KProcess::iterateThreadIds(std::function<bool(U32)> callback) {

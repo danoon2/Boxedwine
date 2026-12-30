@@ -17,7 +17,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from boxedwine.files import Work, Cancelled, atomic_json, beneath, copy_tree, digest, extract_zip, inventory
-from boxedwine.library import Library, DRIVE_C, new_app
+from boxedwine.library import Library, DRIVE_C, new_app, wine_update
 from boxedwine.packages import Resources, WineChecks, import_wine, validate_wine, download, trusted_url, ensure_current_wine
 from boxedwine.runtime import (OPTIONS_HELP, Session, WindowMarker, build_arguments, configuration_script, read_configuration,
                               run_configuration, validate_overrides, apply_configuration, WINE_TOOLS, refresh_configuration, read_graphics_settings)
@@ -25,10 +25,10 @@ from boxedwine.demos import load_catalog, configure_cnc, install as install_demo
 from boxedwine.icons import Reader
 
 
-def wine_fixture(path):
+def wine_fixture(path, revision='14'):
     elf = bytearray(64); elf[:7] = b'\x7fELF\x01\x01\x01'; elf[16] = 3; elf[18] = 3
     with zipfile.ZipFile(path, 'w') as archive:
-        for name, data in {'wineVersion.txt': '11.0', 'version.txt': '14', 'bin/wine.link': '../opt/wine/bin/wine',
+        for name, data in {'wineVersion.txt': '11.0', 'version.txt': revision, 'bin/wine.link': '../opt/wine/bin/wine',
                            'opt/wine/bin/wine': elf, 'opt/wine/lib/ntdll.dll': b'MZ', 'opt/wine/lib/kernel32.dll': b'MZ',
                            DRIVE_C + '/windows/system32/glide2x.dll': b'MZ', DRIVE_C + '/ddraw/ddraw.ini': '[ddraw]\nrenderer=auto\n'}.items():
             archive.writestr(name, data)
@@ -109,6 +109,89 @@ class CoreTests(unittest.TestCase):
         (source / 'uninstall.exe').write_bytes(b'MZ uninstaller')
         (source / 'save.dat').write_bytes(b'saved progress')
         return self.library.import_app(source, 'folder', self.wine, Work())
+
+    def test_local_discs_install_browse_play_and_restore_in_order(self):
+        from boxedwine.imports import PreparedSource
+        iso = self.directory / 'Setup disc.ISO'; iso.write_bytes(b'Install')
+        cue = self.directory / 'Play disc.cue'
+        track = self.directory / 'Tracks/Play disc.bin'
+        track.parent.mkdir(); track.write_bytes(b'Play')
+        cue.write_text('FILE "Tracks\\Play disc.bin" BINARY\n  TRACK 01 MODE1/2048\n')
+        single = PreparedSource(iso, Work())
+        self.assertEqual(single.disc_images, [str(iso)])
+        self.assertEqual(single.name, 'Setup disc')
+        single.close()
+        prepared = PreparedSource([cue, iso, cue], Work())
+        self.assertEqual(prepared.disc_images, [str(cue), str(iso)])
+        self.assertFalse(prepared.requires_copy)
+        prepared.close()
+        images = [str(iso), str(cue)]
+        app = self.library.import_app(images, 'disc', self.wine, Work(), name='My Game')
+        self.assertEqual(self.library.load()['apps'][0], app)
+        self.assertEqual(app['name'], 'My Game')
+        self.assertTrue(app['installFromDisc'])
+        self.assertEqual(app['cdromImages'], images)
+        self.assertFalse((self.library.path(app) / 'Discs').exists())
+        root = self.library.root(app)
+        devices = root / 'home/username/.wine/dosdevices'
+        devices.mkdir(parents=True); (devices / 'e(_colon_).link').write_text('/occupied')
+        wine = self.library.wine_path(app)
+        mounts = ['-cdrom', str(iso), 'f', '-cdrom', str(cue), 'f']
+        args = build_arguments(self.library, app, wine, installing=True)
+        self.assertEqual(args[-7:], mounts + ['-cdromInstall'])
+        args = build_arguments(self.library, app, wine, installing=True, browse_disc=True)
+        self.assertEqual(args[-9:], mounts + ['/bin/wine', 'explorer', 'f:\\'])
+        with self.assertRaises(ValueError):
+            build_arguments(self.library, app, wine, browse_disc=True)
+        app['executable'] = DRIVE_C + '/Game.exe'
+        (root / DRIVE_C).mkdir(); (root / app['executable']).write_bytes(b'MZ')
+        self.library.update(app)
+        args = build_arguments(self.library, app, wine)
+        self.assertIn(str(iso), args)
+        self.assertNotIn('-cdromInstall', args)
+        backup = self.directory / 'Game.boxedwinebackup'
+        self.library.backup(app, backup, Work())
+        self.assertFalse(list(backup.rglob('*.ISO')))
+        restored = self.library.restore_backup(backup, Work())
+        self.assertEqual(restored['cdromImages'], images)
+        self.assertEqual(build_arguments(self.library, restored, wine, installing=True)[-1], '-cdromInstall')
+        self.assertEqual(track.read_bytes(), b'Play')
+        self.assertEqual(iso.read_bytes(), b'Install')
+        track.unlink()
+        with self.assertRaisesRegex(ValueError, 'Play disc.bin'):
+            build_arguments(self.library, restored, wine, installing=True)
+
+    def test_local_discs_validate_all_media_before_creating_an_app(self):
+        from boxedwine.imports import PreparedSource
+        iso = self.directory / 'Game.iso'; iso.touch()
+        folder = self.directory / 'Disc 2'; folder.mkdir()
+        cue = folder / 'Game.CUE'
+        track = folder / 'track.bin'; track.touch()
+        link = folder / 'link.bin'; link.symlink_to(track)
+        for data in ('', 'FILE missing.bin BINARY', 'FILE track.bin MP3', 'FILE link.bin BINARY',
+                     'FILE ../Game.iso BINARY', 'FILE track.bin BINARY\nFILE missing.wav WAVE', 'x' * (1024**2 + 1)):
+            cue.write_text(data)
+            with self.assertRaises(ValueError):
+                PreparedSource([iso, cue], Work())
+        cue.write_text('file track.bin binary')
+        prepared = PreparedSource([iso, cue], Work())
+        prepared.close()
+        track.unlink()
+        with self.assertRaisesRegex(ValueError, 'track.bin'):
+            self.library.import_app(prepared.disc_images, 'disc', self.wine, Work())
+        internal = self.library.directory / 'Private.iso'; internal.touch()
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            self.library.import_app([iso, internal], 'disc', self.wine, Work())
+        with self.assertRaises(ValueError):
+            PreparedSource([iso, self.wine_source], Work())
+        with self.assertRaises(ValueError):
+            PreparedSource(iso, Work(), collection=True)
+        with self.assertRaises(ValueError):
+            self.library.import_app([], 'disc', self.wine, Work())
+        cancelled = Work(); cancelled.cancel.set()
+        with self.assertRaises(Cancelled):
+            self.library.import_app(iso, 'disc', self.wine, cancelled)
+        self.assertFalse(self.library.load()['apps'])
 
     def test_local_installer_sources_are_mounted_and_never_copied_or_deleted(self):
         from boxedwine.imports import PreparedSource
@@ -526,6 +609,65 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(session.done.is_set()); self.assertTrue(session.stopped)
         self.assertLess(log.stat().st_size, 4 * 1024**2 + 1000)
         self.assertIn(b'truncated', log.read_bytes())
+
+    def test_stop_terminates_an_engine_that_ignores_quit(self):
+        script = self.directory / 'stuck-engine'
+        script.write_text('#!/bin/sh\necho "Showing Window"\nread command\nexec sleep 60\n')
+        script.chmod(0o755)
+        session = Session(script, [], self.wine_source, self.directory / 'Logs/stuck.log')
+        try:
+            self.assertTrue(session.window.wait(10))
+            with patch.object(Session, 'STOP_TIMEOUT_SECONDS', .1):
+                session.stop()
+            self.assertEqual(session.code, -signal.SIGKILL)
+            self.assertTrue(session.stopped)
+        finally:
+            if not session.done.is_set():
+                session.force_stop()
+                session.done.wait()
+
+    def test_update_and_rollback_app_filesystem(self):
+        app = self.portable()
+        app.update(arguments=['hello'], boxedwineArguments=['-nosound'])
+        self.library.update(app)
+        saved = inventory(self.library.path(app))
+        new = self.directory / 'new.zip'
+        wine_fixture(new, '15')
+        target = import_wine(self.library, new, Work())
+        release = dict(reference=target, url='https://boxedwine.org/test.zip')
+        self.assertEqual(wine_update(app, [release]), release)
+        self.assertIsNone(wine_update(app, [dict(reference=dict(target, wineVersion='12.0'))]))
+        cancelled = Work()
+        cancelled.cancel.set()
+        with self.assertRaises(Cancelled):
+            self.library.change_wine(app, release, cancelled)
+        self.assertEqual(self.library.load()['apps'], [app])
+        updated = self.library.change_wine(app, release, Work())
+        self.assertEqual(self.library.load()['version'], 15)
+        self.assertEqual(updated, dict(app, winePackage=target, previousWinePackage=self.wine))
+        self.assertEqual(self.library.default_wine(), self.wine)
+        self.assertIsNone(wine_update(updated, [release]))
+        with self.assertRaises(ValueError):
+            self.library.change_wine(app, release, Work())
+        self.library.set_default_wine(target)
+        self.library.remove(updated)
+        self.library.prune_wine()
+        self.library.restore(updated)
+        old = self.library.package_path(self.wine)
+        self.assertTrue(old.exists())
+        backup = self.directory / 'game.boxedwinebackup'
+        self.library.backup(updated, backup, Work())
+        restored = self.library.restore_backup(backup, Work())
+        self.assertEqual(restored['winePackage'], target)
+        self.assertNotIn('previousWinePackage', restored)
+        old.write_bytes(b'damaged')
+        with self.assertRaises((ValueError, zipfile.BadZipFile)):
+            self.library.change_wine(updated, None, Work())
+        self.assertIn(updated, self.library.load()['apps'])
+        old.write_bytes(self.wine_source.read_bytes())
+        self.assertEqual(self.library.change_wine(updated, None, Work()), app)
+        self.assertEqual(inventory(self.library.path(app)), saved)
+        self.assertEqual(self.library.default_wine(), target)
 
     def test_pruning_keeps_removed_and_default_wine(self):
         app = self.portable(); self.library.remove(app)

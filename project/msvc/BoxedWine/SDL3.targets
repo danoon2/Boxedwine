@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <SDL3Config>Release</SDL3Config>
+    <SDL3Config Condition="'$(Configuration)'=='Debug' Or '$(Configuration)'=='Test Debug'">Debug</SDL3Config>
+    <SDL3Source>$(MSBuildThisFileDirectory)..\..\shared\sdl3</SDL3Source>
+    <SDL3Build Condition="'$(SDL3Build)'==''">$(MSBuildThisFileDirectory)Build\sdl3\$(Platform)</SDL3Build>
+    <SDL3Prefix>$(SDL3Build)\install\$(SDL3Config)</SDL3Prefix>
+    <SDL3CMake Condition="'$(SDL3CMake)'==''">$(VSInstallDir)Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe</SDL3CMake>
+    <SDL3CMake Condition="!Exists('$(SDL3CMake)')">cmake</SDL3CMake>
+  </PropertyGroup>
+  <Target Name="BuildSDL3" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'"
+          Inputs="$(SDL3Source)\CMakeLists.txt;$(SDL3Source)\..\..\..\resources\sdl3.lock.json;$(MSBuildThisFileFullPath)"
+          Outputs="$(SDL3Prefix)\installed.stamp">
+    <Exec Command="&quot;$(SDL3CMake)&quot; -S &quot;$(SDL3Source)&quot; -B &quot;$(SDL3Build)&quot; -A $(Platform)" />
+    <Exec Command="&quot;$(SDL3CMake)&quot; --build &quot;$(SDL3Build)&quot; --config $(SDL3Config) --target SDL3-static --parallel" />
+    <Exec Command="&quot;$(SDL3CMake)&quot; --install &quot;$(SDL3Build)&quot; --config $(SDL3Config) --prefix &quot;$(SDL3Prefix)&quot;" />
+    <Touch Files="$(SDL3Prefix)\installed.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

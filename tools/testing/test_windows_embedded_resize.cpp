@@ -1,11 +1,12 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later.
  * Run with tools/testing/test_windows_embedded_resize.ps1. */
 #include "boxedwine.h"
+#include "../../platform/sdl/sdlWindow.h"
 #include "sdlStatusBar.h"
 #include "devcdrom.h"
-#include <SDL.h>
-#include <SDL_opengl.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_opengl.h>
+#include "../../platform/sdl/sdlNativeWindow.h"
 #include <cstdio>
 #include <initializer_list>
 
@@ -21,18 +22,17 @@ static void check(bool success, const char* label, bool embedded, int width, int
 }
 
 static HWND nativeWindow(SDL_Window* window) {
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    return SDL_GetWindowWMInfo(window, &info) ? info.info.win.window : nullptr;
+    NativeWindow info = {};
+    return nativeWindow(window, &info) ? info.window : nullptr;
 }
 
 static void testResize(bool embedded, bool useGL) {
     printf("Testing embedded=%d OpenGL=%d rawSDL=%d\n", embedded, useGL, rawSDL);
     sdlStatusBarConfigure(embedded);
-    SDL_Window* guest = SDL_CreateWindow("Resize regression", 20, 20, 1024, 768,
+    SDL_Window* guest = createSdlWindow("Resize regression", 20, 20, 1024, 768,
         SDL_WINDOW_HIDDEN | (useGL ? SDL_WINDOW_OPENGL : 0));
     SDL_GLContext context = useGL && guest ? SDL_GL_CreateContext(guest) : nullptr;
-    SDL_Renderer* renderer = !useGL && guest ? SDL_CreateRenderer(guest, -1, SDL_RENDERER_SOFTWARE) : nullptr;
+    SDL_Renderer* renderer = !useGL && guest ? SDL_CreateRenderer(guest, "software") : nullptr;
     check(useGL ? context != nullptr : renderer != nullptr, "create drawable", embedded, 1024, 768);
     if (guest) sdlStatusBarShowWindow(guest, true);
     SDL_Window* host = nullptr;
@@ -65,10 +65,10 @@ static void testResize(bool embedded, bool useGL) {
                 check(origin.x == 0 && origin.y == 0, "guest origin retained", true, size[0], size[1]);
             }
             if (useGL) {
-                SDL_GL_GetDrawableSize(guest, &width, &height);
+                SDL_GetWindowSizeInPixels(guest, &width, &height);
                 check(SDL_GL_GetCurrentContext() == context, "GL context retained", embedded, size[0], size[1]);
             } else {
-                SDL_GetRendererOutputSize(renderer, &width, &height);
+                SDL_GetCurrentRenderOutputSize(renderer, &width, &height);
             }
             check(width == size[0] && height == size[1], "drawable size", embedded, size[0], size[1]);
         }
@@ -79,7 +79,7 @@ static void testResize(bool embedded, bool useGL) {
                 "status bar host size", true, size[0], size[1]);
         }
     }
-    if (context) SDL_GL_DeleteContext(context);
+    if (context) SDL_GL_DestroyContext(context);
     if (renderer) SDL_DestroyRenderer(renderer);
     sdlStatusBarWindowDestroyed(guest);
     SDL_DestroyWindow(guest);
@@ -102,7 +102,7 @@ static void checkClientSize(SDL_Window* window, int width, int height, const cha
 static void testOwnerSwitch(bool recreateGL) {
     printf("Testing repeated desktop/OpenGL handoff recreateGL=%d\n", recreateGL);
     sdlStatusBarConfigure(true);
-    SDL_Window* desktop = SDL_CreateWindow("Desktop handoff", 20, 20, 800, 600, SDL_WINDOW_HIDDEN);
+    SDL_Window* desktop = createSdlWindow("Desktop handoff", 20, 20, 800, 600, SDL_WINDOW_HIDDEN);
     SDL_Window* gl = nullptr;
     SDL_GLContext context = nullptr;
     check(desktop != nullptr, "create desktop", true, 800, 600);
@@ -110,7 +110,7 @@ static void testOwnerSwitch(bool recreateGL) {
     sdlStatusBarShowWindow(desktop, true);
     for (int cycle = 0; cycle < 4; ++cycle) {
         if (!gl) {
-            gl = SDL_CreateWindow("OpenGL handoff", 20, 20, 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
+            gl = createSdlWindow("OpenGL handoff", 20, 20, 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
             context = gl ? SDL_GL_CreateContext(gl) : nullptr;
             check(context != nullptr, "create handoff GL context", true, 640, 480);
             if (!context) break;
@@ -123,7 +123,7 @@ static void testOwnerSwitch(bool recreateGL) {
             checkClientSize(gl, 640, 480, "attached GL client size");
         }
         if (recreateGL) {
-            SDL_GL_DeleteContext(context);
+            SDL_GL_DestroyContext(context);
             context = nullptr;
             sdlStatusBarWindowDestroyed(gl);
             SDL_DestroyWindow(gl);
@@ -136,7 +136,7 @@ static void testOwnerSwitch(bool recreateGL) {
             if (gl) {
                 checkClientSize(gl, 640, 480, "detached GL client size");
                 int width, height;
-                SDL_GL_GetDrawableSize(gl, &width, &height);
+                SDL_GetWindowSizeInPixels(gl, &width, &height);
                 check(width == 640 && height == 480, "detached GL drawable size", true, 640, 480);
                 check(SDL_GL_GetCurrentContext() == context, "handoff retains GL context", true, 640, 480);
             }
@@ -145,15 +145,14 @@ static void testOwnerSwitch(bool recreateGL) {
     }
     sdlStatusBarConfigure(false);
     checkClientSize(desktop, 800, 600, "shutdown preserves desktop client size");
-    if (context) SDL_GL_DeleteContext(context);
+    if (context) SDL_GL_DestroyContext(context);
     if (gl) SDL_DestroyWindow(gl);
     SDL_DestroyWindow(desktop);
 }
 
 int main(int argc, char** argv) {
     rawSDL = argc > 1 && !strcmp(argv[1], "--raw-sdl");
-    SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }

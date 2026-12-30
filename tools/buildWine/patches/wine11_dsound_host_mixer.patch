@@ -1,0 +1,326 @@
+Subject: [PATCH] dsound: Offer Boxedwine a synchronous per-voice PCM fast path
+
+Apply after wine11_dsound_sse_resampler.patch. Keep DirectSound buffer
+ownership, locking, notifications and playback positions in Wine. Fall
+back to the Wine mixer on older engines and unsupported formats.
+See source/kernel/dsound_mixer.h for the i386 ABI.
+
+diff --git a/dlls/dsound/mixer.c b/dlls/dsound/mixer.c
+--- a/dlls/dsound/mixer.c
++++ b/dlls/dsound/mixer.c
+@@ -613,14 +613,9 @@
+     return count;
+ }
+
+-static void cp_fields(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum)
+-{
+-    DWORD ipos, adv;
+-
+-    if (dsb->freqAdjustNum == dsb->freqAdjustDen)
+-        adv = cp_fields_noresample(dsb, count); /* *freqAccNum is unmodified */
+-    else
+-        adv = cp_fields_resample(dsb, count, freqAccNum);
++static void advance_buffer(IDirectSoundBufferImpl *dsb, DWORD adv)
++{
++    DWORD ipos;
+
+     ipos = dsb->sec_mixpos + adv * dsb->pwfx->nBlockAlign;
+     if (ipos >= dsb->buflen) {
+@@ -641,6 +636,18 @@
+     }
+ }
+
++static void cp_fields(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum)
++{
++    DWORD adv;
++
++    if (dsb->freqAdjustNum == dsb->freqAdjustDen)
++        adv = cp_fields_noresample(dsb, count); /* *freqAccNum is unmodified */
++    else
++        adv = cp_fields_resample(dsb, count, freqAccNum);
++
++    advance_buffer(dsb, adv);
++}
++
+ /**
+  * Calculate the distance between two buffer offsets, taking wraparound
+  * into account.
+@@ -699,4 +706,11 @@
+ }
+
++static BOOL needs_volume(const IDirectSoundBufferImpl *dsb)
++{
++    return ((dsb->dsbd.dwFlags & DSBCAPS_CTRLPAN) && dsb->volpan.lPan) ||
++           ((dsb->dsbd.dwFlags & DSBCAPS_CTRLVOLUME) && dsb->volpan.lVolume) ||
++           (dsb->dsbd.dwFlags & DSBCAPS_CTRL3D);
++}
++
+ static void DSOUND_MixerVol(const IDirectSoundBufferImpl *dsb, INT frames)
+ {
+@@ -710,6 +724,3 @@
+
+-	if ((!(dsb->dsbd.dwFlags & DSBCAPS_CTRLPAN) || (dsb->volpan.lPan == 0)) &&
+-	    (!(dsb->dsbd.dwFlags & DSBCAPS_CTRLVOLUME) || (dsb->volpan.lVolume == 0)) &&
+-	     !(dsb->dsbd.dwFlags & DSBCAPS_CTRL3D))
+-		return; /* Nothing to do */
++	if (!needs_volume(dsb)) return;
+
+@@ -730,5 +741,184 @@
+ }
+
++/* One optional synchronous Boxedwine call per voice, while Wine holds the
++ * buffer lock. No COM objects, pointers or playback state survive the call.
++ * Keep in sync with source/kernel/dsound_mixer.h (BWA1, i386 only). */
++enum mixer_mode { MIX_WINE, MIX_CONVERT, MIX_HOST, MIX_VERIFY, MIX_SILENT };
++static enum mixer_mode mixer_mode;
++static BOOL profile_mixer;
++
++struct mix_request
++{
++    DWORD operation, frames, channels, sample_bytes;
++    const BYTE *source;
++    DWORD length, offset, looping;
++    const BYTE *committed;
++    DWORD committed_frames;
++    DWORD numerator, denominator, phase;
++    const float *coefficients;
++    float *destination;
++    float left, right;
++};
++
++static BOOL host_mix(const struct mix_request *request)
++{
++#ifdef __i386__
++    int result;
++    C_ASSERT(sizeof(*request) == 17 * 4);
++    C_ASSERT(FIR_WIDTH == 64 && FIR_STEP == 128);
++    /* Linux i386 prctl. An unknown option returns EINVAL on older engines. */
++    __asm__ volatile ("int $0x80" : "=a"(result)
++            : "0"(172), "b"(0x42574131), "c"(request) : "memory", "cc");
++    return !result;
++#else
++    return FALSE;
++#endif
++}
++
++void dsound_init_mixer(void)
++{
++    char mode[32] = {0};
++    DWORD len = GetEnvironmentVariableA("BOXEDWINE_DSOUND", mode, sizeof(mode));
++
++    profile_mixer = GetEnvironmentVariableA("BOXEDWINE_DSOUND_PROFILE", NULL, 0) != 0;
++    if (len >= sizeof(mode) || !lstrcmpiA(mode, "wine")) return;
++    if (!lstrcmpiA(mode, "silent"))
++    {
++        mixer_mode = MIX_SILENT;
++        return;
++    }
++    if (!host_mix(NULL)) return;
++    if (!lstrcmpiA(mode, "resample")) mixer_mode = MIX_CONVERT;
++    else if (!lstrcmpiA(mode, "verify")) mixer_mode = MIX_VERIFY;
++    else mixer_mode = MIX_HOST;
++    TRACE("Boxedwine mixer mode %u\n", mixer_mode);
++}
++
++static BOOL try_host_mix(IDirectSoundBufferImpl *dsb, float *destination, DWORD frames, BOOL convert)
++{
++    struct mix_request r = {0};
++    DWORD stride = dsb->pwfx->nBlockAlign;
++
++    if (!frames || dsb->num_filters || dsb->device->pwfx->nChannels != 2 ||
++            dsb->pwfx->nChannels > 2 || !secondarybuffer_is_audible(dsb))
++        return FALSE;
++    if (dsb->get == getbpp[0]) r.sample_bytes = 1;
++    else if (dsb->get == getbpp[1]) r.sample_bytes = 2;
++    else if (dsb->get == getbpp[4]) r.sample_bytes = 4;
++    else return FALSE;
++    r.channels = dsb->pwfx->nChannels;
++    if (!stride || stride != r.sample_bytes * r.channels) return FALSE;
++    r.operation = convert ? MIX_CONVERT : MIX_HOST;
++    r.frames = frames;
++    r.source = dsb->buffer->memory;
++    r.length = dsb->buflen;
++    r.offset = dsb->sec_mixpos;
++    r.looping = dsb->playflags & DSBPLAY_LOOPING;
++    if (dsb->use_committed && dsb->committed_mixpos < dsb->writelead)
++    {
++        r.committed = (const BYTE *)dsb->committedbuff + dsb->committed_mixpos;
++        r.committed_frames = (dsb->writelead - dsb->committed_mixpos) / stride;
++    }
++    r.numerator = dsb->freqAdjustNum;
++    r.denominator = dsb->freqAdjustDen;
++    r.phase = dsb->freqAccNum;
++    r.coefficients = fir;
++    r.destination = destination;
++    r.left = r.right = 1.0f;
++    if (needs_volume(dsb))
++    {
++        r.left = dsb->volpan.dwTotalAmpFactor[0] / (float)0xffff;
++        r.right = dsb->volpan.dwTotalAmpFactor[1] / (float)0xffff;
++    }
++    return host_mix(&r);
++}
++
++static void advance_voice(IDirectSoundBufferImpl *dsb, DWORD frames)
++{
++    if (dsb->freqAdjustNum != dsb->freqAdjustDen)
++    {
++        ULONGLONG end = dsb->freqAccNum + (ULONGLONG)frames * dsb->freqAdjustNum;
++        dsb->freqAccNum = end % dsb->freqAdjustDen;
++        frames = end / dsb->freqAdjustDen;
++    }
++    advance_buffer(dsb, frames);
++}
++
++static BOOL mix_voice(IDirectSoundBufferImpl *dsb, float *mix_buffer, DWORD frames)
++{
++    DirectSoundDevice *device = dsb->device;
++    BOOL convert = mixer_mode == MIX_CONVERT;
++    float *check = NULL;
++
++    if (mixer_mode == MIX_SILENT)
++    {
++        advance_voice(dsb, frames);
++        return FALSE;
++    }
++    if (mixer_mode && frames <= 4096 && device->pwfx->nChannels == 2 &&
++            (!convert || dsb->freqAdjustNum != dsb->freqAdjustDen))
++    {
++        UINT bytes = frames * 2 * sizeof(float);
++        float *target = mix_buffer;
++        if (mixer_mode == MIX_VERIFY)
++        {
++            if ((check = malloc(bytes))) memcpy(check, mix_buffer, bytes);
++            target = check;
++        }
++        else if (convert)
++        {
++            if (device->tmp_buffer_len < bytes || !device->tmp_buffer)
++            {
++                target = realloc(device->tmp_buffer, bytes);
++                if (target)
++                {
++                    device->tmp_buffer = target;
++                    device->tmp_buffer_len = bytes;
++                }
++            }
++            target = device->tmp_buffer_len >= bytes ? device->tmp_buffer : NULL;
++        }
++        if (target && try_host_mix(dsb, target, frames, convert))
++        {
++            if (!check)
++            {
++                advance_voice(dsb, frames);
++                if (!convert) return TRUE;
++                DSOUND_MixerVol(dsb, frames);
++                mixieee32(device->tmp_buffer, mix_buffer, frames * 2);
++                return TRUE;
++            }
++        }
++        else
++        {
++            free(check);
++            check = NULL;
++        }
++    }
++
++    DSOUND_MixToTemporary(dsb, frames);
++    if (secondarybuffer_is_audible(dsb))
++    {
++        DSOUND_MixerVol(dsb, frames);
++        mixieee32(device->tmp_buffer, mix_buffer, frames * device->pwfx->nChannels);
++    }
++    if (check)
++    {
++        DWORD i;
++        for (i = 0; i < frames * 2; i++)
++            if (check[i] != mix_buffer[i] && !(fabsf(check[i] - mix_buffer[i]) < 1e-6f))
++            {
++                ERR("Host mismatch frame %lu sample %g vs %g, rate %lu/%lu\n",
++                        i / 2, check[i], mix_buffer[i], dsb->freqAdjustNum, dsb->freqAdjustDen);
++                break;
++            }
++        TRACE("Compared %lu frames at %lu/%lu\n", frames, dsb->freqAdjustNum, dsb->freqAdjustDen);
++        free(check);
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ /**
+  * Mix (at most) the given number of bytes into the given position of the
+  * device buffer, from the secondary buffer "dsb" (starting at the current
+@@ -743,21 +933,26 @@
+  */
+ static DWORD DSOUND_MixInBuffer(IDirectSoundBufferImpl *dsb, float *mix_buffer, DWORD frames)
+ {
+-	float *ibuf;
+-	DWORD oldpos;
+-
+-	TRACE("sec_mixpos=%ld/%ld\n", dsb->sec_mixpos, dsb->buflen);
+-	TRACE("(%p, frames=%ld)\n",dsb,frames);
+-
+-	/* Resample buffer to temporary buffer specifically allocated for this purpose, if needed */
+-	oldpos = dsb->sec_mixpos;
+-	DSOUND_MixToTemporary(dsb, frames);
+-	ibuf = dsb->device->tmp_buffer;
+-
+-	if (secondarybuffer_is_audible(dsb)) {
+-		/* Apply volume if needed */
+-		DSOUND_MixerVol(dsb, frames);
+-
+-		mixieee32(ibuf, mix_buffer, frames * dsb->device->pwfx->nChannels);
+-	}
++    DWORD oldpos = dsb->sec_mixpos;
++    DirectSoundDevice *device = dsb->device;
++    LARGE_INTEGER before, after;
++    BOOL accelerated;
++
++    TRACE("(%p, frames=%ld)\n", dsb, frames);
++    if (profile_mixer) QueryPerformanceCounter(&before);
++    accelerated = mix_voice(dsb, mix_buffer, frames);
++    if (profile_mixer)
++    {
++        QueryPerformanceCounter(&after);
++        device->profile_ticks += after.QuadPart - before.QuadPart;
++        device->profile_frames += frames;
++        device->profile_calls++;
++        device->profile_host += accelerated;
++        if (device->profile_calls == 128)
++        {
++            MESSAGE("BWAUDIO mode=%u host=%lu frames=%lu ticks=%lu\n", mixer_mode,
++                    device->profile_host, device->profile_frames, device->profile_ticks);
++            device->profile_ticks = device->profile_frames = device->profile_calls = device->profile_host = 0;
++        }
++    }
+
+diff --git a/dlls/dsound/dsound_private.h b/dlls/dsound/dsound_private.h
+--- a/dlls/dsound/dsound_private.h
++++ b/dlls/dsound/dsound_private.h
+@@ -45,6 +45,7 @@
+ /* dsound_convert.h */
+ typedef float (*bitsgetfunc)(const IDirectSoundBufferImpl *, BYTE *, DWORD);
+ typedef void (*bitsputfunc)(const IDirectSoundBufferImpl *, DWORD, DWORD, float);
++void dsound_init_mixer(void);
+ extern const bitsgetfunc getbpp[5];
+ void putieee32(const IDirectSoundBufferImpl *dsb, DWORD pos, DWORD channel, float value);
+ void putieee32_sum(const IDirectSoundBufferImpl *dsb, DWORD pos, DWORD channel, float value);
+@@ -89,6 +90,7 @@
+     int                         lfe_channel;
+     float *tmp_buffer, *cp_buffer;
+     DWORD                       tmp_buffer_len, cp_buffer_len;
++    DWORD                       profile_ticks, profile_frames, profile_calls, profile_host;
+     CO_MTA_USAGE_COOKIE         mta_cookie;
+
+     DSVOLUMEPAN                 volpan;
+diff --git a/dlls/dsound/dsound_main.c b/dlls/dsound/dsound_main.c
+--- a/dlls/dsound/dsound_main.c
++++ b/dlls/dsound/dsound_main.c
+@@ -785,6 +785,7 @@
+     switch (fdwReason) {
+     case DLL_PROCESS_ATTACH:
+         DisableThreadLibraryCalls(hInstDLL);
++        dsound_init_mixer();
+         /* Increase refcount on dsound by 1 */
+         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)hInstDLL, &hInstDLL);
+         break;

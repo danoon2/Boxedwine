@@ -4,22 +4,16 @@
   "scope": "Native Mac dependencies; guest Wine filesystems remain a separate work item.",
   "artifacts": [
     {
-      "file": "maclib-4.zip",
-      "url": "https://boxedwine.org/v/depend/mac/4/maclib.zip",
-      "bytes": 66632222,
-      "sha256": "060d52bacf869e99111cbf16a98087acc2f3d0ee55013a84088e1b08845040d1"
+      "file": "SDL3-3.4.22.dmg",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
+      "bytes": 28602568,
+      "sha256": "9f5e89a9280b25ed82fc74f647d56fc75e5aac10da3e79851db43c9725365231"
     },
     {
-      "file": "SDL2-2.32.10.dmg",
-      "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.dmg",
-      "bytes": 2041846,
-      "sha256": "4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f"
-    },
-    {
-      "file": "SDL2-2.32.10.tar.gz",
-      "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",
-      "bytes": 7630262,
-      "sha256": "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
+      "file": "SDL3-3.4.22.tar.gz",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+      "bytes": 15668511,
+      "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
     },
     {
       "file": "MoltenVK-macos-1.4.2.tar",
@@ -65,18 +59,13 @@
     }
   ],
   "sdl": {
-    "version": "2.32.10",
-    "upstreamBinary": "SDL2-2.32.10.dmg",
-    "source": "SDL2-2.32.10.tar.gz",
-    "frameworkSHA256": "bc96277325b2e1dc75a13cf70f5ddcf63005d29e93f54a8b7adc7f5c3c017b91",
-    "verification": "Original framework matches the official distribution byte for byte. hidapi is statically included, from the source bundled with this SDL release. Xcode re-signs copies for distribution.",
-    "buildRecipe": "SDL source archive: Xcode/SDL/SDL.xcodeproj and Xcode/SDL/pkg-support. Original producer flags are not independently reproduced.",
-    "frameworkTreeSHA256": "98c5f7a66f022cf569b2825cc3d2234e6ce1d7e820eebe99ac15e8b0c1ba64c6"
-  },
-  "macArchive": {
-    "urlVersion": 4,
-    "embeddedVersion": 3,
-    "verification": "Legacy dependency bootstrap archive. Native builds replace SDL and MoltenVK from their separate checksum pins before linking."
+    "version": "3.4.22",
+    "upstreamBinary": "SDL3-3.4.22.dmg",
+    "source": "SDL3-3.4.22.tar.gz",
+    "frameworkSHA256": "e044f364e4ad7b607fdbf8c020fbdc086ad5208e195f34b9c0c5cf6cc2795385",
+    "verification": "The universal Mac slice of SDL3.xcframework matches the official distribution byte for byte. hidapi is statically included, from the source bundled with this SDL release. Xcode re-signs copies for distribution.",
+    "buildRecipe": "Official macOS slice from the pinned SDL3 disk image. Original producer flags are not independently reproduced.",
+    "frameworkTreeSHA256": "75170c7afcaa70e2bb866b401ff6965ada27ee74e2018da131035d0bc41a961b"
   },
   "moltenvk": {
     "version": "1.4.2",
@@ -113,9 +102,9 @@
     "Third-party archives are locally retained under tmp/native-licenses/downloads; this audit does not publish source archives or make a written source offer."
   ],
   "bundleUUIDs": {
-    "Contents/Frameworks/SDL2.framework/Versions/A/SDL2": {
-      "arm64": "CFA6ABC0-6D18-3C21-9624-803EE9E3A0DE",
-      "x86_64": "7A90032C-B32D-3062-BB91-33AECF7CAC1A"
+    "Contents/Frameworks/SDL3.framework/Versions/A/SDL3": {
+      "arm64": "22B36415-3784-347E-8A84-34C7F32EA01F",
+      "x86_64": "6A6E1CD0-277B-3CCF-8192-1E142AD280EB"
     },
     "Contents/Frameworks/libMoltenVK.dylib": {
       "arm64": "12DD3985-CB0F-3D18-A8D2-960940A8356A",

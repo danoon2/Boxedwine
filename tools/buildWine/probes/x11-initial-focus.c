@@ -2,10 +2,12 @@
  * thread has processed mouse input. See x11-initial-focus.py for the runner. */
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 
 static HWND splash;
 static HANDLE done;
 static LONG started, failures;
+static BOOL before_map;
 
 static DWORD WINAPI worker(void *argument)
 {
@@ -23,9 +25,16 @@ static DWORD WINAPI worker(void *argument)
         SetEvent(done);
         return 1;
     }
-    ShowWindow(hwnd, SW_SHOW);
+    if (!before_map) ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
+    if (before_map)
+    {
+        /* Activation cannot give X focus to a hidden window. Show it
+         * without another activation so MapNotify must retry the request. */
+        if (GetForegroundWindow() != hwnd || GetFocus() != hwnd) InterlockedIncrement(&failures);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
     printf("WORKER_READY hwnd=%p foreground=%p message_time=%ld\n",
            hwnd, GetForegroundWindow(), GetMessageTime());
     if (GetForegroundWindow() != hwnd) InterlockedIncrement(&failures);
@@ -68,13 +77,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     WNDCLASSA wc = {0};
     MSG msg;
     DWORD end;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    before_map = argc == 2 && !strcmp(argv[1], "--before-map");
     done = CreateEventA(NULL, TRUE, FALSE, NULL);
     wc.lpfnWndProc = window_proc;
     wc.hInstance = GetModuleHandleA(NULL);

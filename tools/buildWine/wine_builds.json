@@ -134,6 +134,14 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_oss_stream_format.patch",
+      "reason": "Reject mismatched OSS stream formats so WinMM converts unsupported sample rates instead of playing voices at the wrong speed"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_dsound_sse_resampler.patch",
       "reason": "Backport upstream DirectSound FIR and SSE resampling optimizations to reduce guest audio CPU cost"
     },
@@ -247,6 +255,14 @@
       },
       "apply_patch": "wine11_x11_unmanaged_stacking.patch",
       "reason": "Keep shown popups above their owners and preserve the Win32 order of unmanaged X11 windows across focus, mouse and Expose events"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_x11_map_focus.patch",
+      "reason": "Retry X11 focus when an unmanaged foreground window with Win32 focus becomes viewable, so Halo Trial can acquire its DirectInput mouse"
     },
     {
       "when": {
@@ -565,6 +581,38 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_quartz_disconnected_autoshow.patch",
+      "reason": "Keep disconnected DirectShow video renderers from showing an empty window and taking focus from fullscreen games"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_dmusic_adpcm.patch",
+      "reason": "Decode Microsoft ADPCM wave segments to PCM for DirectSound playback in Rise of Nations"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_dmusic_path_volume.patch",
+      "reason": "Apply DirectMusic audio path volume to queued and playing waves independently for music and effects"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_dsound_host_mixer.patch",
+      "reason": "Offload eligible DirectSound voices to the Boxedwine mixer with Wine fallback"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_builtin_module_alias.patch",
       "reason": "Preserve GetModuleHandle lookup for builtin modules reused through different WinSxS assembly paths"
     },
@@ -618,6 +666,14 @@
       },
       "apply_patch": "wine11_dpnet_startup.patch",
       "reason": "Match Windows peer capabilities and absent lobby connection behavior so MechCommander 2 starts normally"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_dpnet_lan.patch",
+      "reason": "Support DirectPlay 8 peer hosting, discovery and LAN play between Boxedwine instances"
     },
     {
       "when": {

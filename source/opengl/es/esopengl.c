@@ -17,7 +17,7 @@
  */
 
 #ifdef BOXEDWINE_ES
-#include "SDL_opengles2.h"
+#include <SDL3/SDL_opengles2.h>
 #define GLclampd double
 #define GLdouble double
 #include "../glcommon.h"
@@ -1141,7 +1141,7 @@ void es_glTexImage3D( GLenum target, GLint level, GLenum internalFormat, GLsizei
 #include "log.h"
 
 #include <stdio.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 int extLoaded = 0;
 

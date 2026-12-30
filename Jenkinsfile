@@ -122,7 +122,7 @@ void runEmscriptenUnitTest(String testName, String buildDir, String port, String
             }
             trap cleanup_firefox_profile EXIT
 
-            # emrun 5.0.7 falls back to pkill firefox if Firefox exits before
+            # Some emrun versions fall back to pkill firefox if Firefox exits before
             # loading the page. An exec wrapper preserves the launched PID,
             # without enabling that browser-name fallback on a desktop Mac.
             browser_launcher="$(mktemp /tmp/boxedwine-browser.XXXXXX)"
@@ -161,6 +161,7 @@ void buildEmscriptenUnitTest(String target) {
             node --test testBrowserTestRunner.mjs
             if [ "$BOXEDWINE_UNIT_TEST_TARGET" = test ]; then
                 python3 test_test_runner.py -v
+                python3 test_multithreaded_helper.py -v
             fi
             make clean
             make "$BOXEDWINE_UNIT_TEST_TARGET"
@@ -189,7 +190,13 @@ void buildAndRunShardedEmscriptenUnitTest(String testName, String target, String
         ws("${env.WORKSPACE}@${buildDir}") {
             stage("Compile Emscripten ${testName} tests") {
                 buildEmscriptenUnitTest(target)
-                stash includes: "project/emscripten/Build/${buildDir}/boxedwine.*,tools/jenkins/emscripten-unit-test-env.sh", name: stashName
+                stash name: stashName, includes: [
+                    "project/emscripten/Build/${buildDir}/boxedwine.*",
+                    'project/emscripten/emsdk-version',
+                    'tools/jenkins/ensure-emsdk.py',
+                    'tools/jenkins/emscripten-env.sh',
+                    'tools/jenkins/emscripten-unit-test-env.sh'
+                ].join(',')
             }
         }
     }
@@ -247,8 +254,8 @@ void runWindowsAutomation(String target) {
         try {
             powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
             bat '''
-                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
-                tar -xf automation102.zip
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                tar -xf automation105.zip
             '''
             dir('automation') {
                 prepareNativeAutomationFilesystem()
@@ -322,7 +329,7 @@ void runDistributedEmscriptenAutomation() {
                 gitCheckout()
                 sh '''#!/bin/bash
                     set -euo pipefail
-                    source ~/emsdk/emsdk_env.sh
+                    source tools/jenkins/emscripten-env.sh
                     python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v
                     python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
                     node --test tools/jenkins/test_emscripten_automation_client.mjs
@@ -564,6 +571,8 @@ portable/CommandLine/boxedwine in each Linux architecture folder is the standalo
 The command-line app does not require Python, GTK, or libadwaita.
 See each portable folder's README.md for full dependencies and installation options.
 Mac builds are included under Mac/.
+For the browser demo, open Web/README.txt and run the launcher for your platform.
+The first launch downloads the Wine filesystem pinned to this build.
 README
             zip -r build-$BUILD_NUMBER.zip *
             '''
@@ -718,9 +727,9 @@ pipeline {
                         }
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                make clean
-                                make test || exit
-                                ./Build/Test/boxedwine || exit
+                                set -euo pipefail
+                                # The Asahi host has the SDL runtime only. Use the release build image for its development libraries.
+                                python3 build_deb_container.py --architecture arm64 --test-only --jobs 8
                             '''
                         }
                     }
@@ -761,7 +770,6 @@ pipeline {
             parallel {
                 stage ('Build Emscripten') {
                     agent {
-                        // Packaging uses /var/www/buildfiles on the Linux x64 worker.
                         label "emscripten && linux64"
                     }
                     steps {
@@ -770,38 +778,16 @@ pipeline {
                         }
                         dir("project/emscripten") {
                             sh '''#!/bin/bash
-                                source ~/emsdk/emsdk_env.sh
-                                set -e
+                                set -euo pipefail
+                                source ../../tools/jenkins/emscripten-env.sh
                                 set -x
                                 rm -rf Deploy
                                 make clean
 
-                                build_web_target() {
-                                    local make_target="$1"
-                                    local build_dir="$2"
-                                    local deploy_name="$3"
-                                    local deploy_dir="Deploy/Web/${deploy_name}"
-
-                                    make "${make_target}"
-                                    if [ ! -f "${build_dir}/boxedwine.wasm" ]
-                                    then
-                                        echo "${build_dir}/boxedwine.wasm DOES NOT exist."
-                                        exit 999
-                                    fi
-
-                                    mkdir -p "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.html" "${deploy_dir}"
-                                    cp boxedwine.css "${deploy_dir}"
-                                    cp boxedwine-shell.js "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.js" "${deploy_dir}"
-                                    cp "${build_dir}/boxedwine.wasm" "${deploy_dir}"
-                                }
-
-                                build_web_target release Build/Release SingleThreaded
-                                build_web_target multiThreaded Build/MultiThreaded MultiThreaded
-                                build_web_target jit Build/Jit SingleThreadedJit
-                                build_web_target multiThreadedJit Build/MultiThreadedJit MultiThreadedJit
-                                cp /var/www/buildfiles/* "Deploy/Web/"
+                                for target in release multiThreaded jit multiThreadedJit; do
+                                    make "$target"
+                                done
+                                bash ../../tools/jenkins/package-web.sh
                             ''' 
                         }
                         dir("project/emscripten") {
@@ -954,9 +940,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation102.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -998,9 +984,9 @@ pipeline {
                         }
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation102.zip http://192.168.48.93/automation/automation102.zip --output automation102.zip
+                                curl -z automation105.zip http://192.168.48.93/automation/automation105.zip --output automation105.zip
                                 rm -rf automation
-                                unzip automation102.zip
+                                unzip automation105.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -1039,9 +1025,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation102.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -1094,8 +1080,8 @@ pipeline {
                         script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
-                            tar -xf automation102.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1133,8 +1119,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation102.zip
-                            tar -xf automation102.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

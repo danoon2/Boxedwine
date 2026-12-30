@@ -3,7 +3,7 @@
   "auditDate": "2026-09-14",
   "status": "initial-inventory-not-license-clearance",
   "repositoryRevision": "940cb6fe2c771c2275d57d4fbb5a8f77bfa7b167",
-  "repositoryRevisionMeaning": "Audit checkout; not established build provenance for the prebuilt artifacts.",
+  "repositoryRevisionMeaning": "Source evidence paths, including lib/sdl2, refer to the audit checkout at repositoryRevision. That revision does not establish build provenance for the prebuilt artifacts. See native-dependencies.json for the current native SDL3 inputs.",
   "scope": "Inspected local Release app, all nine pinned Wine/Java ZIPs, shared catalog, and selected source/build evidence. Not an exhaustive per-file SBOM.",
   "hostBundle": {
     "path": "project/mac-xcode/bin/Boxedwine.app",

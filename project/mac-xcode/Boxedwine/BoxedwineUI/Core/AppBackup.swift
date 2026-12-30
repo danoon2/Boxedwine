@@ -88,6 +88,7 @@ struct AppBackup {
             guard copiedPackage.info == package.info else { throw BackupError.changed }
             var savedApp = app
             savedApp.savedWineVersion = copiedPackage.info.wineVersion
+            savedApp.previousWinePackage = nil
             savedApp.winePackage = nil // Backups contain Wine; they never depend on another library’s reference.
             let manifest = Manifest(format: savedApp.customIconPNG != nil ? 8 : savedApp.hasWineRendererPreference ? 7 : savedApp.hasOpenGLBackendPreference ? 6 : savedApp.hasBoxedwineArguments ? 5 : savedApp.hasWindowsVersionPreference ? 3 : savedApp.demoSettings == nil ? 1 : 2, app: savedApp, wineVersion: copiedPackage.info.wineVersion,
                                     entries: try inventory(application, control: control))
@@ -139,6 +140,7 @@ struct AppBackup {
         app.lastOpened = nil
         app.savedWineVersion = manifest.wineVersion
         app.winePackage = nil
+        app.previousWinePackage = nil
         let destination = repository.appDirectory(app)
         // Validate metadata before allocating the copy, and again after links are installed.
         try validatePaths(app, repository: repository)

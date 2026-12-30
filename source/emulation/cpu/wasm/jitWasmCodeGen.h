@@ -522,6 +522,7 @@ public:
 #ifdef BOXEDWINE_64
     void regToFpuReg64(FPURegPtr dst, RegPtr src) override;
 #endif
+    bool useFpuRounding = false;
     void updateFPURounding() override;
     void restoreFPURounding() override;
     void roundFPUToInt64(FPURegPtr src) override;

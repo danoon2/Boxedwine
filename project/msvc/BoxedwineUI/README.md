@@ -80,11 +80,12 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 66 at
-`/v2/66/`. The release branch keeps its own downloads. Archives and validation
-records are in `tmp/filesystem-v66-release`. Revision 66 fixes a MIDI crash
-in F-22 Raptor and retains the System Shock 2 intro fix and the Diablo II,
-The Real Deal and SimTower window fixes.
+The shared native UI catalog on master pins Wine 11.0 filesystem 74 at
+`/v2/74/`. Archives and validation records are in `tmp/filesystem-v74-release`.
+Revision 74 lets macOS discover Rise of Nations games hosted on Windows.
+Use revision 74 on both machines for LAN discovery.
+It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
+intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
 from `17fe782f4`, in addition to the earlier mapping and pointer-grab fixes.
 The package preserves the DirectSound8, captured-cursor, installer-dialog and
@@ -240,7 +241,8 @@ implemented only by the Linux UI.
 ## Data and process behavior
 
 - Library JSON uses Mac-compatible field names, UUIDs, base64 PNGs, and Swift's
-  2001 date epoch; versions 1–13 are accepted and writes use version 13.
+  2001 date epoch. Versions 1–15 are accepted. Writes use version 13, version
+  14 for installer Windows versions or version 15 for [filesystem rollback](../../../docs/Filesystem.md#update-an-installed-apps-filesystem).
 - Apps have private `Applications/<UUID>/root` trees. Identical Wine ZIPs share
   `WinePackages/<sha256>.zip`. Removed apps and unfinished copies retain their Wine.
 - The backup format matches the Mac format through version 8. Restoring creates a

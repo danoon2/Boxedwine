@@ -1,12 +1,14 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later. */
 #include "boxedwine.h"
+#include "../../../platform/sdl/sdlWindow.h"
 #include "sdlStatusBar.h"
-#include <SDL_opengl.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL_opengl.h>
+
 #include <cassert>
 #include <cstdio>
 
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_WAYLAND)
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include "../../../platform/linux/waylandWindow.h"
 namespace {
 void pump() {
     U32 until = SDL_GetTicks() + 100;
@@ -26,14 +28,14 @@ SDL_Window* findControl(const char* title) {
 }
 bool key(SDL_Window* guest, SDL_Keycode symbol) {
     SDL_Event event = {};
-    event.type = SDL_KEYDOWN;
+    event.type = SDL_EVENT_KEY_DOWN;
     event.key.windowID = SDL_GetWindowID(guest);
-    event.key.keysym.sym = symbol;
+    event.key.key = symbol;
     return sdlStatusBarEvent(event);
 }
 bool button(SDL_Window* window, bool down, int x, int y) {
     SDL_Event event = {};
-    event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
     event.button.windowID = SDL_GetWindowID(window);
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = x; event.button.y = y;
@@ -51,11 +53,11 @@ void testSoftwareFullscreenScale();
 
 int testWaylandStatusBar(bool nativePicker) {
     for (bool useGl : {false, true}) {
-        SDL_Window* guest = SDL_CreateWindow("Wayland status bar harness", 0, 0, 640, 480,
+        SDL_Window* guest = createSdlWindow("Wayland status bar harness", 0, 0, 640, 480,
             SDL_WINDOW_HIDDEN | (useGl ? SDL_WINDOW_OPENGL : 0));
         assert(guest);
         SDL_GLContext context = useGl ? SDL_GL_CreateContext(guest) : nullptr;
-        SDL_Renderer* renderer = useGl ? nullptr : SDL_CreateRenderer(guest, -1, 0);
+        SDL_Renderer* renderer = useGl ? nullptr : SDL_CreateRenderer(guest, nullptr);
         assert(useGl ? context != nullptr : renderer != nullptr);
         SDL_ShowWindow(guest);
         auto paint = [&]() {
@@ -73,10 +75,10 @@ int testWaylandStatusBar(bool nativePicker) {
         paint();
         pump();
         // Establish SDL's configured size before attaching controls. Fractional
-        // scaling can round a requested pixel size by one pixel in sdl2-compat.
+        // scaling can round a requested pixel size by one pixel.
         int guestW, guestH, drawableW = 0, drawableH = 0;
         SDL_GetWindowSize(guest, &guestW, &guestH);
-        if (useGl) SDL_GL_GetDrawableSize(guest, &drawableW, &drawableH);
+        if (useGl) SDL_GetWindowSizeInPixels(guest, &drawableW, &drawableH);
         sdlStatusBarShowWindow(guest, true);
         paint();
         pump();
@@ -84,9 +86,9 @@ int testWaylandStatusBar(bool nativePicker) {
         assert(bar && bar != guest);
         size(guest, guestW, guestH);
         size(bar, guestW, 32);
-        SDL_SysWMinfo native = {}; SDL_VERSION(&native.version);
-        assert(SDL_GetWindowWMInfo(bar, &native) && native.subsystem == SDL_SYSWM_WAYLAND);
-        assert(!native.info.wl.xdg_surface); // No independent toplevel or popup role.
+        WaylandWindow native = {};
+        assert(waylandWindow(bar, native));
+        assert(!native.xdgSurface); // No independent toplevel or popup role.
         assert(sdlStatusBarInputWindow(bar) == guest);
         assert(!key(guest, SDLK_F1));
         assert(button(bar, true, 100, 16));
@@ -110,7 +112,7 @@ int testWaylandStatusBar(bool nativePicker) {
         if (useGl) {
             int w, h;
             assert(SDL_GL_GetCurrentContext() == context);
-            SDL_GL_GetDrawableSize(guest, &w, &h);
+            SDL_GetWindowSizeInPixels(guest, &w, &h);
             assert(w == drawableW && h == drawableH);
             glClearColor(.25f, .5f, .75f, 1);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -134,8 +136,8 @@ int testWaylandStatusBar(bool nativePicker) {
         assert(SDL_GetWindowFlags(guest) & SDL_WINDOW_FULLSCREEN);
         SDL_Window* hint = findControl("Boxedwine fullscreen hint");
         assert(hint);
-        SDL_SysWMinfo hintNative = {}; SDL_VERSION(&hintNative.version);
-        assert(SDL_GetWindowWMInfo(hint, &hintNative) && !hintNative.info.wl.xdg_surface);
+        WaylandWindow hintNative = {};
+        assert(waylandWindow(hint, hintNative) && !hintNative.xdgSurface);
         assert(SDL_GetKeyboardFocus() == guest);
         int fullW, fullH;
         SDL_GetWindowSize(guest, &fullW, &fullH);
@@ -144,11 +146,11 @@ int testWaylandStatusBar(bool nativePicker) {
         assert(key(guest, SDLK_F1));
         size(guest, fullW, fullH);
         assert(key(guest, SDLK_ESCAPE));
-        SDL_Event toggle = {}; toggle.type = SDL_KEYDOWN;
+        SDL_Event toggle = {}; toggle.type = SDL_EVENT_KEY_DOWN;
         toggle.key.windowID = SDL_GetWindowID(guest);
-        toggle.key.keysym.sym = SDLK_RETURN; toggle.key.keysym.mod = KMOD_ALT;
+        toggle.key.key = SDLK_RETURN; toggle.key.mod = SDL_KMOD_ALT;
         assert(sdlStatusBarFullscreenShortcut(toggle));
-        toggle.type = SDL_KEYUP; toggle.key.keysym.mod = 0;
+        toggle.type = SDL_EVENT_KEY_UP; toggle.key.mod = 0;
         assert(sdlStatusBarFullscreenShortcut(toggle));
         paint();
         pump();
@@ -163,14 +165,14 @@ int testWaylandStatusBar(bool nativePicker) {
         sdlStatusBarOpen();
         assert(key(guest, SDLK_F1));
         key(guest, SDLK_ESCAPE);
-        SDL_FlushEvent(SDL_QUIT);
+        SDL_FlushEvent(SDL_EVENT_QUIT);
         SDL_Event close = {};
-        close.type = SDL_WINDOWEVENT;
+
         close.window.windowID = SDL_GetWindowID(guest);
-        close.window.event = SDL_WINDOWEVENT_CLOSE;
+        close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
         assert(sdlStatusBarEvent(close));
         SDL_Event quit = {};
-        assert(SDL_PeepEvents(&quit, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT) == 1);
+        assert(SDL_PeepEvents(&quit, 1, SDL_GETEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) == 1);
         sdlStatusBarOpen();
         U32 barId = SDL_GetWindowID(bar), menuId = SDL_GetWindowID(menu);
         if (nativePicker && !useGl) {
@@ -185,7 +187,7 @@ int testWaylandStatusBar(bool nativePicker) {
         }
         sdlStatusBarWindowDestroyed(guest);
         assert(!SDL_GetWindowFromID(barId) && !SDL_GetWindowFromID(menuId));
-        if (context) SDL_GL_DeleteContext(context);
+        if (context) SDL_GL_DestroyContext(context);
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(guest);
         pump();

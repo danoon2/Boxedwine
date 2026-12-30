@@ -46,6 +46,7 @@ public sealed class LibraryApp
     public string? BuiltInProgram { get; set; }
     public string? SavedWineVersion { get; set; }
     public WineReference? WinePackage { get; set; }
+    public WineReference? PreviousWinePackage { get; set; }
     public DemoOrigin? Demo { get; set; }
     public DemoSettings? DemoSettings { get; set; }
     public string? WindowsVersion { get; set; }

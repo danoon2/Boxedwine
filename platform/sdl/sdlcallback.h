@@ -25,7 +25,6 @@ class SdlCallback {
 public:
     SdlCallback() : cond(std::make_shared<BoxedWineCondition>(B("SdlCallback"))) {}
 
-    SDL_Event sdlEvent = { 0 };
     BOXEDWINE_CONDITION cond;
     std::function<U32()> pfn;
     U32 result = 0;

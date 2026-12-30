@@ -1,7 +1,9 @@
 On Ubuntu 20.04/Raspberry Pi the follow packages need to be installed
 
 build-essential (might already be installed)
-libsdl2-dev
+pkg-config
+libx11-dev
+libsdl3-dev (or CMake 3.24+ and the development packages in packaging/Dockerfile)
 libwayland-dev
 libssl-dev
 libminizip-dev
