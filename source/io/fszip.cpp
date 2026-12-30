@@ -27,6 +27,180 @@ extern "C"
 #include "fsfilenode.h"
 #include "fszip.h"
 #include "fszipnode.h"
+#include <fcntl.h>
+#include UNISTD
+#include <atomic>
+#include <map>
+#include <mutex>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+// minizip IO over an archive held in memory.
+namespace {
+struct ZipMemStream {
+    const U8* data;
+    U64 size;
+    U64 pos;
+};
+
+voidpf ZCALLBACK zipMemOpen(voidpf opaque, const void* filename, int mode) {
+    const FsZipMemory* memory = (const FsZipMemory*)opaque;
+    if ((mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER) != ZLIB_FILEFUNC_MODE_READ) {
+        return nullptr;
+    }
+    return new ZipMemStream{memory->data, memory->size, 0};
+}
+
+uLong ZCALLBACK zipMemRead(voidpf opaque, voidpf stream, void* buf, uLong size) {
+    ZipMemStream* s = (ZipMemStream*)stream;
+    U64 count = s->pos < s->size ? std::min<U64>(size, s->size - s->pos) : 0;
+    memcpy(buf, s->data + s->pos, (size_t)count);
+    s->pos += count;
+    return (uLong)count;
+}
+
+uLong ZCALLBACK zipMemWrite(voidpf opaque, voidpf stream, const void* buf, uLong size) {
+    return 0;
+}
+
+ZPOS64_T ZCALLBACK zipMemTell(voidpf opaque, voidpf stream) {
+    return ((ZipMemStream*)stream)->pos;
+}
+
+long ZCALLBACK zipMemSeek(voidpf opaque, voidpf stream, ZPOS64_T offset, int origin) {
+    ZipMemStream* s = (ZipMemStream*)stream;
+    U64 base = origin == ZLIB_FILEFUNC_SEEK_SET ? 0 : origin == ZLIB_FILEFUNC_SEEK_CUR ? s->pos : s->size;
+    U64 target = base + offset;
+    if (target > s->size) {
+        return -1;
+    }
+    s->pos = target;
+    return 0;
+}
+
+int ZCALLBACK zipMemClose(voidpf opaque, voidpf stream) {
+    delete (ZipMemStream*)stream;
+    return 0;
+}
+
+int ZCALLBACK zipMemError(voidpf opaque, voidpf stream) {
+    return 0;
+}
+
+#ifdef __EMSCRIPTEN_PTHREADS__
+// The JS file system lives on the page, so in a multi-threaded build every
+// read of an archive is a blocking call to the page thread. Keep archives up
+// to these sizes in the wasm heap instead, loaded the first time anything
+// opens them and shared by every later open of the same path.
+constexpr U64 maxMemZip = 256ull * 1024 * 1024;
+constexpr U64 maxMemZipTotal = 512ull * 1024 * 1024;
+std::atomic<U64> memZipTotal{0};
+
+bool memZipEnabled() {
+    // ?zip-file-io keeps the old behaviour, for comparison.
+    static int enabled = MAIN_THREAD_EM_ASM_INT({
+        return typeof location !== 'undefined' && new URLSearchParams(location.search).has('zip-file-io') ? 0 : 1;
+    });
+    return enabled != 0;
+}
+
+// Once the archive is in the heap every open of it uses that copy, so the
+// page's copy in the JS file system (as large as the archive) can go.
+void releasePageCopy(const BString& path) {
+    MAIN_THREAD_EM_ASM({
+        try {
+            FS.unlink(UTF8ToString($0));
+        } catch (e) {
+        }
+    }, path.c_str());
+}
+#else
+void releasePageCopy(const BString& path) {
+}
+#endif
+
+// Reads the whole archive into the heap, in large reads.
+bool loadZipIntoMemory(const BString& path, U8*& data, U64& size) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+    if (!memZipEnabled()) {
+        return false;
+    }
+    S32 fd = Platform::open(path.c_str(), O_RDONLY | O_BINARY);
+    if (fd < 0) {
+        return false;
+    }
+    S64 length = lseek64(fd, 0, SEEK_END);
+    if (length <= 0 || (U64)length > maxMemZip || lseek64(fd, 0, SEEK_SET) != 0 ||
+            memZipTotal.fetch_add((U64)length) + (U64)length > maxMemZipTotal) {
+        if (length > 0 && (U64)length <= maxMemZip) memZipTotal.fetch_sub((U64)length);
+        ::close(fd);
+        return false;
+    }
+    U8* buffer = (U8*)malloc((size_t)length);
+    U64 done = 0;
+    while (buffer && done < (U64)length) {
+        S64 count = ::read(fd, buffer + done, (size_t)std::min<U64>((U64)length - done, 64ull * 1024 * 1024));
+        if (count <= 0) {
+            break;
+        }
+        done += (U64)count;
+    }
+    ::close(fd);
+    if (!buffer || done != (U64)length) {
+        free(buffer);
+        memZipTotal.fetch_sub((U64)length);
+        return false;
+    }
+    data = buffer;
+    size = (U64)length;
+    return true;
+#else
+    return false;
+#endif
+}
+
+// The in-memory copy of the archive at path, loaded on first use; null when
+// the archive is read from the file instead.
+std::shared_ptr<FsZipMemory> zipMemory(const BString& path) {
+    static std::mutex mutex;
+    static std::map<BString, std::shared_ptr<FsZipMemory>> loaded;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto found = loaded.find(path);
+    if (found != loaded.end()) {
+        return found->second;
+    }
+    std::shared_ptr<FsZipMemory> memory = std::make_shared<FsZipMemory>();
+    if (!loadZipIntoMemory(path, memory->data, memory->size)) {
+        return nullptr;
+    }
+    loaded[path] = memory;
+    return memory;
+}
+
+unzFile openZip(const BString& path, const std::shared_ptr<FsZipMemory>& memory) {
+    if (memory) {
+        zlib_filefunc64_def funcs = {zipMemOpen, zipMemRead, zipMemWrite, zipMemTell, zipMemSeek, zipMemClose, zipMemError, memory.get()};
+        return unzOpen2_64(path.c_str(), &funcs);
+    }
+    return unzOpen(path.c_str());
+}
+
+// For the one-off lookups below. The startup checks for fullfills.txt and
+// depends.txt walk the whole central directory, a seek and a read per entry.
+unzFile openZip(const BString& path) {
+    return openZip(path, zipMemory(path));
+}
+} // namespace
+
+FsZipMemory::~FsZipMemory() {
+    if (data) {
+        free(data);
+#ifdef __EMSCRIPTEN_PTHREADS__
+        memZipTotal.fetch_sub(size);
+#endif
+    }
+}
 
 void FsZip::resetZipRead() {
     auto first = checkpoints.lower_bound(std::make_pair(lastZipOffset, (U64)0));
@@ -213,7 +387,12 @@ bool FsZip::init(BString zipPath, BString mount) {
         unz_global_info64 global_info = {};
 
         this->zipPath = zipPath;
-        this->zipfile = unzOpen(zipPath.c_str());
+        mem = zipMemory(zipPath);
+        if (mem) {
+            memData = mem->data;
+            memSize = mem->size;
+        }
+        this->zipfile = openZip(zipPath, mem);
         if (!this->zipfile) {
             klog_fmt("Could not load zip file: %s", zipPath.c_str());
             return false;
@@ -305,6 +484,9 @@ bool FsZip::init(BString zipPath, BString mount) {
             }
         }   
         delete[] zipInfo;
+        if (memData) {
+            releasePageCopy(zipPath);
+        }
     }
 #endif
     return true;
@@ -330,7 +512,7 @@ void FsZip::remove(BString localPath) {
 }
 
 bool FsZip::doesFileExist(BString zipFile, BString file) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -360,7 +542,7 @@ bool FsZip::doesFileExist(BString zipFile, BString file) {
 }
 
 bool FsZip::readFileFromZip(BString zipFile, BString file, BString& result) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -396,7 +578,7 @@ bool FsZip::readFileFromZip(BString zipFile, BString file, BString& result) {
 }
 
 bool FsZip::extractFileFromZip(BString zipFile, BString file, BString path) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -450,7 +632,7 @@ bool FsZip::extractFileFromZip(BString zipFile, BString file, BString path) {
 }
 
 bool FsZip::iterateFiles(BString zipFile, std::function<void(BString)> it) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -477,7 +659,7 @@ bool FsZip::iterateFiles(BString zipFile, std::function<void(BString)> it) {
 }
 
 BString FsZip::unzip(BString zipFile, BString path, std::function<void(U32, BString fileName)> percentDone) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return "Could not open zip file: " + zipFile;

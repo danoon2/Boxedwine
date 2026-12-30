@@ -282,6 +282,11 @@ CPPFLAGS += -DBOXEDWINE_WEBGL_COUNTERS
 WEBGL_COUNTER_ASSETS := webgl-counters.mjs
 endif
 
+# Multi-threaded builds: workers cache host stat results (boxedwine-stat-cache.js).
+ifneq (,$(findstring -pthread,$(EXTRA_LD_FLAGS)))
+LDFLAGS += --post-js=boxedwine-stat-cache.js
+endif
+
 ASSET_OUTPUTS := $(addprefix $(BUILD_DIR)/,$(ASSET_FILES) $(WEBGL_COUNTER_ASSETS))
 
 .PHONY: all compile copy-assets FORCE_BUILD_CONFIG

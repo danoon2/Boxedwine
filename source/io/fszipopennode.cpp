@@ -28,7 +28,7 @@
 #include UNISTD
 
 FsZipOpenNode::FsZipOpenNode(std::shared_ptr<FsNode> node, std::shared_ptr<FsZipNode>& zipNode, U32 flags, U64 offset, U64 dataOffset, U32 compressionMethod, BString zipPath) : FsOpenNode(node, flags), zipNode(zipNode), pos(0), offset(offset), dataOffset(dataOffset), compressionMethod(compressionMethod) {
-    if (compressionMethod == 0 && dataOffset && zipPath.length()) {
+    if (compressionMethod == 0 && dataOffset && zipPath.length() && !(zipNode->fsZip && zipNode->fsZip->memData)) {
         directHandle = Platform::open(zipPath.c_str(), O_RDONLY | O_BINARY);
     }
 }
@@ -129,6 +129,17 @@ U32 FsZipOpenNode::readNative(U8* buffer, U32 len) {
     }
 
     std::shared_ptr<FsZip> fsZip = zipNode->fsZip;
+    if (fsZip && fsZip->memData && compressionMethod == 0 && dataOffset) {
+        // Stored entry in an archive kept in memory.
+        U64 start = dataOffset + (U64)this->pos;
+        if (start >= fsZip->memSize) {
+            return -K_EIO;
+        }
+        len = (U32)std::min<U64>(len, fsZip->memSize - start);
+        memcpy(buffer, fsZip->memData + start, len);
+        this->pos += len;
+        return len;
+    }
     if (fsZip) {
         S32 result = fsZip->readZip(offset, pos, buffer, len);
         if (result > 0) {
@@ -148,7 +159,7 @@ void FsZipOpenNode::reopen() {
     close();
     this->pos = 0;
     open = true;
-    if (compressionMethod == 0 && dataOffset && zipNode->fsZip) {
+    if (compressionMethod == 0 && dataOffset && zipNode->fsZip && !zipNode->fsZip->memData) {
         directHandle = Platform::open(zipNode->fsZip->zipPath.c_str(), O_RDONLY | O_BINARY);
     }
 }

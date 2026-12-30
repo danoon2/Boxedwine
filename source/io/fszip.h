@@ -47,6 +47,13 @@ public:
     U32 compressionMethod = 0;
 };
 
+// An archive's bytes, when they are kept in memory (multi-threaded emscripten).
+struct FsZipMemory {
+    U8* data = nullptr;
+    U64 size = 0;
+    ~FsZipMemory();
+};
+
 class FsZip : public std::enable_shared_from_this<FsZip> {
 public:
     FsZip() = default;
@@ -54,6 +61,12 @@ public:
     bool init(BString zipPath, BString mount);
     unzFile zipfile = nullptr;
     BString zipPath;
+    // The whole archive when it is kept in memory (emscripten), else null.
+    // In multi-threaded builds each file read would otherwise be proxied to
+    // the page, where the archive lives in the JS file system.
+    U8* memData = nullptr;
+    U64 memSize = 0;
+    std::shared_ptr<FsZipMemory> mem;
 
     U64 lastZipOffset = 0xFFFFFFFFFFFFFFFFl;
     U64 lastZipFileOffset = 0;
