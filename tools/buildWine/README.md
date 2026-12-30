@@ -17,13 +17,13 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 74 fixes [DirectPlay 8 LAN discovery](probes/dpnet-lan.md) from
-macOS. Use revision 74 on both peers. Rebuild `dpnet.dll.so` for
-both variants. The browser requires a configured network gateway.
+Revision 75 adds [joystick and gamepad support](probes/joystick.md) through
+Wine 11 winebus on native builds. Both variants include the Game Controllers
+fixes. The browser does not yet supply controller input.
 
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/74/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v74-release`.
+numbered archives at `/v2/75/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v75-release`.
 
 Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
 

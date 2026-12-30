@@ -80,10 +80,10 @@ choices stay visible and produce an actionable launch error. Driver environment
 variables are set only on the child process, including Wine preparation,
 installers and alternate programs. Per-app choices are included in backups.
 
-The shared native UI catalog on master pins Wine 11.0 filesystem 74 at
-`/v2/74/`. Archives and validation records are in `tmp/filesystem-v74-release`.
-Revision 74 lets macOS discover Rise of Nations games hosted on Windows.
-Use revision 74 on both machines for LAN discovery.
+The shared native UI catalog on master pins Wine 11.0 filesystem 75 at
+`/v2/75/`. Archives and validation records are in `tmp/filesystem-v75-release`.
+Revision 75 supports joysticks and gamepads with an updated native engine.
+Existing apps retain their selected Wine package.
 It retains the OSS sample rate fix, the F-22 Raptor MIDI fix, the System Shock 2
 intro fix and the Diablo II, The Real Deal and SimTower window fixes.
 It requires the engine's XQueryTree and sibling-relative ConfigureWindow support
