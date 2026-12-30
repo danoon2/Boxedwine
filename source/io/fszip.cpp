@@ -30,6 +30,8 @@ extern "C"
 #include <fcntl.h>
 #include UNISTD
 #include <atomic>
+#include <map>
+#include <mutex>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -43,11 +45,11 @@ struct ZipMemStream {
 };
 
 voidpf ZCALLBACK zipMemOpen(voidpf opaque, const void* filename, int mode) {
-    const FsZip* zip = (const FsZip*)opaque;
+    const FsZipMemory* memory = (const FsZipMemory*)opaque;
     if ((mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER) != ZLIB_FILEFUNC_MODE_READ) {
         return nullptr;
     }
-    return new ZipMemStream{zip->memData, zip->memSize, 0};
+    return new ZipMemStream{memory->data, memory->size, 0};
 }
 
 uLong ZCALLBACK zipMemRead(voidpf opaque, voidpf stream, void* buf, uLong size) {
@@ -89,8 +91,8 @@ int ZCALLBACK zipMemError(voidpf opaque, voidpf stream) {
 #ifdef __EMSCRIPTEN_PTHREADS__
 // The JS file system lives on the page, so in a multi-threaded build every
 // read of an archive is a blocking call to the page thread. Keep archives up
-// to these sizes in the wasm heap instead (they then exist twice: the page's
-// copy stays for code that opens the archive by path).
+// to these sizes in the wasm heap instead, loaded the first time anything
+// opens them and shared by every later open of the same path.
 constexpr U64 maxMemZip = 256ull * 1024 * 1024;
 constexpr U64 maxMemZipTotal = 512ull * 1024 * 1024;
 std::atomic<U64> memZipTotal{0};
@@ -103,7 +105,7 @@ bool memZipEnabled() {
     return enabled != 0;
 }
 
-// Once the archive is in the heap nothing opens it by path again, so the
+// Once the archive is in the heap every open of it uses that copy, so the
 // page's copy in the JS file system (as large as the archive) can go.
 void releasePageCopy(const BString& path) {
     MAIN_THREAD_EM_ASM({
@@ -157,7 +159,48 @@ bool loadZipIntoMemory(const BString& path, U8*& data, U64& size) {
     return false;
 #endif
 }
+
+// The in-memory copy of the archive at path, loaded on first use; null when
+// the archive is read from the file instead.
+std::shared_ptr<FsZipMemory> zipMemory(const BString& path) {
+    static std::mutex mutex;
+    static std::map<BString, std::shared_ptr<FsZipMemory>> loaded;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto found = loaded.find(path);
+    if (found != loaded.end()) {
+        return found->second;
+    }
+    std::shared_ptr<FsZipMemory> memory = std::make_shared<FsZipMemory>();
+    if (!loadZipIntoMemory(path, memory->data, memory->size)) {
+        return nullptr;
+    }
+    loaded[path] = memory;
+    return memory;
+}
+
+unzFile openZip(const BString& path, const std::shared_ptr<FsZipMemory>& memory) {
+    if (memory) {
+        zlib_filefunc64_def funcs = {zipMemOpen, zipMemRead, zipMemWrite, zipMemTell, zipMemSeek, zipMemClose, zipMemError, memory.get()};
+        return unzOpen2_64(path.c_str(), &funcs);
+    }
+    return unzOpen(path.c_str());
+}
+
+// For the one-off lookups below. The startup checks for fullfills.txt and
+// depends.txt walk the whole central directory, a seek and a read per entry.
+unzFile openZip(const BString& path) {
+    return openZip(path, zipMemory(path));
+}
 } // namespace
+
+FsZipMemory::~FsZipMemory() {
+    if (data) {
+        free(data);
+#ifdef __EMSCRIPTEN_PTHREADS__
+        memZipTotal.fetch_sub(size);
+#endif
+    }
+}
 
 void FsZip::resetZipRead() {
     auto first = checkpoints.lower_bound(std::make_pair(lastZipOffset, (U64)0));
@@ -344,12 +387,12 @@ bool FsZip::init(BString zipPath, BString mount) {
         unz_global_info64 global_info = {};
 
         this->zipPath = zipPath;
-        if (loadZipIntoMemory(zipPath, memData, memSize)) {
-            zlib_filefunc64_def funcs = {zipMemOpen, zipMemRead, zipMemWrite, zipMemTell, zipMemSeek, zipMemClose, zipMemError, this};
-            this->zipfile = unzOpen2_64(zipPath.c_str(), &funcs);
-        } else {
-            this->zipfile = unzOpen(zipPath.c_str());
+        mem = zipMemory(zipPath);
+        if (mem) {
+            memData = mem->data;
+            memSize = mem->size;
         }
+        this->zipfile = openZip(zipPath, mem);
         if (!this->zipfile) {
             klog_fmt("Could not load zip file: %s", zipPath.c_str());
             return false;
@@ -455,12 +498,6 @@ FsZip::~FsZip() {
     if (zipfile) {
         unzClose(zipfile);
     }
-    if (memData) {
-        free(memData);
-#ifdef __EMSCRIPTEN_PTHREADS__
-        memZipTotal.fetch_sub(memSize);
-#endif
-    }
 #endif
 }
 
@@ -475,7 +512,7 @@ void FsZip::remove(BString localPath) {
 }
 
 bool FsZip::doesFileExist(BString zipFile, BString file) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -505,7 +542,7 @@ bool FsZip::doesFileExist(BString zipFile, BString file) {
 }
 
 bool FsZip::readFileFromZip(BString zipFile, BString file, BString& result) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -541,7 +578,7 @@ bool FsZip::readFileFromZip(BString zipFile, BString file, BString& result) {
 }
 
 bool FsZip::extractFileFromZip(BString zipFile, BString file, BString path) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -595,7 +632,7 @@ bool FsZip::extractFileFromZip(BString zipFile, BString file, BString path) {
 }
 
 bool FsZip::iterateFiles(BString zipFile, std::function<void(BString)> it) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return false;
@@ -622,7 +659,7 @@ bool FsZip::iterateFiles(BString zipFile, std::function<void(BString)> it) {
 }
 
 BString FsZip::unzip(BString zipFile, BString path, std::function<void(U32, BString fileName)> percentDone) {
-    unzFile z = unzOpen(zipFile.c_str());
+    unzFile z = openZip(zipFile);
     unz_global_info global_info = {};
     if (!z) {
         return "Could not open zip file: " + zipFile;
