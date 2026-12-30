@@ -12,8 +12,9 @@ twice for the localized names. That was about 730 server calls per process,
 and 13 processes start before the 3DMark2001 SE menu.
 
 ntdll now tries the zone that was stored last before it enumerates, and still
-checks that it matches. kernelbase loads the names only when the zone or the
-locale changed. GetTimeZoneInformation() still loads them when it is called.
+checks that it matches. kernelbase reloads the names when the zone or locale
+changes or the stored StandardName is missing, empty or malformed.
+GetTimeZoneInformation() still loads them when it is called.
 
 --- a/dlls/ntdll/unix/env.c
 +++ b/dlls/ntdll/unix/env.c
@@ -41,7 +42,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
          else if (host_var_exists( str )) continue;
 --- a/dlls/kernelbase/locale.c
 +++ b/dlls/kernelbase/locale.c
-@@ -1905,6 +1905,40 @@
+@@ -1905,6 +1905,43 @@
  }
 
 
@@ -50,7 +51,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
 +{
 +    DYNAMIC_TIME_ZONE_INFORMATION timezone;
 +    WCHAR name[ARRAY_SIZE(timezone.TimeZoneKeyName)];
-+    DWORD type, count = sizeof(name);
++    DWORD type, count = sizeof(name), standard_size = sizeof(timezone.StandardName);
 +    HKEY hkey;
 +
 +    if (RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\TimeZoneInformation",
@@ -62,7 +63,10 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
 +        !RegQueryValueExW( hkey, L"TimeZoneKeyName", NULL, &type, (BYTE *)name, &count ) &&
 +        type == REG_SZ && count == (lstrlenW( timezone.TimeZoneKeyName ) + 1) * sizeof(WCHAR) &&
 +        !memcmp( name, timezone.TimeZoneKeyName, count ) &&
-+        !RegQueryValueExW( hkey, L"StandardName", NULL, NULL, NULL, NULL ))
++        !RegQueryValueExW( hkey, L"StandardName", NULL, &type, (BYTE *)name, &standard_size ) &&
++        type == REG_SZ && standard_size >= 2 * sizeof(WCHAR) && !(standard_size % sizeof(WCHAR)) &&
++        name[0] && !name[standard_size / sizeof(WCHAR) - 1] &&
++        standard_size == (lstrlenW( name ) + 1) * sizeof(WCHAR))
 +    {
 +        RegCloseKey( hkey );
 +        return;
@@ -82,7 +86,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
  /***********************************************************************
   *		init_locale
   */
-@@ -1913,7 +1947,6 @@
+@@ -1913,7 +1950,6 @@
      USHORT utf8[2] = { 0, CP_UTF8 };
      USHORT *ansi_ptr, *oem_ptr;
      WCHAR bufferW[LOCALE_NAME_MAX_LENGTH];
@@ -90,7 +94,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
      const WCHAR *user_locale_name;
      DWORD count;
      SIZE_T size;
-@@ -1955,17 +1988,6 @@
+@@ -1955,17 +1991,6 @@
 
      current_locale_sort = get_language_sort( LOCALE_NAME_USER_DEFAULT );
 
@@ -108,7 +112,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
      /* Update registry contents if the user locale has changed.
       * This simulates the action of the Windows control panel. */
 
-@@ -1973,12 +1995,17 @@
+@@ -1973,12 +1998,17 @@
      count = sizeof(bufferW);
      if (!RegQueryValueExW( intl_key, L"LocaleName", NULL, NULL, (BYTE *)bufferW, &count ))
      {

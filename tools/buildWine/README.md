@@ -17,13 +17,17 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 76 reduces time zone lookups during Wine startup. The
+[time zone probe](probes/timezone.c) checks that the Windows environment
+and C runtime use the expected time zone.
+
 Revision 75 adds [joystick and gamepad support](probes/joystick.md) through
 Wine 11 winebus on native builds. Both variants include the Game Controllers
 fixes. Browser builds with the SDL3 controller bridge can use either archive.
 
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/75/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v75-release`.
+numbered archives at `/v2/76/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v76-release`.
 
 Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
 

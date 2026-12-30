@@ -2,6 +2,9 @@
  * Run in a fresh Boxedwine prefix with Europe/London as /etc/localtime:
  *   /bin/wine C:\timezone.exe
  * Repeat with -env TZ=UTC0 and pass UTC0 to the probe to check overrides.
+ * To test startup repair, close Wine after the London run, set StandardName
+ * in system.reg to "" or dword:00000001 without changing TimeZoneKeyName,
+ * then repeat the London run.
  * March 20 is between the US and UK spring transitions in 2026. MSVCRT
  * uses US DST rules if the Unix TZ string leaks into the Windows process.
  */
@@ -17,6 +20,7 @@ int main(int argc, char **argv)
     struct tm *crt;
     char tz[256];
     DWORD len;
+    WCHAR standard_name[32];
 
     SetLastError(ERROR_SUCCESS);
     len = GetEnvironmentVariableA("TZ", tz, sizeof(tz));
@@ -39,6 +43,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "Expected noon in London, Win32 %02u:%02u, CRT %02d:%02d DST %d\n",
                 local.wHour, local.wMinute, crt ? crt->tm_hour : -1, crt ? crt->tm_min : -1,
                 crt ? crt->tm_isdst : -1);
+        return 1;
+    }
+    len = sizeof(standard_name);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\TimeZoneInformation",
+                     L"StandardName", RRF_RT_REG_SZ, NULL, standard_name, &len) ||
+        len < 2 * sizeof(WCHAR) || !standard_name[0])
+    {
+        fprintf(stderr, "Expected a nonempty StandardName string after Wine startup\n");
         return 1;
     }
     puts("PASS: Windows TZ and local time");
