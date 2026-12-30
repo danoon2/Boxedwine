@@ -753,7 +753,7 @@
         "max": "11.0"
       },
       "apply_patch": "wine11_timezone_startup_lookup.patch",
-      "reason": "Try the stored time zone first and load tzres.dll names only when it changes, saving about 60 ms per process start in browser builds"
+      "reason": "Cache the guest zone file in glibc, try the stored time zone first and refresh localized names when the zone or locale changes"
     }
   ]
 }

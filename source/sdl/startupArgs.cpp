@@ -151,52 +151,6 @@ static bool guestHasUtf8Locale() {
 }
 
 
-// glibc re-reads the timezone on every localtime() when TZ is unset: a stat
-// of /etc/localtime each time, which is a proxied call in browser builds.
-// With TZ set and unchanged it parses the rule once. Use the POSIX rule that
-// ends the guest's own zone file, so the zone and DST stay the same. Wine
-// does not pass TZ into the Windows environment.
-static BString guestPosixTimeZone() {
-    std::shared_ptr<FsNode> node = Fs::getNodeFromLocalPath(B(""), B("/etc/localtime"), true);
-    if (!node || node->isDirectory()) {
-        return BString::empty;
-    }
-    FsOpenNodePtr file(node->open(K_O_RDONLY));
-    if (!file) {
-        return BString::empty;
-    }
-    // Zone files are small; read it whole (zip-backed files read best in order).
-    std::vector<U8> data;
-    U8 buffer[4096];
-    while (data.size() < 64 * 1024) {
-        U32 count = file->readNative(buffer, sizeof(buffer));
-        if (!count || count > sizeof(buffer)) {
-            break;
-        }
-        data.insert(data.end(), buffer, buffer + count);
-    }
-    if (data.size() < 48 || memcmp(data.data(), "TZif", 4) || data[4] < '2' || data.back() != '\n') {
-        return BString::empty;
-    }
-    // The footer is the last line, between two newlines. The data before it
-    // is binary, so search back from the end rather than with strrchr.
-    data.back() = 0;
-    size_t footer = data.size() - 1;
-    while (footer > 0 && data[footer - 1] != '\n') {
-        footer--;
-    }
-    if (footer == 0 || footer == data.size() - 1) {
-        return BString::empty;
-    }
-    char* start = (char*)data.data() + footer;
-    for (char* c = start; *c; c++) {
-        if ((U8)*c < 0x20 || (U8)*c > 0x7e) {
-            return BString::empty;
-        }
-    }
-    return BString::copy(start);
-}
-
 FsOpenNode* openKernelCommandLine(const std::shared_ptr<FsNode>& node, U32 flags, U32 data) {
     return new BufferAccess(node, flags, B(""));
 }
@@ -750,10 +704,6 @@ bool StartUpArgs::apply() {
     envValues.push_back(B("DISPLAY=:0"));
     envValues.push_back(B("WINE_FAKE_WAIT_VBLANK=60"));
     addDefaultUtf8LocaleEnv(envValues, guestHasUtf8Locale());
-    BString guestTz = guestPosixTimeZone();
-    if (guestTz.length()) {
-        addDefaultEnvValue(envValues, ("TZ=" + guestTz).c_str());
-    }
 
 #ifdef __EMSCRIPTEN__
     envValues.push_back(B("WINE_D3D_CONFIG=webgl=1,webgl_glsl_es=1"));

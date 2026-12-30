@@ -1,4 +1,9 @@
-ntdll, kernelbase: Avoid the full time zone lookup when a process starts.
+ntdll, kernelbase: Cache the guest zone file and avoid repeated registry scans.
+
+glibc stats /etc/localtime on every localtime() when TZ is unset. Set a
+Unix-only default before wineserver starts and skip that default when
+building the Windows environment. Using the file keeps historical transitions
+and respects guest mounts. Explicit TZ values still pass through unchanged.
 
 kernelbase looks up the time zone in every process to store its name in the
 registry. ntdll finds the zone by reading each key below Time Zones until one
@@ -10,12 +15,36 @@ ntdll now tries the zone that was stored last before it enumerates, and still
 checks that it matches. kernelbase loads the names only when the zone or the
 locale changed. GetTimeZoneInformation() still loads them when it is called.
 
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -79,4 +79,5 @@
+ static LCID user_lcid, system_lcid;
+ static LANGID user_ui_language;
++static BOOL use_default_tz;
+ static WCHAR *nt_build_dir;
+ static WCHAR *nt_data_dir;
+@@ -829,4 +830,8 @@
+     init_locale();
+
++    /* Cache the full zone file in glibc before starting wineserver. */
++    use_default_tz = !getenv( "TZ" );
++    if (use_default_tz) setenv( "TZ", ":/etc/localtime", 0 );
++
+     if ((case_table = read_nls_file( "l_intl.nls" )))
+     {
+@@ -893,4 +898,6 @@
+             }
+         }
++        /* MSVCRT interprets TZ differently. Only import an explicit setting. */
++        else if (use_default_tz && STARTS_WITH( str, "TZ=" )) continue;
+         else if (is_ignored_env_var( str )) continue;
+         else if (host_var_exists( str )) continue;
 --- a/dlls/kernelbase/locale.c
 +++ b/dlls/kernelbase/locale.c
 @@ -1905,6 +1905,40 @@
  }
- 
- 
+
+
 +/* Looking up the names loads tzres.dll, so skip it when the stored time zone is still right. */
 +static void update_timezone_registry( BOOL locale_changed )
 +{
@@ -62,9 +91,9 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
      DWORD count;
      SIZE_T size;
 @@ -1955,17 +1988,6 @@
- 
+
      current_locale_sort = get_language_sort( LOCALE_NAME_USER_DEFAULT );
- 
+
 -    if (GetDynamicTimeZoneInformation( &timezone ) != TIME_ZONE_ID_INVALID &&
 -        !RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\TimeZoneInformation",
 -                          0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hkey, NULL ))
@@ -78,7 +107,7 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
 -
      /* Update registry contents if the user locale has changed.
       * This simulates the action of the Windows control panel. */
- 
+
 @@ -1973,12 +1995,17 @@
      count = sizeof(bufferW);
      if (!RegQueryValueExW( intl_key, L"LocaleName", NULL, NULL, (BYTE *)bufferW, &count ))
@@ -93,17 +122,17 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
                 debugstr_w(bufferW), debugstr_w(user_locale_name) );
      }
      else TRACE( "updating registry, locale changed none -> %s\n", debugstr_w(user_locale_name) );
- 
+
 +    update_timezone_registry( TRUE );
      update_locale_registry();
- 
+
      if (!RegCreateKeyExW( nls_key, L"Codepage",
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
 @@ -2756,6 +2756,31 @@
      return TRUE;
  }
- 
+
 +/* the zone that kernelbase stored when an earlier process started, or FALSE if there is none */
 +static BOOL query_current_tz_key_name( WCHAR name[128] )
 +{
@@ -141,11 +170,11 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
 +    BOOL try_current;
      char buffer[128];
      KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;
- 
+
 @@ -2786,8 +2812,10 @@
      InitializeObjectAttributes( &attr, &nameW, 0, 0, NULL );
      if (NtOpenKey( &key, KEY_READ, &attr )) return;
- 
+
 +    /* Try the zone of the last lookup first: enumerating takes several server calls per zone. */
 +    try_current = query_current_tz_key_name( current );
      idx = 0;
@@ -154,10 +183,10 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
      {
          struct tz_reg_data
          {
-@@ -2799,8 +2827,16 @@
+@@ -2799,7 +2827,15 @@
          } tz_data;
          BOOL is_dynamic = FALSE;
- 
+
 -        nameW.Buffer = info->Name;
 -        nameW.Length = info->NameLength;
 +        if (try_current)
@@ -172,4 +201,3 @@ locale changed. GetTimeZoneInformation() still loads them when it is called.
 +        }
          attr.RootDirectory = key;
          if (NtOpenKey( &subkey, KEY_READ, &attr )) continue;
- 
