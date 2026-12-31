@@ -116,9 +116,12 @@
 .demo-footer>div {padding:26px 0}
 .demo-footer a:hover,.desk-head .desk-site:hover {text-decoration:underline;text-underline-offset:4px}
 
+@media(max-width:1200px){
+  .demo-art {bottom:3px}
+}
 @media(max-width:1100px){
   .demo-width {width:92vw}
-  .demo-art {width:35vw;bottom:-22px}
+  .demo-art {width:35vw}
   .demo-tabs button {padding:0 21px}
   .demo-tools {gap:16px}
   .demo-search {width:32vw}
@@ -127,7 +130,7 @@
 @media(max-width:950px){
   .demo-results.as-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
   .demo-intro p {margin-top:12px}
-  .demo-art {right:0;bottom:3px}
+  .demo-art {right:0}
   .demo-tabs button {padding:0 17px}
   .demo-tools {gap:12px}
   .demo-sort>span:first-child {display:none}
@@ -191,7 +194,7 @@
   .demo-tips {margin-top:32px}
 }
 @media(max-width:360px){
-  .demo-tabs button {font-size:.84rem}
+  .demo-tabs button {font-size:clamp(.78rem,3.8vw,.84rem)}
   .demo-count {font-size:.8rem}
   .demo-tools {column-gap:6px}
   .demo-layout button {width:35px}

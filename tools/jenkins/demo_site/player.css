@@ -8,7 +8,7 @@
   --side:5vw;
   font-size:1rem;
   -webkit-font-smoothing:antialiased;
-  --stage:clamp(700px,calc((100svh - 186px) * 4/3),1440px);
+  --stage:clamp(700px,calc((100svh - 186px - var(--controller-height,0px)) * 4/3),1440px);
   color:var(--ink);
   background:var(--cream);
   letter-spacing:-.012em;
@@ -56,6 +56,27 @@
 .play-page button:enabled:active {box-shadow:inset 2px 2px #0003;transform:translate(3px,3px)}
 .play-page button:disabled,.player-capture:has(input:disabled) {opacity:.54;cursor:default}
 .player-capture input:disabled {cursor:default}
+.play-page:has(#controller-bar:not([hidden])) {--controller-height:36px}
+@media(min-width:761px) and (min-height:651px) {
+  .play-header:has(#controller-bar:not([hidden])) {display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:8px}
+}
+#controller-bar:not([hidden]) {grid-column:1/-1;display:flex;align-items:center;gap:4px 14px;font-size:.91rem}
+.controller-indicator {display:flex;align-items:center;gap:7px;font-weight:700}
+.controller-indicator svg {width:28px;flex:none}
+.connected .controller-case {fill:#65e2a0}
+#controller-hint {flex:1;min-width:0;overflow-wrap:anywhere}
+#controller-hint.device-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#controller-setup-link {font-weight:700;text-decoration:underline;text-underline-offset:3px}
+#controller-setup:not([hidden]) {display:flex;gap:10px;padding:0 0 16px;scroll-margin-top:14px}
+#controller-setup svg {width:23px;align-self:flex-start;margin-top:5px;flex:none}
+#controller-setup h2 {font-size:1rem}
+#controller-bar .player-capture {min-height:28px;margin:0 0 0 auto;font-size:inherit}
+@media(max-width:760px),(max-height:650px) {
+  #controller-bar:not([hidden]) {flex-wrap:wrap;font-size:.84rem;column-gap:8px}
+  #controller-hint {order:1;flex-basis:100%}
+  #controller-setup-link {order:2}
+  .controller-indicator svg {width:22px}
+}
 .play-page :is(summary,input,textarea):focus-visible {outline:3px solid var(--ink);outline-offset:4px}
 .play-frame {position:relative}
 .desk-object {position:absolute;bottom:-2px;width:clamp(0px,calc((100vw - 100%) / 2 - 36px),142px);pointer-events:none}
@@ -84,7 +105,13 @@
 .activity i:nth-child(5){animation-delay:.48s}
 @keyframes beat {0%,100%{opacity:.22}35%{opacity:1}}
 @media(prefers-reduced-motion:reduce){.activity i{animation:none}}
-.player-loading.is-error .activity {display:none}
+.player-loading.is-error .activity,.waiting-controller .activity,.waiting-controller .loading-art,
+.player-loading:not(.waiting-controller) .controller-art,#skip-controller[hidden] {display:none}
+.controller-art {width:78px;flex:none}
+#skip-controller {pointer-events:auto}
+@media(max-width:500px),(max-height:420px) {
+  .controller-art {display:none}
+}
 .player-loading #downloads:not([hidden]) {
   width:min(100%,460px);display:grid;gap:20px;margin:6px 0;
   font:500 .91rem/1.25 "IBM Plex Mono",monospace;color:#d5dfef
@@ -158,7 +185,7 @@ kbd {padding:1px 5px 2px;margin:0 2px;background:#fffdf1;font:600 .85em "IBM Ple
 .play-page footer .home {font:600 1rem "IBM Plex Mono",monospace;letter-spacing:-.05em}
 .play-page footer nav {gap:22px}
 @media(max-height:805px) and (min-width:761px) {
-  .play-page {--stage:clamp(650px,calc((100svh - 155px) * 4/3),1050px)}
+  .play-page {--stage:clamp(650px,calc((100svh - 155px - var(--controller-height,0px)) * 4/3),1050px)}
   .play-header {padding:10px 0 12px}
   .play-header nav {font-size:.92rem;margin-bottom:5px}
   .play-page h1 {font-size:1.65rem}
@@ -226,6 +253,7 @@ kbd {padding:1px 5px 2px;margin:0 2px;background:#fffdf1;font:600 .85em "IBM Ple
   .play-page h1 {font-size:clamp(1.1rem,3vw,1.5rem)}
   .play-header nav {font-size:.88rem;margin-bottom:10px}
   .player-buttons {flex-direction:column;align-items:stretch;gap:10px}
+  #controller-bar .player-capture {margin:0}
   .player-capture {min-height:30px}
   .desk-object {display:none}
   .player-loading:not([hidden]) {gap:8px;padding:10px}

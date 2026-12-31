@@ -22,6 +22,8 @@
 #include "../../source/x11/x11.h"
 #include "sdlcallback.h"
 #include "devinput.h"
+#include "devjoystick.h"
+#include "sdlJoystick.h"
 #include "knativeinputSDL.h"
 #include "knativesystem.h"
 #include "kdspaudio.h"
@@ -1291,7 +1293,198 @@ static bool cdromMenuHotkeyDown;
     return e->key.key == SDLK_F12 && (e->key.mod & SDL_KMOD_CTRL) && (e->key.mod & SDL_KMOD_SHIFT);
 }
 
+namespace SdlJoystick {
+struct Controller {
+    SDL_Joystick* joystick = nullptr;
+    SDL_Gamepad* pad = nullptr;
+    JoystickReport state = {};
+
+    void button(int index, bool down) {
+        if (pad) {
+            // Wine HID gamepad order. D-pad has both button and POV usages.
+            static constexpr U8 mapping[] = {0, 1, 2, 3, 6, 16, 7, 8, 9, 4, 5, 10, 12, 13, 11};
+            if (index >= (int)SDL_arraysize(mapping)) return;
+            index = mapping[index];
+        }
+        if (index >= state.buttonCount) return;
+        if (down) state.buttons |= 1u << index;
+        else state.buttons &= ~(1u << index);
+        if (pad) state.hats[0] = (state.buttons >> 10) & 15;
+    }
+
+    void close() {
+        if (!joystick) return;
+        if (pad) SDL_CloseGamepad(pad);
+        else SDL_CloseJoystick(joystick);
+        state.instance = 0;
+        publishJoystick(state);
+        *this = {};
+    }
+};
+
+static Controller controllers[joystickSlots];
+static bool initialized;
+
+static Controller* find(SDL_JoystickID id) {
+    for (auto& c : controllers) {
+        if (c.state.instance == id) return &c;
+    }
+    return nullptr;
+}
+
+#ifdef BOXEDWINE_RECORDER
+// Exercise the normal SDL event path in a headless Wine probe.
+static SDL_JoystickID testDevice;
+static void SDLCALL updateTestDevice(void*) {
+    SDL_Joystick* joy = SDL_GetJoystickFromID(testDevice);
+    if (!joy) return;
+    bool down = (SDL_GetTicks() / 500) % 2 != 0;
+    SDL_SetJoystickVirtualAxis(joy, 0, down ? 24576 : -24576);
+    SDL_SetJoystickVirtualButton(joy, 0, down);
+    if (SDL_GetJoystickType(joy) == SDL_JOYSTICK_TYPE_GAMEPAD) {
+        SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, down);
+        SDL_SetJoystickVirtualAxis(joy, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, down ? 32767 : -32768);
+    } else {
+        SDL_SetJoystickVirtualHat(joy, 0, down ? SDL_HAT_RIGHT : SDL_HAT_CENTERED);
+    }
+}
+#endif
+
+static void add(SDL_JoystickID id) {
+    if (!id || find(id)) return;
+#ifdef BOXEDWINE_RECORDER
+    if (testDevice && testDevice != id) return;
+#endif
+    Controller* c = find(0);
+    if (!c) return;
+#ifdef __EMSCRIPTEN__
+    c->joystick = openBrowserJoystick(id, &c->pad);
+#else
+    SDL_JoystickType type = SDL_GetJoystickTypeForID(id);
+    if (type != SDL_JOYSTICK_TYPE_WHEEL && type != SDL_JOYSTICK_TYPE_FLIGHT_STICK &&
+        type != SDL_JOYSTICK_TYPE_THROTTLE && SDL_IsGamepad(id)) {
+        c->pad = SDL_OpenGamepad(id);
+    }
+    c->joystick = c->pad ? SDL_GetGamepadJoystick(c->pad) : SDL_OpenJoystick(id);
+#endif
+    if (!c->joystick) return;
+    auto& state = c->state;
+    state.slot = (U8)(c - controllers);
+    state.instance = id;
+    state.gamepad = c->pad != nullptr;
+    const char* name = SDL_GetJoystickName(c->joystick);
+    SDL_utf8strlcpy(state.name, name ? name : "Boxedwine Joystick", sizeof(state.name));
+    state.axisCount = c->pad ? 6 : (U8)SDL_clamp(SDL_GetNumJoystickAxes(c->joystick), 0, 8);
+    state.buttonCount = c->pad ? 17 : (U8)SDL_clamp(SDL_GetNumJoystickButtons(c->joystick), 0, 32);
+    state.hatCount = c->pad ? 1 : (U8)SDL_clamp(SDL_GetNumJoystickHats(c->joystick), 0, 4);
+    for (int i = 0; i < state.axisCount; ++i) {
+        state.axes[i] = c->pad ? SDL_GetGamepadAxis(c->pad, (SDL_GamepadAxis)i) : SDL_GetJoystickAxis(c->joystick, i);
+    }
+    if (c->pad) {
+        for (int i = 0; i <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT; ++i) c->button(i, SDL_GetGamepadButton(c->pad, (SDL_GamepadButton)i));
+    } else {
+        for (int i = 0; i < state.buttonCount; ++i) c->button(i, SDL_GetJoystickButton(c->joystick, i));
+        for (int i = 0; i < state.hatCount; ++i) state.hats[i] = SDL_GetJoystickHat(c->joystick, i);
+    }
+    publishJoystick(state);
+}
+
+static void fillSlots() {
+    SDL_JoystickID* ids = SDL_GetJoysticks(nullptr);
+    if (!ids) return;
+    for (int i = 0; ids[i] && find(0); ++i) add(ids[i]);
+    SDL_free(ids);
+}
+
+void init() {
+    if (initialized) return;
+#ifdef BOXEDWINE_RECORDER
+    if (Player::instance) return;
+#endif
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        klog_fmt("Joystick initialization failed: %s", SDL_GetError());
+        return;
+    }
+    initialized = true;
+#ifdef BOXEDWINE_RECORDER
+    const char* test = SDL_getenv("BOXEDWINE_TEST_JOYSTICK");
+    if (test && (!strcmp(test, "pad") || !strcmp(test, "stick"))) {
+        bool pad = !strcmp(test, "pad");
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = pad ? SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JOYSTICK_TYPE_FLIGHT_STICK;
+        desc.name = pad ? "Boxedwine Test Pad" : "Boxedwine Test Stick";
+        desc.naxes = pad ? 6 : 4;
+        desc.nbuttons = pad ? 15 : 8;
+        desc.nhats = pad ? 0 : 1;
+        desc.Update = updateTestDevice;
+        testDevice = SDL_AttachVirtualJoystick(&desc);
+    }
+#endif
+    fillSlots();
+}
+
+void shutdown() {
+    if (!initialized) return;
+    initialized = false;
+    for (auto& c : controllers) c.close();
+#ifdef BOXEDWINE_RECORDER
+    if (testDevice) SDL_DetachVirtualJoystick(testDevice);
+    testDevice = 0;
+#endif
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
+void handleEvent(const SDL_Event& e) {
+    if (!initialized) return;
+    Controller* c;
+    switch (e.type) {
+    case SDL_EVENT_JOYSTICK_ADDED:
+        add(e.jdevice.which);
+        return;
+    case SDL_EVENT_JOYSTICK_REMOVED:
+        if ((c = find(e.jdevice.which))) {
+            c->close();
+            // Devices added while all slots were full get no second add event.
+            fillSlots();
+        }
+        return;
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+        c = find(e.jaxis.which);
+        if (!c || c->pad || e.jaxis.axis >= c->state.axisCount) return;
+        c->state.axes[e.jaxis.axis] = e.jaxis.value;
+        break;
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
+        c = find(e.jhat.which);
+        if (!c || c->pad || e.jhat.hat >= c->state.hatCount) return;
+        c->state.hats[e.jhat.hat] = e.jhat.value;
+        break;
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
+        c = find(e.jbutton.which);
+        if (!c || c->pad) return;
+        c->button(e.jbutton.button, e.jbutton.down);
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        c = find(e.gaxis.which);
+        if (!c || !c->pad || e.gaxis.axis >= c->state.axisCount) return;
+        c->state.axes[e.gaxis.axis] = e.gaxis.value;
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        c = find(e.gbutton.which);
+        if (!c || !c->pad) return;
+        c->button(e.gbutton.button, e.gbutton.down);
+        break;
+    default:
+        return;
+    }
+    publishJoystick(c->state);
+}
+}
+
 bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
+    SdlJoystick::handleEvent(*e);
 #ifdef __EMSCRIPTEN__
     if (handledByBrowserMouse(*e)) return true;
 #endif

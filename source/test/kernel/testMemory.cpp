@@ -13,6 +13,9 @@
 
 #include "../cpu/testCPU.h"
 #include "kevent.h"
+#include "devjoystick.h"
+#include "kstat.h"
+#include "../../io/fsvirtualnode.h"
 #include "ksignal.h"
 #include "../../emulation/softmmu/kmemory_soft.h"
 #include <cstdlib>
@@ -20,6 +23,52 @@
 #include <atomic>
 #include <thread>
 #endif
+
+void testJoystickReportReads() {
+    auto node = std::make_shared<FsVirtualNode>(1, 0, B("/dev/input/boxedwine-v1"), openDevJoystick,
+        K__S_IREAD | K__S_IFCHR, nullptr);
+    FsOpenNodePtr first(node->open(K_O_RDONLY));
+    JoystickReport state = {}, record = {};
+    state.slot = 1;
+    state.instance = 42;
+    state.axes[0] = -12345;
+    state.buttons = 0x80000001;
+    publishJoystick(state);
+    FsOpenNodePtr second(node->open(K_O_RDONLY));
+    if (!first || !second || !first->isReadReady() || !second->isReadReady()) {
+        testFail("joystick snapshot missing on existing or newly opened handle");
+    } else {
+        U8* bytes = (U8*)&record;
+        JoystickReport initial = {};
+        if (first->readNative(bytes, 13) != 13 || second->readNative((U8*)&initial, sizeof(initial)) != sizeof(initial) ||
+            memcmp(&initial, &state, sizeof(initial)) || second->isReadReady()) {
+            testFail("joystick readers did not have independent queues");
+        }
+        second.reset();
+        JoystickReport update = state;
+        for (int i = 0; i < 150; ++i) {
+            update.axes[0] = (S16)i;
+            publishJoystick(update);
+        }
+        if (first->readNative(bytes + 13, sizeof(record) - 13) != sizeof(record) - 13 ||
+            memcmp(&record, &state, sizeof(record))) {
+            testFail("joystick overflow corrupted a partial read");
+        }
+        int count = 0;
+        while (first->isReadReady() && ++count <= 128) first->readNative(bytes, sizeof(record));
+        if (count > 128 || memcmp(&record, &update, sizeof(record)) ||
+            first->readNative(bytes, sizeof(record)) != (U32)-K_EWOULDBLOCK) {
+            testFail("joystick overflow did not recover the current position");
+        }
+    }
+    state.instance = 0;
+    publishJoystick(state);
+    FsOpenNodePtr after(node->open(K_O_RDONLY));
+    if (!after || after->isReadReady() || !first ||
+        first->readNative((U8*)&record, sizeof(record)) != sizeof(record) || record.instance || record.slot != 1) {
+        testFail("joystick disconnect was lost or replayed to a new reader");
+    }
+}
 
 void testEventWriteAcceptsReadOnlySource() {
     auto& context = testContext();

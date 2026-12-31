@@ -680,6 +680,22 @@
         "min": "11.0",
         "max": "11.0"
       },
+      "apply_patch": "wine11_boxedwine_joystick.patch",
+      "reason": "Feed native Boxedwine joystick and gamepad input directly to winebus without a guest SDL runtime"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_joystick_panel.patch",
+      "reason": "Keep input-only controllers in joy.cpl and resolve the Windows.Gaming.Input module with its full DLL name"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
       "apply_patch": "wine11_desktop_close_timer.patch",
       "reason": "Preserve the unused-desktop close timer when explorer starts its own threads, allowing startup cancellation to finish without leaving Wine services running"
     },
@@ -730,6 +746,14 @@
       },
       "apply_patch": "wine11_floodfill_color_mask.patch",
       "reason": "Ignore unused alpha bits when matching flood-fill colors so presenting a window cannot let Bang! Bang!'s ground fill cross its black terrain boundary"
+    },
+    {
+      "when": {
+        "min": "11.0",
+        "max": "11.0"
+      },
+      "apply_patch": "wine11_timezone_startup_lookup.patch",
+      "reason": "Cache the guest zone file in glibc, try the stored time zone first and refresh localized names when the zone or locale changes"
     }
   ]
 }

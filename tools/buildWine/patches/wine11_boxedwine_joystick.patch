@@ -1,0 +1,295 @@
+winebus: Use the Boxedwine v1 input device when available.
+
+--- a/dlls/winebus.sys/Makefile.in
++++ b/dlls/winebus.sys/Makefile.in
+@@ -7,6 +7,7 @@
+ EXTRADLLFLAGS = -Wl,--subsystem,native
+ 
+ SOURCES = \
++	bus_boxedwine.c \
+ 	bus_iohid.c \
+ 	bus_sdl.c \
+ 	bus_udev.c \
+--- a/dlls/winebus.sys/unix_private.h
++++ b/dlls/winebus.sys/unix_private.h
+@@ -222,6 +222,10 @@
+ extern void *raw_device_create(const struct raw_device_vtbl *vtbl, SIZE_T size);
+ extern void *hid_device_create(const struct hid_device_vtbl *vtbl, SIZE_T size);
+ 
++extern NTSTATUS boxedwine_bus_init(void *);
++extern NTSTATUS boxedwine_bus_wait(void *);
++extern NTSTATUS boxedwine_bus_stop(void *);
++
+ extern NTSTATUS sdl_bus_init(void *);
+ extern NTSTATUS sdl_bus_wait(void *);
+ extern NTSTATUS sdl_bus_stop(void *);
+--- a/dlls/winebus.sys/unixlib.c
++++ b/dlls/winebus.sys/unixlib.c
+@@ -302,9 +302,9 @@
+ 
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+ {
+-    sdl_bus_init,
+-    sdl_bus_wait,
+-    sdl_bus_stop,
++    boxedwine_bus_init,
++    boxedwine_bus_wait,
++    boxedwine_bus_stop,
+     udev_bus_init,
+     udev_bus_wait,
+     udev_bus_stop,
+--- /dev/null
++++ b/dlls/winebus.sys/bus_boxedwine.c
+@@ -0,0 +1,252 @@
++/* Boxedwine joystick backend for Wine 11.0
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "ddk/hidtypes.h"
++#include "wine/unixlib.h"
++#include "unix_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(hid);
++
++/* See include/devjoystick.h in Boxedwine. */
++struct snapshot
++{
++    UINT instance, buttons;
++    SHORT axes[8];
++    BYTE hats[4], slot, gamepad, axis_count, button_count, hat_count;
++    char name[63];
++};
++C_ASSERT(sizeof(struct snapshot) == 96);
++
++struct controller
++{
++    struct unix_device device;
++    UINT instance;
++    BYTE slot;
++    BOOL started;
++};
++
++static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
++static struct controller *slots[4];
++static struct list queue = LIST_INIT(queue);
++static int input_fd = -1, wake_pipe[2] = {-1, -1};
++static BOOL stopping;
++
++static void wake_bus(void)
++{
++    while (write(wake_pipe[1], "w", 1) < 0 && errno == EINTR) {}
++}
++
++static void controller_destroy(struct unix_device *device)
++{
++}
++
++static NTSTATUS controller_start(struct unix_device *device)
++{
++    struct controller *pad = (struct controller *)device;
++    struct hid_device_state *state = &device->hid_device_state;
++
++    pthread_mutex_lock(&mutex);
++    if (slots[pad->slot] == pad && !stopping)
++    {
++        pad->started = TRUE;
++        bus_event_queue_input_report(&queue, device, state->report_buf, state->report_len);
++        wake_bus();
++    }
++    pthread_mutex_unlock(&mutex);
++    return STATUS_SUCCESS;
++}
++
++static void controller_stop(struct unix_device *device)
++{
++    struct controller *pad = (struct controller *)device;
++
++    pthread_mutex_lock(&mutex);
++    if (slots[pad->slot] == pad) slots[pad->slot] = NULL;
++    pthread_mutex_unlock(&mutex);
++}
++
++static const struct hid_device_vtbl controller_vtbl =
++{
++    .destroy = controller_destroy,
++    .start = controller_start,
++    .stop = controller_stop,
++};
++
++static BOOL build_descriptor(struct unix_device *device, const struct snapshot *s)
++{
++    static const USAGE axes[] = {HID_USAGE_GENERIC_X, HID_USAGE_GENERIC_Y, HID_USAGE_GENERIC_Z,
++                                 HID_USAGE_GENERIC_RX, HID_USAGE_GENERIC_RY, HID_USAGE_GENERIC_RZ,
++                                 HID_USAGE_GENERIC_SLIDER, HID_USAGE_GENERIC_DIAL};
++    USAGE_AND_PAGE usage = {.UsagePage = HID_USAGE_PAGE_GENERIC,
++                             .Usage = s->gamepad ? HID_USAGE_GENERIC_GAMEPAD : HID_USAGE_GENERIC_JOYSTICK};
++
++    if (!hid_device_begin_report_descriptor(device, &usage)) return FALSE;
++    if (s->gamepad)
++    {
++        if (!hid_device_add_gamepad(device)) return FALSE;
++    }
++    else
++    {
++        if (!hid_device_begin_input_report(device, &usage)) return FALSE;
++        if (s->axis_count && !hid_device_add_axes(device, s->axis_count, HID_USAGE_PAGE_GENERIC,
++                                                  axes, FALSE, -32768, 32767)) return FALSE;
++        if (s->hat_count && !hid_device_add_hatswitch(device, s->hat_count)) return FALSE;
++        if (s->button_count && !hid_device_add_buttons(device, HID_USAGE_PAGE_BUTTON, 1, s->button_count))
++            return FALSE;
++        if (!hid_device_end_input_report(device)) return FALSE;
++    }
++    return hid_device_end_report_descriptor(device);
++}
++
++static struct controller *create_controller(const struct snapshot *s)
++{
++    /* Synthetic identity: host VID/PID quirks describe physical USB reports,
++     * which do not apply to our generated HID descriptor. */
++    struct device_desc desc = {.vid = 0x845e, .pid = s->gamepad ? 0x0011 : 0x0010, .version = 1,
++                               .input = -1, .uid = s->slot, .is_gamepad = s->gamepad,
++                               .manufacturer = {'B','o','x','e','d','w','i','n','e',0},
++                               .serialnumber = {'B','W','0' + s->slot,0}};
++    struct controller *pad;
++
++    ntdll_umbstowcs(s->name, strlen(s->name) + 1, desc.product, ARRAY_SIZE(desc.product));
++    if (!(pad = hid_device_create(&controller_vtbl, sizeof(*pad)))) return NULL;
++    pad->instance = s->instance;
++    pad->slot = s->slot;
++    if (!build_descriptor(&pad->device, s) || !bus_event_queue_device_created(&queue, &pad->device, &desc))
++    {
++        pad->device.vtbl->destroy(&pad->device);
++        free(pad);
++        return NULL;
++    }
++    return slots[s->slot] = pad;
++}
++
++static void process_snapshot(struct snapshot *s)
++{
++    struct controller *pad;
++    struct hid_device_state *state;
++    UINT i;
++
++    if (s->slot >= ARRAY_SIZE(slots) || s->axis_count > ARRAY_SIZE(s->axes) ||
++        s->hat_count > ARRAY_SIZE(s->hats) || s->button_count > 32) return;
++    s->name[sizeof(s->name) - 1] = 0;
++    if ((pad = slots[s->slot]) && s->instance != pad->instance)
++    {
++        if (!bus_event_queue_device_removed(&queue, &pad->device)) return;
++        slots[s->slot] = pad = NULL;
++    }
++    if (!s->instance || (!pad && !(pad = create_controller(s)))) return;
++    state = &pad->device.hid_device_state;
++    for (i = 0; i < s->axis_count; ++i)
++    {
++        LONG value = s->axes[i];
++        if (s->gamepad && (i == 1 || i == 3)) value = -value - 1; /* XUSB Y */
++        hid_device_set_abs_axis(&pad->device, i, value);
++    }
++    for (i = 0; i < s->hat_count; ++i)
++    {
++        BYTE hat = s->hats[i];
++        hid_device_set_hatswitch_x(&pad->device, i, !!(hat & 2) - !!(hat & 8));
++        hid_device_set_hatswitch_y(&pad->device, i, !!(hat & 4) - !!(hat & 1));
++    }
++    for (i = 0; i < s->button_count; ++i) hid_device_set_button(&pad->device, i, !!(s->buttons & (1u << i)));
++    if (pad->started) bus_event_queue_input_report(&queue, &pad->device, state->report_buf, state->report_len);
++}
++
++/* Reuse the SDL driver's Unix call slots, keeping the existing winebus.sys
++ * ABI and falling back to Wine's SDL backend on older engines. */
++NTSTATUS boxedwine_bus_init(void *args)
++{
++    if ((input_fd = open("/dev/input/boxedwine-v1", O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
++        return sdl_bus_init(args);
++    if (pipe(wake_pipe) < 0)
++    {
++        close(input_fd);
++        input_fd = -1;
++        return STATUS_UNSUCCESSFUL;
++    }
++    stopping = FALSE;
++    TRACE("Opened Boxedwine joystick bus.\n");
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS boxedwine_bus_wait(void *args)
++{
++    struct pollfd fds[] = {{input_fd, POLLIN}, {wake_pipe[0], POLLIN}};
++    struct snapshot s;
++    char buffer[32];
++    ssize_t size;
++    NTSTATUS status = STATUS_SUCCESS;
++
++    if (input_fd < 0) return sdl_bus_wait(args);
++    bus_event_cleanup(args);
++    pthread_mutex_lock(&mutex);
++    while (!stopping)
++    {
++        if (bus_event_queue_pop(&queue, args))
++        {
++            pthread_mutex_unlock(&mutex);
++            return STATUS_PENDING;
++        }
++        pthread_mutex_unlock(&mutex);
++        do size = poll(fds, ARRAY_SIZE(fds), -1); while (size < 0 && errno == EINTR);
++        pthread_mutex_lock(&mutex);
++        if (size < 0 || (fds[0].revents | fds[1].revents) & (POLLERR | POLLHUP | POLLNVAL))
++        {
++            status = STATUS_UNSUCCESSFUL;
++            break;
++        }
++        if (fds[1].revents & POLLIN) read(wake_pipe[0], buffer, sizeof(buffer));
++        if (!(fds[0].revents & POLLIN)) continue;
++        size = read(input_fd, &s, sizeof(s));
++        if (size < 0 && (errno == EINTR || errno == EAGAIN)) continue;
++        if (size != sizeof(s))
++        {
++            status = STATUS_UNSUCCESSFUL;
++            break;
++        }
++        process_snapshot(&s);
++    }
++    stopping = TRUE;
++    bus_event_queue_destroy(&queue);
++    memset(slots, 0, sizeof(slots));
++    close(wake_pipe[0]);
++    close(wake_pipe[1]);
++    close(input_fd);
++    input_fd = -1;
++    pthread_mutex_unlock(&mutex);
++    return status;
++}
++
++NTSTATUS boxedwine_bus_stop(void *args)
++{
++    pthread_mutex_lock(&mutex);
++    if (input_fd < 0)
++    {
++        pthread_mutex_unlock(&mutex);
++        return sdl_bus_stop(args);
++    }
++    stopping = TRUE;
++    wake_bus();
++    pthread_mutex_unlock(&mutex);
++    return STATUS_SUCCESS;
++}

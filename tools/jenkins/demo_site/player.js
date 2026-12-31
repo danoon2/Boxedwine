@@ -14,6 +14,11 @@ const config = /*@@ARCHIVES@@*/{};
   const capture=document.querySelector('#capture-mouse');
   const captureStatus=document.querySelector('#capture-status');
   const settings=document.querySelector('#launch-settings');
+  const controllerBar=document.querySelector('#controller-bar');
+  const controllerStatus=document.querySelector('#controller-status');
+  const controllerHint=document.querySelector('#controller-hint');
+  const waitController=document.querySelector('#wait-controller');
+  const skipController=document.querySelector('#skip-controller');
   const params=new URLSearchParams(location.search);
   const app=params.get('app')||params.get('overlay');
   const demo=config.apps[app];
@@ -26,6 +31,111 @@ const config = /*@@ARCHIVES@@*/{};
   const systemBytes=root?.bytes||0;
   let systemCached=false,transfer,rateTimer;
   const logLimit=100000;
+  // Remember the choice for this game across builds and runner modes.
+  const controllerKey='boxedwine.waitForController.'+app;
+  let stopController, waiting=false;
+  function watchController(playerFrame) {
+    let timer, resume, launched=false, late=false, changed=false;
+    const devices=new Map();
+    function hintFor(pads,active) {
+      if(!pads) return 'This browser cannot access controllers.';
+      if(launched){
+        if(changed&&waitController.checked) return 'Restart to wait for controller input.';
+        if(!pads.length) return 'Press a controller button. Restart if needed.';
+        if(late) return 'Restart if the controller has no effect.';
+      }else{
+        if(active) return 'Ready to play.';
+        if(!pads.length||waitController.checked) return 'Press a controller button before launch.';
+      }
+      return '';
+    }
+    function update() {
+      let pads;
+      try {
+        // Check the runner's view of the devices, just as SDL will.
+        pads=Array.from(playerFrame.contentWindow.navigator.getGamepads()).filter(pad=>pad?.connected);
+      } catch {
+        pads=null;
+      }
+      const count=pads?.length||0;
+      for(const index of devices.keys()){
+        if(!pads?.some(pad=>pad.index===index)) devices.delete(index);
+      }
+      for(const pad of pads||[]){
+        let previous=devices.get(pad.index);
+        if(!previous||previous.id!==pad.id){
+          // Standard sticks are centered. Raw axes can include a throttle
+          // resting at either end, so use their first reading as the baseline.
+          const axes=Array.from(pad.axes);
+          if(pad.mapping==='standard') axes.fill(0,0,4);
+          previous={id:pad.id,axes,active:false};
+          devices.set(pad.index,previous);
+          if(launched) late=true;
+        }
+        if(!launched && (pad.buttons.some(button=>button.pressed) ||
+            pad.axes.some((axis,i)=>Math.abs(axis-previous.axes[i])>0.25))) previous.active=true;
+      }
+      const active=Array.from(devices.values()).some(device=>device.active);
+      const label=!pads?'Controller unavailable':!count?'No controller detected':
+        count===1?'Controller detected':count+' controllers detected';
+      if(controllerStatus.textContent!==label){
+        waitController.disabled=!pads;
+        controllerStatus.textContent=label;
+        controllerBar.classList.toggle('connected',count>0);
+      }
+      const instruction=hintFor(pads,active);
+      const hint=instruction||pads.map(pad=>pad.id).join(', ');
+      if(controllerHint.textContent!==hint){
+        controllerHint.classList.toggle('device-name',!instruction);
+        controllerHint.textContent=hint;
+        controllerHint.title=hint;
+      }
+      if(resume && (!pads||!waitController.checked||active)) startNow();
+    }
+    function startNow() {
+      if(!resume) return;
+      const launch=resume;
+      resume=null;
+      launched=true;
+      clearInterval(timer);
+      timer=setInterval(update,750);
+      if(waiting){
+        waiting=false;
+        skipController.hidden=true;
+        loading.classList.remove('waiting-controller');
+        status.textContent='Starting '+demo.title+'…';
+        detail.textContent='Waiting for the first window to open.';
+      }
+      launch();
+    }
+    waitController.onchange=()=>{changed=launched;update();};
+    skipController.onclick=startNow;
+    playerFrame.boxedwineBeforeStart=launch=>{
+      if(frame!==playerFrame||failed) return;
+      resume=launch;
+      update();
+      if(!resume) return;
+      stopRate();
+      clearTimeout(slowTimer);
+      waiting=true;
+      downloads.hidden=true;
+      loading.hidden=false;
+      loading.classList.add('waiting-controller');
+      status.textContent='Waiting for controller input';
+      detail.textContent='Press a controller button or move the stick to start. Some games only check for controllers at startup.';
+      skipController.hidden=false;
+    };
+    timer=setInterval(update,50);
+    return ()=>{
+      clearInterval(timer);
+      resume=null;
+      waiting=false;
+      skipController.hidden=true;
+      loading.classList.remove('waiting-controller');
+      waitController.onchange=null;
+      skipController.onclick=null;
+    };
+  }
   function size(bytes) {
     if(bytes<1000000)return Math.round(bytes/1000)+' KB';
     return (bytes/1000000).toFixed(1)+' MB';
@@ -73,7 +183,7 @@ const config = /*@@ARCHIVES@@*/{};
     detail.textContent=size(rate)+'/s'+(eta?' · About '+remaining(eta)+' left':'');
   }
   function trackDownload({kind,loaded,total,done,cached=false}) {
-    if(started||failed||!(kind==='demo'||kind==='system'))return;
+    if(started||failed||waiting||!(kind==='demo'||kind==='system'))return;
     if(kind==='system'&&!total)total=systemBytes;
     drawRow(kind,loaded,total,done?'done':'active');
     if(cached)rows[kind].querySelector('.download-size').textContent='Cached';
@@ -132,6 +242,7 @@ const config = /*@@ARCHIVES@@*/{};
     syncMouseCapture();
   }
   function showError(message) {
+    stopController?.();
     failed=true;
     stopRate();
     downloads.hidden=true;
@@ -152,6 +263,7 @@ const config = /*@@ARCHIVES@@*/{};
     syncMouseCapture();
   }
   function launch() {
+    stopController?.();
     started=false;failed=false;windowReady=false;systemCached=false;
     stopRate();
     drawRow('demo',0,demo.bytes,'waiting');
@@ -167,7 +279,8 @@ const config = /*@@ARCHIVES@@*/{};
     fullscreen.disabled=true;
     frame=document.createElement('iframe');
     frame.title=`${demo.title} — interactive demo`;
-    frame.allow='autoplay; fullscreen';
+    frame.allow='autoplay; fullscreen; gamepad';
+    if(!controllerBar.hidden) stopController=watchController(frame);
     frame.allowFullscreen=true;
     const playerFrame=frame;
     frame.addEventListener('load',()=>{
@@ -202,7 +315,7 @@ const config = /*@@ARCHIVES@@*/{};
       if(!windowReady && /^Showing Window\r?$/m.test(text))revealWindow();
     }
     if(type==='error') showError(started?'The demo stopped unexpectedly.':'This demo could not start.');
-    if(type==='status'&&!failed&&!started&&/^Extracting /.test(text)) {
+    if(type==='status'&&!failed&&!started&&!waiting&&/^Extracting /.test(text)) {
       detail.textContent='Extracting demo files…';
     }
     if(type==='started'&&!failed) {
@@ -219,6 +332,7 @@ const config = /*@@ARCHIVES@@*/{};
       }
     }
     if(type==='ended'&&!failed) {
+      stopController?.();
       clearTimeout(slowTimer);
       stopRate();
       downloads.hidden=true;
@@ -279,6 +393,18 @@ const config = /*@@ARCHIVES@@*/{};
     params:Object.fromEntries(params)
   },null,2);
   document.querySelector('#original-runner').href=runtime.href;
+  if(demo.type==='Games'&&demo.supportsController===true){
+    controllerBar.hidden=false;
+    if(demo.controllerSetup){
+      document.querySelector('#controller-instructions').textContent=demo.controllerSetup;
+      document.querySelector('#controller-setup').hidden=false;
+      document.querySelector('#controller-setup-link').hidden=false;
+    }
+    try { waitController.checked=localStorage.getItem(controllerKey)==='1'; } catch {}
+    waitController.addEventListener('change',()=>{
+      try { localStorage.setItem(controllerKey,waitController.checked?'1':'0'); } catch {}
+    });
+  }
   settings.hidden=false;
   document.querySelector('#player-troubleshooting').addEventListener('toggle',()=>{
     output.scrollTop=output.scrollHeight;

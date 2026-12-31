@@ -894,10 +894,11 @@ def write_demo_player(build_dir, branch, number, demos, identities):
 
 
 def demo_display_fields(name, entry, defaults):
-    # Existing server manifests predate the website's genre and year filters.
+    # Existing server manifests may lack newer player and gallery metadata.
     # Only use presentation metadata from the example, never launch settings.
     fallback = defaults.get(name, {})
-    return {k: entry.get(k, fallback.get(k)) for k in ("type", "year", "genre", "displayTitle")}
+    return {k: entry.get(k, fallback.get(k))
+            for k in ("type", "year", "genre", "displayTitle", "supportsController", "controllerSetup")}
 
 
 def demo_presentation(demo):
@@ -910,6 +911,8 @@ def demo_presentation(demo):
         "year": demo.get("year") or (int(match[1]) if match else 0),
         "api": match[2] if match else "",
         "type": demo.get("type") or "Games",
+        "supportsController": demo.get("supportsController") is True,
+        "controllerSetup": demo.get("controllerSetup") or "",
         "genre": demo.get("genre"),
         "description": demo.get("description", ""),
     }
@@ -947,6 +950,7 @@ def render_demo_cards(demos, url_builder, runners):
         display = demo_presentation(demo)
         title = html.escape(display["title"])
         category, year = display["type"], display["year"]
+        controller = ' data-controller' if category == 'Games' and display["supportsController"] else ''
         meta = " · ".join(str(x) for x in (year, display["genre"] or category) if x)
         details = " · ".join(filter(None, (display["api"], demo["zip"],
                                             demo["program"] or "Select executable")))
@@ -957,7 +961,7 @@ def render_demo_cards(demos, url_builder, runners):
             for r in choices
         )
         cards.append(f"""
-        <article class="demo-card" data-category="{html.escape(category)}" data-year="{html.escape(str(year))}">
+        <article class="demo-card" data-category="{html.escape(category)}" data-year="{html.escape(str(year))}"{controller}>
           <div class="demo-thumbnail">
             <span aria-hidden="true">No preview</span>
             <img src="{html.escape(image_url)}" alt="{title} screenshot" loading="lazy" decoding="async">

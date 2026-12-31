@@ -44,8 +44,11 @@
 
   function display(writeLocation = true) {
     const words = normalize(search.value).split(' ');
-    const matches = entries.filter(({card, words: text}) =>
-      (type === 'All' || card.dataset.category === type) && words.every(w => text.includes(w)));
+    const matches = entries.filter(({card, words: text}) => {
+      const included = type === 'Joystick' ? card.hasAttribute('data-controller') :
+        type === 'All' || card.dataset.category === type;
+      return included && words.every(w => text.includes(w));
+    });
     for (const b of filters) b.setAttribute('aria-pressed', b.dataset.type === type);
     for (const b of layouts) b.setAttribute('aria-pressed', b.dataset.view === layout);
     document.querySelector('.demo-count').textContent = matches.length + (matches.length === 1 ? ' demo' : ' demos');

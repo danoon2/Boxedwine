@@ -23,9 +23,9 @@ builds need a separate filesystem supplied as described below.
 
 ### Filesystem downloads
 
-- [Complete Wine 11 filesystem, revision 74](https://boxedwine.org/v2/74/TinyCore15Wine11.0.zip)
+- [Complete Wine 11 filesystem, revision 76](https://boxedwine.org/v2/76/TinyCore15Wine11.0.zip)
   for desktop or browser use.
-- [Compact Wine 11 web filesystem, revision 74](https://boxedwine.org/v2/74/TinyCore15Wine11.0-web.zip)
+- [Compact Wine 11 web filesystem, revision 76](https://boxedwine.org/v2/76/TinyCore15Wine11.0-web.zip)
   for browser use. Try the complete filesystem if an app needs additional Wine files.
 - [Base filesystem, revision 37](https://boxedwine.org/v2/37/TinyCore15WineBase.zip)
   for building Wine. This is the base pinned in
@@ -33,7 +33,7 @@ builds need a separate filesystem supplied as described below.
   Wine nor a Wine prefix and cannot run Windows apps by itself.
 
 Master uses numbered downloads so builds keep the same filesystem when
-`latest` changes. The [revision 74 catalog](https://boxedwine.org/v2/74/filesV2.xml)
+`latest` changes. The [revision 76 catalog](https://boxedwine.org/v2/76/filesV2.xml)
 lists the full Wine 11 download. The legacy launcher fetches this catalog by
 default and caches it separately for each filesystem revision.
 
@@ -178,7 +178,7 @@ filesystem version dependencies. For example, from `project/emscripten` after
 `make jit`:
 
 ```bash
-curl -fL https://boxedwine.org/v2/74/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
+curl -fL https://boxedwine.org/v2/76/TinyCore15Wine11.0.zip -o Build/Jit/boxedwine.zip
 node server.mjs --root Build/Jit --port 8000
 ```
 

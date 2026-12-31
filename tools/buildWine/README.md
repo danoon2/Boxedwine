@@ -4,6 +4,8 @@
 
 The current supported host environment is Debian or WSL running Debian/Ubuntu-style packages.
 
+For local Wine 11 controller testing, see the [winebus joystick probe](probes/joystick.md).
+
 For a patch release, start with the [filesystem release checklist](RELEASING.md).
 It covers both variants, native UI catalog hashes, web/Jenkins pins, automation
 bundles, validation, and publication order. Review it before starting builds.
@@ -15,13 +17,17 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
-Revision 74 fixes [DirectPlay 8 LAN discovery](probes/dpnet-lan.md) from
-macOS. Use revision 74 on both peers. Rebuild `dpnet.dll.so` for
-both variants. The browser requires a configured network gateway.
+Revision 76 reduces time zone lookups during Wine startup. The
+[time zone probe](probes/timezone.c) checks that the Windows environment
+and C runtime use the expected time zone.
+
+Revision 75 adds [joystick and gamepad support](probes/joystick.md) through
+Wine 11 winebus on native builds. Both variants include the Game Controllers
+fixes. Browser builds with the SDL3 controller bridge can use either archive.
 
 On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/74/`. The `release/26R2` branch uses `/v2/26R2/`.
-Validation records are in `tmp/filesystem-v74-release`.
+numbered archives at `/v2/76/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v76-release`.
 
 Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
 

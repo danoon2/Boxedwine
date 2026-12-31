@@ -1,3 +1,7 @@
+v76 Dec 30, 2026 Speed up Wine startup by caching the guest time zone file and reusing verified registry settings. Preserve historical clock changes and explicit TZ overrides.
+
+v75 Dec 29, 2026 Support joysticks and gamepads through winebus in native Boxedwine builds with the controller bridge. Show input-only controllers in Game Controllers and fix the Windows.Gaming.Input tab crash.
+
 v74 Dec 29, 2026 Fix DirectPlay 8 LAN discovery from macOS. Use revision 74 on both computers so the Mac can find a Rise of Nations game hosted on Windows.
 
 v73 Dec 28, 2026 Host and join Rise of Nations games on a trusted IPv4 LAN with matching Boxedwine peers. This DirectPlay 8 transport is incompatible with Microsoft DirectPlay.

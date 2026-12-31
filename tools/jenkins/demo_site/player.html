@@ -41,6 +41,20 @@
               <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M0 0h7v3H3v4H0zm11 0h7v7h-3V3h-4zM0 11h3v4h4v3H0zm15 0h3v7h-7v-3h4z"/></svg>Fullscreen
             </button>
           </div>
+          <div id="controller-bar" hidden>
+            <div class="controller-indicator">
+              <svg id="controller-icon" viewBox="0 0 26 16" aria-hidden="true" shape-rendering="crispEdges">
+                <path fill="#232a49" d="M4 0h18v2h2v4h2v8h-2v2h-5v-2h-2v-2H9v2H7v2H2v-2H0V6h2V2h2Z"/>
+                <path class="controller-case" fill="#fff8db" d="M5 2h16v2h1v3h2v7h-4v-2h-2v-2H8v2H6v2H2V7h2V4h1Z"/>
+                <path fill="#232a49" d="M6 3h2v2h2v2H8v2H6V7H4V5h2Z"/>
+                <path fill="#c42656" d="M16 6h3v3h-3zM19 3h3v3h-3z"/>
+              </svg>
+              <span id="controller-status" role="status">No controller detected</span>
+            </div>
+            <span id="controller-hint"></span>
+            <a id="controller-setup-link" href="#controller-setup" hidden>Controller setup</a>
+            <label class="player-capture"><input type="checkbox" id="wait-controller" aria-describedby="controller-hint"> Wait for controller</label>
+          </div>
         </header>
         <div class="play-frame">
           <div class="desk-object mug" aria-hidden="true">
@@ -110,6 +124,7 @@
           <div class="player-stage" id="player-stage" data-runtime="@@RUNTIME@@">
             <div class="player-loading" id="player-loading">
               <span class="loading-art" aria-hidden="true"><svg viewBox="0 0 17 17" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 1H11V2H13V3H14V4H15V6H16V11H15V13H14V14H13V15H11V16H6V15H4V14H3V13H2V11H1V6H2V4H3V3H4V2H6Z" fill="#212344"/><path d="M6 2H11V3H13V4H14V6H15V11H14V13H13V14H11V15H6V14H4V13H3V11H2V6H3V4H4V3H6Z" fill="#c3d1df"/><path d="M6 2H10L8 8L3 5V4H4V3H6Z" fill="#fffcea"/><path d="M9 8L15 9V11H14V13H13V14H11Z" fill="#fce690"/><path d="M2 9L8 8L6 14H4V13H3V11H2Z" fill="#81bad3"/><rect x="7" y="6" width="3" height="5" fill="#212344"/><rect x="6" y="7" width="5" height="3" fill="#212344"/><rect x="7" y="7" width="3" height="3" fill="#fffcea"/><rect x="8" y="8" width="1" height="1" fill="#212344"/><rect x="12" y="5" width="2" height="1" fill="#fffcea"/><rect x="11" y="4" width="2" height="1" fill="#fffcea"/></svg></span>
+              <svg class="controller-art" viewBox="0 0 26 16" aria-hidden="true"><use href="#controller-icon"/></svg>
               <strong id="player-status" role="status">Preparing your demo…</strong>
               <div id="downloads" hidden>
                 <div class="download-row" id="demo-download">
@@ -123,6 +138,7 @@
               </div>
               <div class="activity" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
               <p id="player-status-detail">The first launch may take a little while.</p>
+              <button type="button" id="skip-controller" hidden>Start anyway</button>
             </div>
           </div>
         </div>
@@ -138,6 +154,13 @@
             <p id="capture-status" role="status"></p>
           </div>
         </div>
+        <section id="controller-setup" hidden>
+          <svg viewBox="0 0 26 16" aria-hidden="true"><use href="#controller-icon"/></svg>
+          <div>
+            <h2>Controller setup</h2>
+            <p id="controller-instructions"></p>
+          </div>
+        </section>
         <details class="player-troubleshooting" id="player-troubleshooting">
           <summary>Troubleshooting</summary>
           <section>
