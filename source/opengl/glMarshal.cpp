@@ -197,6 +197,48 @@ const GLvoid* marshalPixel(CPU* cpu, GLenum format, GLenum type, U32 pixel) {
     }
 }
 
+#ifdef __EMSCRIPTEN__
+// Returns a pixel-store setting, or -1 if there is no context on this thread
+// or the context does not know the setting. In Chrome each getParameter() call
+// for one of these can wait for the GPU process, so ask once and then follow
+// pixelStorei(). The values live on the context object itself: they switch and
+// disappear with the context, and every caller of pixelStorei() is seen.
+EM_JS(int, boxedwine_get_pixel_store, (int pname), {
+    var gl = GLctx;
+    if (!gl) return -1;
+    var known = gl.boxedwinePixelStore;
+    if (!known) {
+        known = gl.boxedwinePixelStore = new Map();
+        var pixelStorei = gl.pixelStorei;
+        gl.pixelStorei = function(name, value) {
+            pixelStorei.call(gl, name, value);
+            // GL rejects any other value and keeps the old setting.
+            var isAlignment = name == 0x0CF5 || name == 0x0D05; // GL_UNPACK_ALIGNMENT, GL_PACK_ALIGNMENT
+            var valid = isAlignment ? value == 1 || value == 2 || value == 4 || value == 8 : value >= 0;
+            if (valid && known.has(name)) known.set(name, value);
+        };
+    }
+    var value = known.get(pname);
+    if (value === undefined) {
+        value = gl.getParameter(pname);
+        if (typeof value != 'number') return -1;
+        known.set(pname, value);
+    }
+    return value;
+});
+#endif
+
+void getPixelStore(GLenum pname, GLint* value) {
+#ifdef __EMSCRIPTEN__
+    GLint known = boxedwine_get_pixel_store(pname);
+    if (known >= 0) {
+        *value = known;
+        return;
+    }
+#endif
+    GL_FUNC(pglGetIntegerv)(pname, value);
+}
+
 U32 getPixelsLen(bool read, U32 dimensions, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, int& bytes_per_comp, int& isSigned) {
     int bytes_per_row = 0;
     int bytes_per_image = 0;
@@ -212,22 +254,22 @@ U32 getPixelsLen(bool read, U32 dimensions, GLsizei width, GLsizei height, GLsiz
     GLint imageHeight = 0;
 
     if (read) {
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_ROW_LENGTH, &pixels_per_row);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_SKIP_PIXELS, &skipPixels);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_SKIP_ROWS, &skipRows);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_ALIGNMENT, &alignment);
+        getPixelStore(GL_UNPACK_ROW_LENGTH, &pixels_per_row);
+        getPixelStore(GL_UNPACK_SKIP_PIXELS, &skipPixels);
+        getPixelStore(GL_UNPACK_SKIP_ROWS, &skipRows);
+        getPixelStore(GL_UNPACK_ALIGNMENT, &alignment);
         if (dimensions == 3) {
-            GL_FUNC(pglGetIntegerv)(GL_UNPACK_SKIP_IMAGES, &skipImages);
-            GL_FUNC(pglGetIntegerv)(GL_UNPACK_IMAGE_HEIGHT, &imageHeight);
+            getPixelStore(GL_UNPACK_SKIP_IMAGES, &skipImages);
+            getPixelStore(GL_UNPACK_IMAGE_HEIGHT, &imageHeight);
         }
     } else {
-        GL_FUNC(pglGetIntegerv)(GL_PACK_ROW_LENGTH, &pixels_per_row);
-        GL_FUNC(pglGetIntegerv)(GL_PACK_SKIP_PIXELS, &skipPixels);
-        GL_FUNC(pglGetIntegerv)(GL_PACK_SKIP_ROWS, &skipRows);
-        GL_FUNC(pglGetIntegerv)(GL_PACK_ALIGNMENT, &alignment);
+        getPixelStore(GL_PACK_ROW_LENGTH, &pixels_per_row);
+        getPixelStore(GL_PACK_SKIP_PIXELS, &skipPixels);
+        getPixelStore(GL_PACK_SKIP_ROWS, &skipRows);
+        getPixelStore(GL_PACK_ALIGNMENT, &alignment);
         if (dimensions == 3) {
-            GL_FUNC(pglGetIntegerv)(GL_PACK_SKIP_IMAGES, &skipImages);
-            GL_FUNC(pglGetIntegerv)(GL_PACK_IMAGE_HEIGHT, &imageHeight);
+            getPixelStore(GL_PACK_SKIP_IMAGES, &skipImages);
+            getPixelStore(GL_PACK_IMAGE_HEIGHT, &imageHeight);
         }
     }
     if (!pixels_per_row)

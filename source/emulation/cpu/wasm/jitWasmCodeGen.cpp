@@ -367,9 +367,9 @@ extern "C" S32 wasm_jit_mt_broker_validate_module(U32 moduleId, U32 memoryId, U3
 // host DecodedOp pointers resolved against the session that compiled the
 // block (see addRelocSlot()). Every pointer stored in a block's slots
 // shares that block's lifetime (slot 0 = own block start, next2 = own
-// fall-through chain, jump targets = in-block ops, next1 = the dispatcher-
-// managed nextJump cache slot), so the array can be freed exactly when the
-// block is evicted.
+// fall-through chain, jump targets = in-block ops) or is an op cache slot,
+// which outlives every block (next1 and side exits), so the array can be freed
+// exactly when the block is evicted.
 // ST: a flat vector indexed by table index — O(1) and lock-free on the hot
 // chain-loop path; freed in clearJitBlock. MT: a map protected by
 // g_wasmBlockBinariesMutex and released only after its monotonic table slot
@@ -12427,6 +12427,46 @@ void JitWasmCodeGen::JumpIfCondition(JitConditional cond, U32 address) {
         m_manifestJumpTarget = address - cpu->seg[CS].address;
     }
     emitDirectLoopBackedge(address);
+    if (!isBlockOpBoundary(address)) {
+        // A side exit. This block does not own the target, so it outlives the
+        // target's code: read the target's cache slot at run time, like
+        // blockNext1, instead of embedding a DecodedOp* that can be freed.
+        U32 slot = (U32)(uintptr_t)cpu->memory->getDecodedOpLocation(address);
+        syncDirtyRegsToHost();
+        writeEip(address - cpu->seg[CS].address);
+
+        U32 targetLocal = allocScratch();
+        U32 guards = 1;
+        if (wasmJitPersistenceActive()) {
+            // Older saved modules expect a DecodedOp* in this reloc slot. Give
+            // blocks with side exits a new identity so those never match.
+            m_preCompileBlockHash = wasmJitHashMix(m_preCompileBlockHash, 0x53455832u);
+            U32 slotOffset = addRelocSlot(slot);
+            m_emitter.emitLocalGet(WASM_RELOC_LOCAL);
+            m_emitter.emitIf();                    // relocBase != 0
+            m_emitter.emitLocalGet(WASM_RELOC_LOCAL);
+            m_emitter.emitI32Load(slotOffset);     // cache-slot ptr
+            m_emitter.emitLocalTee(targetLocal);
+            m_emitter.emitIf();                    // slot ptr != 0
+            m_emitter.emitLocalGet(targetLocal);
+            guards = 3;
+        } else {
+            m_emitter.emitI32Const((S32)slot);
+        }
+        m_emitter.emitI32Load(0);                  // live target DecodedOp*
+        m_emitter.emitLocalTee(targetLocal);
+        m_emitter.emitIf();                        // target != 0
+        m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+        m_emitter.emitLocalGet(targetLocal);
+        m_emitter.emitI32Store((U32)offsetof(CPU, nextOp));
+        emitFunctionReturn();
+        while (guards--) m_emitter.emitEnd();
+        freeScratch(targetLocal);
+        blockExit();
+        EndIf();
+        return;
+    }
+    // The target is one of this block's own ops, so it lives as long as this.
     DecodedOp* targetOp = cpu->memory->getDecodedOp(address);
     if (wasmJitPersistenceActive()) {
         // Relocatable variant: the target DecodedOp* comes from a reloc slot

@@ -1298,10 +1298,10 @@ void glcommon_glTexSubImage2D(CPU* cpu) {
     bool restoreUnpackState = false;
     if (!PIXEL_UNPACK_BUFFER() && pixels && width > 0 && height > 0 &&
             type != GL_BITMAP) {
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_ALIGNMENT, &unpackAlignment);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_ROW_LENGTH, &unpackRowLength);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_SKIP_ROWS, &unpackSkipRows);
-        GL_FUNC(pglGetIntegerv)(GL_UNPACK_SKIP_PIXELS, &unpackSkipPixels);
+        getPixelStore(GL_UNPACK_ALIGNMENT, &unpackAlignment);
+        getPixelStore(GL_UNPACK_ROW_LENGTH, &unpackRowLength);
+        getPixelStore(GL_UNPACK_SKIP_ROWS, &unpackSkipRows);
+        getPixelStore(GL_UNPACK_SKIP_PIXELS, &unpackSkipPixels);
 
         GLint bytesPerPixel = get_bytes_per_pixel(format, type);
         if (bytesPerPixel > 0 &&
