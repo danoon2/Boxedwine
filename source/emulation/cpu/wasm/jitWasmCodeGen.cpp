@@ -13395,22 +13395,23 @@ void JitWasmCodeGen::findDirectLoopCandidates() {
             }
         }
         loop.dynamicFpuValidity |= (stackChange & 7) != 0;
-        // Forward edges can use nested Wasm blocks within this loop. Keep
-        // x87/MMX loops on their existing path: joining their cached stack
-        // mappings requires more than invalidating the GP/XMM local caches.
-        if (!loop.touchesFpu) {
-            for (const auto& branch : forwardBranches) {
-                if (branch.sourceEip >= loop.targetEip && branch.targetEip <= loop.sourceEip) {
-                    loop.forwardTargets.push_back({branch.targetEip, 0});
-                }
+        // Forward edges can use nested Wasm blocks within this loop. Cached
+        // x87 loops join on the header's stack mapping, other x87 loops join
+        // through CPU state. MMX registers always live in CPU state.
+        for (const auto& branch : forwardBranches) {
+            if (branch.sourceEip >= loop.targetEip && branch.targetEip <= loop.sourceEip) {
+                loop.forwardTargets.push_back({branch.targetEip, 0});
             }
-            // Open the furthest destination first, so labels close in guest
-            // instruction order. Multiple branches can share one label.
-            std::sort(loop.forwardTargets.begin(), loop.forwardTargets.end(),
-                [](const auto& a, const auto& b) { return a.eip > b.eip; });
-            loop.forwardTargets.erase(std::unique(loop.forwardTargets.begin(), loop.forwardTargets.end(),
-                [](const auto& a, const auto& b) { return a.eip == b.eip; }), loop.forwardTargets.end());
         }
+        // Open the furthest destination first, so labels close in guest
+        // instruction order. Multiple branches can share one label.
+        std::sort(loop.forwardTargets.begin(), loop.forwardTargets.end(),
+            [](const auto& a, const auto& b) { return a.eip > b.eip; });
+        loop.forwardTargets.erase(std::unique(loop.forwardTargets.begin(), loop.forwardTargets.end(),
+            [](const auto& a, const auto& b) { return a.eip == b.eip; }), loop.forwardTargets.end());
+        // Paths can reach a join with different TOPs or raw extended
+        // values, so every slot's validity must be tracked at run time.
+        loop.dynamicFpuValidity |= loop.keepsFpu && !loop.forwardTargets.empty();
         m_directLoops.push_back(std::move(loop));
     }
     std::reverse(m_directLoops.begin(), m_directLoops.end());
@@ -13449,11 +13450,8 @@ void JitWasmCodeGen::prepareForwardRegisterRegion() {
 
 void JitWasmCodeGen::findForwardTargets() {
     m_forwardTargets.clear();
-    // General joins initially support integer/SSE blocks only. Cached x87
-    // stack mappings need separate reconciliation on every incoming path.
-    for (const auto& entry : blockInstructions) {
-        if (entry.op->isFpuOp() || entry.op->isMmxOp()) return;
-    }
+    // Each path into a general join publishes its x87 state, which the code
+    // after the join reloads on demand.
     for (const auto& branch : forwardBranches) {
         bool insideLoop = false;
         for (const auto& loop : m_directLoops) {
@@ -13473,11 +13471,14 @@ void JitWasmCodeGen::findForwardTargets() {
 }
 
 bool JitWasmCodeGen::emitForwardBranch(U32 address) {
-    auto emit = [&](const std::vector<ForwardTarget>& targets) {
+    auto emit = [&](const std::vector<ForwardTarget>& targets, bool keepsFpu) {
         for (const auto& target : targets) {
             if (target.eip == address && target.token && address > currentEip) {
                 // Eligible loops and acyclic regions share preloaded locals.
                 // Other joins publish dirty state and forget cached mappings.
+                // Neither x87 form changes the untaken path's cache mapping.
+                if (keepsFpu) withFpuScratchScope([this] { reconcileFpuCacheForLoop(m_directLoopFpuEntry); });
+                else materializeFpuCache();
                 branchBoundary();
                 if (keepsLoopRegisters() && address > m_directLoop->sourceEip) {
                     // An edge leaving the loop joins code using CPU state.
@@ -13490,7 +13491,8 @@ bool JitWasmCodeGen::emitForwardBranch(U32 address) {
         }
         return false;
     };
-    return (m_directLoopOpen && emit(m_directLoop->forwardTargets)) || emit(m_forwardTargets);
+    return (m_directLoopOpen && emit(m_directLoop->forwardTargets, m_directLoop->keepsFpu)) ||
+        emit(m_forwardTargets, false);
 }
 
 bool JitWasmCodeGen::emitDirectLoopBackedge(U32 address) {
@@ -13624,6 +13626,12 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
             if (target.eip == this->currentEip && target.token) {
                 // Unsupported loops publish each incoming path's values.
                 // Supported loops already agree on their local mappings.
+                if (m_directLoop->keepsFpu) {
+                    withFpuScratchScope([this] { reconcileFpuCacheForLoop(m_directLoopFpuEntry); });
+                    fpuStackCache = m_directLoopFpuEntry;
+                } else {
+                    flushFpuCache();
+                }
                 branchBoundary();
                 m_emitter.emitEnd();
                 target.token = 0;
@@ -13636,6 +13644,7 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
     }
     for (auto& target : m_forwardTargets) {
         if (target.eip == this->currentEip && target.token) {
+            flushFpuCache();
             syncForwardMemoryJoin();
             branchBoundary();
             m_emitter.emitEnd();
@@ -13660,7 +13669,7 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
         }
     }
     if (!skippedOp && m_directLoop && !m_directLoopOpen) {
-        if (!m_directLoop->forwardTargets.empty()) {
+        if (!m_directLoop->forwardTargets.empty() && !m_directLoop->keepsFpu) {
             // An integer loop may follow cached x87 work in its prefix.
             // Publish that state once, before any path can skip a join.
             flushFpuCache();
