@@ -18,6 +18,11 @@
 #include "../../emulation/softmmu/kmemory_soft.h"
 #endif
 
+#if defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1) || \
+    (defined(__SSE__) && (defined(__i386__) || defined(__x86_64__)))
+#include <xmmintrin.h>
+#define TEST_X87_MXCSR
+#endif
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -591,6 +596,30 @@ void runD9PrecisionControl(bool big, U16 cw, U32 expected, const char* name) {
 
     runTestCPU();
     assertF32MemoryBits(OUT, expected, name);
+}
+
+void runD9SingleRounding(bool big, U16 cw, U32 positive, U32 negative) {
+    constexpr U32 CW_IN = MEM_BASE + 0x2b0;
+    constexpr U32 STEP = MEM_BASE + 0x2b4;
+    constexpr U32 VALUE = MEM_BASE + 0x2b8;
+    constexpr U32 OUT = MEM_BASE + 0x2bc;
+
+    begin(big);
+    fninit();
+    writeI16(CW_IN, cw);
+    writeF32Bits(STEP, 0x33c00000); // Three quarters of the spacing above 1.0f.
+    pushCode8(0xd9);
+    emitMemModRM(5, CW_IN, big); // FLDCW
+    for (U32 i = 0; i < 2; i++) {
+        writeF32(VALUE + 8 * i, i ? -1.0f : 1.0f);
+        fldF32(VALUE + 8 * i, big);
+        pushCode8(0xd8);
+        emitMemModRM(i ? 4 : 0, STEP, big); // FSUB or FADD m32fp
+        fstF32(OUT + 8 * i, true, big);
+    }
+    runTestCPU();
+    assertF32MemoryBits(OUT, positive, "x87 positive single rounding");
+    assertF32MemoryBits(OUT + 8, negative, "x87 negative single rounding");
 }
 
 void runD9StackControl(bool big, const char* name) {
@@ -1674,6 +1703,10 @@ void runD9(bool big) {
     runD9Control(big, "fpu control d9");
     runD9PrecisionControl(big, 0x007f, 0x3e86d94a, "fpu single precision control d9");
     runD9PrecisionControl(big, 0x027f, 0x3e86d949, "fpu double precision control d9");
+    runD9SingleRounding(big, 0x007f, 0x3f800001, 0xbf800001); // nearest
+    runD9SingleRounding(big, 0x047f, 0x3f800000, 0xbf800001); // down
+    runD9SingleRounding(big, 0x087f, 0x3f800001, 0xbf800000); // up
+    runD9SingleRounding(big, 0x0c7f, 0x3f800000, 0xbf800000); // toward zero
     runD9StackControl(big, "fpu stack control d9");
     runD9FldSt0(big, "fld st0 d9");
     runFTST(big, 0.0f, FPU_EQUAL, "ftst d9");
@@ -1877,6 +1910,60 @@ void runDF(bool big) {
     runFFREEP(big, "ffreep df");
 }
 
+}
+
+void testFpuCachedRounding() {
+    if (!KSystem::useF64) {
+        return;
+    }
+    // Each sum is exact in binary64. Only the PC=24 rounding step is inexact.
+    struct Case {
+        double a, b;
+        double expected[4]; // nearest-even, down, up, truncate
+    };
+    constexpr double next = 1.0 + 0x1p-23;
+    constexpr double even = 1.0 + 0x1p-22;
+    const Case cases[] = {
+        {1., 0x1p-24, {1., 1., next, 1.}},
+        {-1., -0x1p-24, {-1., -next, -1., -1.}},
+        {next, 0x1p-24, {even, next, even, next}},
+        {2., -0x1p-24, {2., 2. - 0x1p-23, 2., 2. - 0x1p-23}},
+        {0x1p128, 0., {std::numeric_limits<double>::infinity(), 0x1.fffffep127,
+            std::numeric_limits<double>::infinity(), 0x1.fffffep127}},
+        {0x1p-127, 0., {0x1p-127, 0x1p-127, 0x1p-127, 0x1p-127}},
+        {0x1p-150, 0., {0., 0., 0x1p-149, 0.}},
+    };
+#ifdef TEST_X87_MXCSR
+    const U32 saved = _mm_getcsr();
+    // Exercise all four SSE rounding modes, then FTZ, DAZ and both together.
+    const U32 controls[] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80, 0x1fc0, 0x9fc0};
+#else
+    const U32 controls[] = {0};
+#endif
+    FPU fpu{};
+    fpu.reset();
+    for (U32 control : controls) {
+        for (U32 rc = 0; rc < 4; ++rc) {
+            fpu.SetCW((U16)(0x007f | (rc << 10)));
+            for (const auto& c : cases) {
+                fpu.isRegCached[0] = fpu.isRegCached[1] = true;
+                fpu.regCache[0].d = c.a;
+                fpu.regCache[1].d = c.b;
+#ifdef TEST_X87_MXCSR
+                _mm_setcsr(control);
+#endif
+                fpu.FADD(0, 1);
+#ifdef TEST_X87_MXCSR
+                _mm_setcsr(saved);
+#endif
+                if (fpu.regCache[0].d != c.expected[rc]) {
+                    testFail("cached FADD rc=%u MXCSR=%x expected %.17g, got %.17g",
+                        rc, control, c.expected[rc], fpu.regCache[0].d);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 void testFpuD8_0x0d8() { runD8(false); }

@@ -20,7 +20,7 @@ function harness() {
         IDBFS: {quit() { throw new Error('database connection closed before sync'); }},
         fetch: async (path, options) => { requests.push({path, ...options}); return {ok: true, json: async () => ({})}; },
         setInterval(callback) { progress = callback; return 1; }, clearInterval() {}, addEventListener(name, callback) { events[name] = callback; },
-        getEmulatorParams: null, emrun_file_dump: null,
+        getEmulatorParams: null,
         crypto: webcrypto, setTimeout,
     });
     context.failArchiveSetup = () => { context.Config.archiveSetupFailed = true; };
@@ -86,7 +86,7 @@ test('overlapping progress flushes preserve output order without concurrent uplo
 test('completion waits for durable filesystem and screenshot delivery', async () => {
     const h = harness();
     h.context.Module.onRuntimeInitialized();
-    h.context.emrun_file_dump('failed.bmp', new Uint8Array([1, 2]));
+    h.context.Module.boxedwineAutomationFileDump('failed.bmp', new Uint8Array([1, 2]));
     h.context.console.log('final output');
     h.context.Module.onExit(111);
     h.context.IDBFS.quit();

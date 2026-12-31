@@ -326,6 +326,59 @@ bool KMemoryData::materializeLinearMemoryCopyOnWriteBlock(U32 page) {
     return true;
 }
 
+// Grouped host pages can only be mapped directly when their backing has the same
+// offset as the guest address, so pages moved by mremap need new backing. Call
+// this after the old range is unmapped and before the guest learns the new
+// address: no guest thread can then write to the pages while they are copied.
+void KMemoryData::rebuildMovedLinearMemory(U32 page, U32 pageCount) {
+    const U32 groupPageCount = ramPageLinearMemoryPageCount();
+    if (!useLinearMemoryJit() || groupPageCount <= 1) {
+        return;
+    }
+    RamPage newPages[16];
+    if (groupPageCount > 16) {
+        kpanic("linear memory: unsupported native page size");
+    }
+    const U32 end = page + pageCount;
+    for (U32 firstPage = (page + groupPageCount - 1) & ~(groupPageCount - 1); firstPage + groupPageCount <= end; firstPage += groupPageCount) {
+        bool hasRam = false;
+        bool canMove = true;
+        for (U32 i = 0; i < groupPageCount; i++) {
+            MMU& entry = mmu[firstPage + i];
+            const PageType type = entry.getPageType();
+            hasRam = hasRam || entry.getRamPageIndex().value;
+            // Shared pages must keep their backing.
+            if ((type != PageType::Ram && type != PageType::CopyOnWrite) || (entry.flags & PAGE_SHARED)) {
+                canMove = false;
+                break;
+            }
+        }
+        // Untouched groups stay lazy and get suitable backing on first use.
+        if (!canMove || !hasRam) {
+            continue;
+        }
+        const bool allocated = linearMemoryAdjacent ? ramPageAllocLinearMemoryBackingBlock(linearMemoryBacking, firstPage, newPages, groupPageCount) : ramPageAllocLinearMemoryBlock(newPages, groupPageCount);
+        if (!allocated) {
+            return; // the moved pages still work through the checked MMU path
+        }
+        for (U32 i = 0; i < groupPageCount; i++) {
+            const RamPage oldPage = mmu[firstPage + i].getRamPageIndex();
+            if (oldPage.value) {
+                ::memcpy(ramPageGet(newPages[i]), ramPageGet(oldPage), K_PAGE_SIZE);
+            } else {
+                ::memset(ramPageGet(newPages[i]), 0, K_PAGE_SIZE);
+            }
+        }
+        for (U32 i = 0; i < groupPageCount; i++) {
+            mmu[firstPage + i].setPage(memory, firstPage + i, PageType::Ram, newPages[i]);
+            ramPageRelease(newPages[i]);
+        }
+        for (U32 i = 0; i < groupPageCount; i++) {
+            onPageChanged(firstPage + i);
+        }
+    }
+}
+
 bool KMemoryData::getLinearMemoryGuestAddress(U64 hostAddress, U32& guestAddress) {
     U64 base = (U64)linearMemoryBase;
     if (!base || hostAddress < base || hostAddress - base >= ramPageLinearMemoryApertureSize()) {
@@ -421,7 +474,9 @@ bool KMemoryData::reserveAddress(U32 startingPage, U32 pageCount, U32* result,
                     break;
                 }
             }
-            if (success && startingPage < ADDRESS_PROCESS_MMAP_START && i >= ADDRESS_PROCESS_MMAP_START) {
+            // check the end of the range: a range that starts below the boundary
+            // must not run into the space reserved for Boxedwine
+            if (success && startingPage < ADDRESS_PROCESS_MMAP_START && i + pageCount > ADDRESS_PROCESS_MMAP_START) {
                 break; // don't allow user app to allocate in space we reserve for kernel space
             }
             if (success) {
@@ -462,11 +517,8 @@ bool KMemoryData::isPageNative(U32 page) {
     return mmu[page].getPageType() == PageType::Ram && ramPageIsNative(mmu[page].getRamPageIndex());
 }
 
-void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepared) {
+void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyRemoved) {
     BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(memory->mutex);
-    if (codeAlreadyPrepared) {
-        memory->commitPreparedCodeInvalidation();
-    }
     bool resetLinearMemory = linearMemoryBase && page == 0 && pageCount == K_NUMBER_OF_PAGES;
     if (resetLinearMemory) {
         ramPageResetLinearMemory(linearMemoryBase);
@@ -501,11 +553,11 @@ void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepa
         resettingLinearMemory = true;
     }
     for (U32 i = page; i < page + pageCount; i++) {
-        if (codeAlreadyPrepared && mmu[i].getPageType() == PageType::Code) {
+        if (codeAlreadyRemoved && mmu[i].getPageType() == PageType::Code) {
             opCache.clearPageWriteCounts(i);
         }
         mmu[i].flags = 0;
-        mmu[i].setPage(memory, i, PageType::None, (RamPage)0, codeAlreadyPrepared);
+        mmu[i].setPage(memory, i, PageType::None, (RamPage)0, codeAlreadyRemoved);
         onPageChanged(i);
     }
     resettingLinearMemory = false;
@@ -513,6 +565,7 @@ void KMemoryData::setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepa
 
 void KMemoryData::execvReset() {
     setPagesInvalid(0, K_NUMBER_OF_PAGES);
+    attachedShm.clear();
     opCache.clear();
     this->allocPages(KThread::currentThread(), CALL_BACK_ADDRESS >> K_PAGE_SHIFT, 1, K_PROT_READ | K_PROT_EXEC, -1, 0, nullptr, &callbackRam);
 }

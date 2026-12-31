@@ -51,10 +51,10 @@ public:
 
 	void close(KThread* thread);
 
-	bool findAndRemoveEvent(U32 window, S32 type, XEvent& event);
-	void putEvent(const XEvent& event, bool inFront = false);
+	bool findAndRemoveEvent(U32 window, S32 type, GuestXEvent& event);
+	void putEvent(const GuestXEvent& event, bool inFront = false);
 	U32 lockEvents();
-	XEvent* getEvent(U32 index); // only call between lockEvents/unlockEvents
+	GuestXEvent* getEvent(U32 index); // only call between lockEvents/unlockEvents
 	void removeEvent(U32 index); // only call between lockEvents/unlockEvents
 	void unlockEvents();
 		
@@ -93,7 +93,7 @@ private:
 	BOXEDWINE_CONDITION eventCond;
 	bool eventQueueIsLocked = false;
 #endif
-	std::deque<XEvent> eventQueue;
+	std::deque<GuestXEvent> eventQueue;
 
 	BOXEDWINE_MUTEX eventMaskMutex;
 	BHashTable<U32, U32> perWindowEventMask;

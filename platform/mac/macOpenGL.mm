@@ -14,10 +14,11 @@
 #define GL_SILENCE_DEPRECATION
 #import <Cocoa/Cocoa.h>
 #include <OpenGL/OpenGL.h>
+#include "../sdl/sdlWindow.h"
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include "../sdl/sdlNativeWindow.h"
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -178,13 +179,7 @@ void macOpenGLDestroyContext(void* context) {
 }
 
 static NSView* getWindowView(SDL_Window* window) {
-    SDL_SysWMinfo info;
-    SDL_VERSION(&info.version);
-    if (!window || !SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_COCOA) {
-        std::fprintf(stderr, "SDL_GetWindowWMInfo failed: %s\n", SDL_GetError());
-        return nil;
-    }
-    return [info.info.cocoa.window contentView];
+    return [cocoaWindow(window) contentView];
 }
 
 void macOpenGLConfigureFullscreen(SDL_Window* window, U32 width, U32 height, bool aspect) {
@@ -433,9 +428,9 @@ extern "C" int macOpenGLPbufferSmokeTest() {
         bool success = context && pbuffer && macOpenGLMakeCurrentPbuffer(context, pbuffer);
         if (context && !pbuffer) {
             if (!(SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO)) {
-                initializedVideo = SDL_InitSubSystem(SDL_INIT_VIDEO) == 0;
+                initializedVideo = SDL_InitSubSystem(SDL_INIT_VIDEO);
             }
-            fallbackWindow = SDL_CreateWindow("Boxedwine pbuffer test", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+            fallbackWindow = createSdlWindow("Boxedwine pbuffer test", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
             success = fallbackWindow && macOpenGLSetWindow(context, fallbackWindow) && macOpenGLMakeCurrent(context);
         }
         if (success) {

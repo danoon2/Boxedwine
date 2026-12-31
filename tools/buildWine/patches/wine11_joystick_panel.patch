@@ -1,0 +1,224 @@
+joy.cpl: Keep input-only devices and handle Windows.Gaming.Input activation.
+
+The no-MinGW build infers a module name from the spec file. The embedded
+dots in windows.gaming.input suppress the automatic .dll extension. Supply
+the complete name so the PE stub resolves to the installed Unix module.
+
+Subscribe before enumerating the list, allow controllers without autocenter,
+and check activation before using WinRT objects. Match the property sheet's
+STA and stop its worker without waiting on synchronous UI messages.
+
+--- a/dlls/windows.gaming.input/Makefile.in
++++ b/dlls/windows.gaming.input/Makefile.in
+@@ -1,4 +1,5 @@
+ MODULE = windows.gaming.input.dll
++EXTRADLLFLAGS = -Wb,-F,windows.gaming.input.dll
+ IMPORTS = combase uuid user32 dinput8 setupapi hid
+ 
+ SOURCES = \
+--- a/dlls/joy.cpl/main.c
++++ b/dlls/joy.cpl/main.c
+@@ -86,7 +86,11 @@
+ 
+     if (!(entry = calloc( 1, sizeof(*entry) ))) return DIENUM_STOP;
+ 
+-    IDirectInput8_CreateDevice( dinput, &instance->guidInstance, &entry->device, NULL );
++    if (FAILED(IDirectInput8_CreateDevice( dinput, &instance->guidInstance, &entry->device, NULL )))
++    {
++        free( entry );
++        return DIENUM_CONTINUE;
++    }
+     IDirectInputDevice8_SetDataFormat( entry->device, &c_dfDIJoystick );
+     IDirectInputDevice8_GetCapabilities( entry->device, &caps );
+ 
+@@ -293,7 +297,8 @@
+     {
+         BOOL enable_sdl, disable_hidraw;
+ 
+-        refresh_joystick_list( hwnd );
++        /* Subscribe before enumerating so arrivals during startup aren't lost. */
++        devnotify = RegisterDeviceNotificationW( hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE );
+ 
+         EnableWindow( GetDlgItem( hwnd, IDC_BUTTON_ENABLE ), FALSE );
+         EnableWindow( GetDlgItem( hwnd, IDC_BUTTON_DI_DISABLE ), FALSE );
+@@ -305,10 +310,14 @@
+         disable_hidraw = get_advanced_option( L"DisableHidraw", FALSE );
+         SendMessageW( GetDlgItem( hwnd, IDC_DISABLE_HIDRAW ), BM_SETCHECK, disable_hidraw, 0 );
+ 
+-        devnotify = RegisterDeviceNotificationW( hwnd, &filter, DEVICE_NOTIFY_WINDOW_HANDLE );
+         return TRUE;
+     }
+ 
++    case WM_DESTROY:
++        if (devnotify) UnregisterDeviceNotification( devnotify );
++        devnotify = NULL;
++        return TRUE;
++
+     case WM_DEVICECHANGE:
+         refresh_joystick_list( hwnd );
+         return TRUE;
+@@ -399,6 +408,7 @@
+         return TRUE;
+ 
+     case WM_NOTIFY:
++        if (((NMHDR *)lparam)->code == PSN_SETACTIVE) refresh_joystick_list( hwnd );
+         return TRUE;
+ 
+     default:
+--- a/dlls/joy.cpl/dinput.c
++++ b/dlls/joy.cpl/dinput.c
+@@ -252,7 +252,8 @@
+     if (SUCCEEDED(hr)) hr = IDirectInputDevice8_SetDataFormat( entry->device, &c_dfDIJoystick2 );
+     if (SUCCEEDED(hr)) hr = IDirectInputDevice8_SetCooperativeLevel( entry->device, GetAncestor( dialog_hwnd, GA_ROOT ),
+                                                                      DISCL_BACKGROUND | DISCL_EXCLUSIVE );
+-    if (SUCCEEDED(hr)) hr = IDirectInputDevice8_SetProperty( entry->device, DIPROP_AUTOCENTER, &ac_prop.diph );
++    /* Autocenter is optional, including on input-only controllers. */
++    if (SUCCEEDED(hr)) IDirectInputDevice8_SetProperty( entry->device, DIPROP_AUTOCENTER, &ac_prop.diph );
+ 
+     if (SUCCEEDED(hr)) list_add_tail( &devices, &entry->entry );
+     else
+--- a/dlls/joy.cpl/wginput.c
++++ b/dlls/joy.cpl/wginput.c
+@@ -91,7 +91,6 @@
+ static IGameController *iface_selected;
+ 
+ static HWND dialog_hwnd;
+-static HANDLE state_event;
+ 
+ static void set_device_state( struct device_state *state )
+ {
+@@ -102,7 +101,7 @@
+     device_state = *state;
+     LeaveCriticalSection( &state_cs );
+ 
+-    if (modified) SendMessageW( dialog_hwnd, WM_USER, 0, 0 );
++    if (modified) PostMessageW( dialog_hwnd, WM_USER, 0, 0 );
+ }
+ 
+ static void get_device_state( struct device_state *state )
+@@ -354,7 +353,7 @@
+ {
+     const WCHAR *class_name = RuntimeClass_Windows_Gaming_Input_Gamepad;
+     IGameController *controller;
+-    IGamepadStatics2 *statics;
++    IGamepadStatics2 *statics = NULL;
+     IGamepad *gamepad = NULL;
+     HSTRING str;
+ 
+@@ -380,7 +379,7 @@
+ static HRESULT check_racing_wheel_interface( IRawGameController *device, IGameController **iface )
+ {
+     const WCHAR *class_name = RuntimeClass_Windows_Gaming_Input_RacingWheel;
+-    IRacingWheelStatics2 *statics;
++    IRacingWheelStatics2 *statics = NULL;
+     IGameController *controller;
+     IRacingWheel *wheel = NULL;
+     HSTRING str;
+@@ -473,32 +472,40 @@
+ {
+     static const WCHAR *class_name = RuntimeClass_Windows_Gaming_Input_RawGameController;
+     IVectorView_RawGameController *controllers;
+-    IRawGameControllerStatics *statics;
++    IRawGameControllerStatics *statics = NULL;
+     struct device *entry;
+     HSTRING str;
+     UINT size;
++    HRESULT hr;
+ 
++    clear_interfaces();
+     clear_devices();
++    SendDlgItemMessageW( hwnd, IDC_WGI_DEVICES, CB_RESETCONTENT, 0, 0 );
++    SendDlgItemMessageW( hwnd, IDC_WGI_INTERFACE, CB_RESETCONTENT, 0, 0 );
+ 
+-    WindowsCreateString( class_name, wcslen( class_name ), &str );
+-    RoGetActivationFactory( str, &IID_IRawGameControllerStatics, (void **)&statics );
++    if (FAILED(WindowsCreateString( class_name, wcslen( class_name ), &str ))) return;
++    hr = RoGetActivationFactory( str, &IID_IRawGameControllerStatics, (void **)&statics );
+     WindowsDeleteString( str );
++    if (FAILED(hr)) return;
+ 
+-    IRawGameControllerStatics_get_RawGameControllers( statics, &controllers );
+-    IVectorView_RawGameController_get_Size( controllers, &size );
++    hr = IRawGameControllerStatics_get_RawGameControllers( statics, &controllers );
++    IRawGameControllerStatics_Release( statics );
++    if (FAILED(hr)) return;
++    if (FAILED(IVectorView_RawGameController_get_Size( controllers, &size ))) size = 0;
+ 
+     while (size--)
+     {
+         struct device *entry;
+         if (!(entry = calloc( 1, sizeof(struct device) ))) break;
+-        IVectorView_RawGameController_GetAt( controllers, size, &entry->device );
++        if (FAILED(IVectorView_RawGameController_GetAt( controllers, size, &entry->device )))
++        {
++            free( entry );
++            continue;
++        }
+         list_add_tail( &devices, &entry->entry );
+     }
+ 
+     IVectorView_RawGameController_Release( controllers );
+-    IRawGameControllerStatics_Release( statics );
+-
+-    SendDlgItemMessageW( hwnd, IDC_WGI_DEVICES, CB_RESETCONTENT, 0, 0 );
+ 
+     LIST_FOR_EACH_ENTRY( entry, &devices, struct device, entry )
+     {
+@@ -632,6 +639,7 @@
+ extern INT_PTR CALLBACK test_wgi_dialog_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+ {
+     static HANDLE thread, thread_stop;
++    static BOOL initialized;
+ 
+     TRACE( "hwnd %p, msg %#x, wparam %#Ix, lparam %#Ix\n", hwnd, msg, wparam, lparam );
+ 
+@@ -660,11 +668,10 @@
+         switch (((NMHDR *)lparam)->code)
+         {
+         case PSN_SETACTIVE:
+-            RoInitialize( RO_INIT_MULTITHREADED );
+-
++            /* The property sheet thread already called OleInitialize. */
++            if (initialized || FAILED(RoInitialize( RO_INIT_SINGLETHREADED ))) break;
++            initialized = TRUE;
+             dialog_hwnd = hwnd;
+-            state_event = CreateEventW( NULL, FALSE, FALSE, NULL );
+-            thread_stop = CreateEventW( NULL, FALSE, FALSE, NULL );
+ 
+             update_wgi_devices( hwnd );
+ 
+@@ -674,21 +681,25 @@
+             SendDlgItemMessageW( hwnd, IDC_WGI_INTERFACE, CB_SETCURSEL, 0, 0 );
+             handle_wgi_interface_change( hwnd );
+ 
+-            thread_stop = CreateEventW( NULL, FALSE, FALSE, NULL );
+-            thread = CreateThread( NULL, 0, input_thread_proc, (void *)thread_stop, 0, NULL );
++            if ((thread_stop = CreateEventW( NULL, FALSE, FALSE, NULL )))
++                thread = CreateThread( NULL, 0, input_thread_proc, thread_stop, 0, NULL );
+             break;
+ 
+         case PSN_RESET:
+         case PSN_KILLACTIVE:
+-            SetEvent( thread_stop );
+-            MsgWaitForMultipleObjects( 1, &thread, FALSE, INFINITE, 0 );
+-            CloseHandle( state_event );
+-            CloseHandle( thread_stop );
+-            CloseHandle( thread );
+-
++            if (!initialized) break;
++            if (thread)
++            {
++                SetEvent( thread_stop );
++                WaitForSingleObject( thread, INFINITE );
++                CloseHandle( thread );
++                thread = NULL;
++            }
++            if (thread_stop) CloseHandle( thread_stop );
++            clear_interfaces();
+             clear_devices();
+-
+             RoUninitialize();
++            initialized = FALSE;
+             break;
+         }
+         return TRUE;

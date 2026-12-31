@@ -4,6 +4,8 @@
 
 The current supported host environment is Debian or WSL running Debian/Ubuntu-style packages.
 
+For local Wine 11 controller testing, see the [winebus joystick probe](probes/joystick.md).
+
 For a patch release, start with the [filesystem release checklist](RELEASING.md).
 It covers both variants, native UI catalog hashes, web/Jenkins pins, automation
 bundles, validation, and publication order. Review it before starting builds.
@@ -15,6 +17,37 @@ per-release Markdown notes or reports.
 
 ## Complete Wine 11 filesystem from WSL
 
+Revision 76 reduces time zone lookups during Wine startup. The
+[time zone probe](probes/timezone.c) checks that the Windows environment
+and C runtime use the expected time zone.
+
+Revision 75 adds [joystick and gamepad support](probes/joystick.md) through
+Wine 11 winebus on native builds. Both variants include the Game Controllers
+fixes. Browser builds with the SDL3 controller bridge can use either archive.
+
+On master, native catalogs, automation, Wine tests and web builds use the
+numbered archives at `/v2/76/`. The `release/26R2` branch uses `/v2/26R2/`.
+Validation records are in `tmp/filesystem-v76-release`.
+
+Revision 72 restores X11 focus after the startup dialog closes in Halo Trial.
+
+Revision 70 fixes music volume control in Rise of Nations and adds
+[DirectSound host mixing](#directsound-host-mixing-and-directmusic-volume).
+
+Revision 69 restores music and sound effects in Rise of Nations. The
+[DirectMusic fix](#directmusic-adpcm-playback) decodes Microsoft ADPCM
+waves with Wine's existing codec before sending them to DirectSound.
+
+Revision 68 fixes the black screen at the Rise of Nations main menu.
+[Disconnected DirectShow renderers](#directshow-renderer-windows) no longer
+open a window that takes focus from the game. Only `quartz.dll.so`,
+`version.txt` and `changes.txt` differ from revision 67.
+
+Revision 67 fixes half-speed speech in Spherejongg, F-22 Raptor and F-16
+Multirole Fighter. The [OSS format negotiation fix](#oss-format-negotiation)
+lets Wine convert audio to the sample rate supported by the device.
+Only `wineoss.so`, `version.txt` and `changes.txt` differ from revision 66.
+
 Revision 66 backports [Wine's MIDI stream cleanup](https://github.com/wine-mirror/wine/commit/0e7224e8522e8dab5aab43c73b94778891c035c8).
 When the MIDI output cannot open, Wine must remove the stream from its ID
 lookup tree before freeing it. Otherwise F-22 Raptor can crash on a later
@@ -23,8 +56,6 @@ the crash on the second call in revision 65. Run it in a fresh prefix and
 check for `PASS-64-MIDI-OPENS` in both release variants.
 
 Only `winmm.dll.so`, `version.txt` and `changes.txt` differ from revision 65.
-On master, native catalogs, automation, Wine tests and web builds use the
-numbered archives at `/v2/66/`. The `release/26R2` branch uses `/v2/26R2/`.
 Validation records are in `tmp/filesystem-v66-release`.
 
 Revision 65 fixes a hang when skipping the System Shock 2 intro. Both
@@ -393,6 +424,14 @@ capture cannot start and its button-release wait can still hang. The
 under native Wine/Xvfb without forcing it from the runner. This patch is selected
 for future full and web builds; it is not included in published filesystem v46.
 
+In revision 72, [the MapNotify patch](patches/wine11_x11_map_focus.patch)
+replaces filesystem 71's mouse capture exception. Halo Trial activates its
+main window before X11 can focus it. When the window becomes viewable, Wine
+retries if that window still has Win32 focus and is in the foreground.
+The existing child control path and cursor capture checks stay in place.
+Run the [focus probe](probes/x11-initial-focus.md) both with and without
+`--before-map` when testing changes to activation.
+
 Wine 11 includes
 [`wine11_wined3d_msaa_upload.patch`](patches/wine11_wined3d_msaa_upload.patch).
 It supports CPU image uploads to multisampled OpenGL textures through a temporary
@@ -404,6 +443,12 @@ regression probe and validation results are in
 Filesystem 36 includes this fix; published v35 archives remain unchanged.
 The same release includes the shared DirectPlay startup fixes described in
 [`probes/dpnet-startup.md`](probes/dpnet-startup.md).
+
+New Wine 11.0 builds also apply
+[`wine11_dpnet_lan.patch`](patches/wine11_dpnet_lan.patch) after the startup
+fixes. This enables DirectPlay 8 peer sessions between patched Boxedwine
+instances on a trusted IPv4 LAN. See the
+[LAN probe](probes/dpnet-lan.md) for compatibility limits and test steps.
 
 New Wine 11.0 builds apply
 [`wine11_dsound_sse_resampler.patch`](patches/wine11_dsound_sse_resampler.patch)
@@ -420,6 +465,71 @@ the FIR filter as well as its implementation, so output is not bit-identical to
 Wine 11.0. Filesystem revision 25 rebuilds both Wine variants with this patch. When
 changing a Wine patch, rebuild Wine before assembling a filesystem;
 `--phase assemble` alone can reuse old Wine binaries.
+
+### DirectSound host mixing and DirectMusic volume
+
+New Wine 11.0 builds use
+[`wine11_dsound_host_mixer.patch`](patches/wine11_dsound_host_mixer.patch)
+after the SSE backport. Wine probes the Boxedwine engine once when loading
+DirectSound. Older engines use Wine's mixer. Existing Wine packages keep
+working with a new engine and need a rebuild to use acceleration.
+
+Wine retains buffer locks, playback state, positions and notifications. For
+each eligible voice, it passes a block to the
+[Boxedwine mixer](../../source/kernel/dsound_mixer.h) using a synchronous
+private i386 `prctl` option (`BWA1`). The mixer reads PCM and Wine's FIR
+coefficients from guest memory and writes a stereo float block. No pointers
+survive the call. Native builds and WebAssembly use the same implementation.
+The final device stream still goes through the existing SDL or AudioWorklet
+backend.
+
+The fast path supports mono and stereo unsigned 8-bit PCM, signed 16-bit
+PCM and 32-bit float input with stereo output. Voices with effect filters,
+other formats, or blocks above 4096 output or 8192 input frames stay in
+Wine. A rejected request leaves the destination untouched.
+
+Pass `-env BOXEDWINE_DSOUND=mode` to Boxedwine before `/bin/wine`.
+
+| Mode | Behavior |
+| --- | --- |
+| `mix` (default) | Convert, resample, apply Wine's channel gains and accumulate on the host. |
+| `resample` | Convert and resample rate-changing voices on the host. Wine applies gains and mixes. |
+| `wine` | Run Wine's original software mixer. |
+| `verify` | Compute both results for eligible voices, play Wine's output and log `Host mismatch` for absolute differences of at least 0.000001. |
+| `silent` | Skip voice processing while advancing cursors and notifications for timing comparisons. |
+
+Use `-env BOXEDWINE_DSOUND_PROFILE=1` to report QPC ticks and output
+frames summed over 128 voice calls. The `host` count reports how many calls
+used acceleration or compared results. The mode numbers are 0 for Wine,
+1 for resampling, 2 for full mixing, 3 for verification and 4 for silent.
+These timings cover voice processing only. `-nosound` still runs the mixer.
+
+Build [the DirectSound probe](probes/dsound-host.c) with the command at the
+top of the file and put its executable in the guest root. Run the following
+with the matching locally assembled filesystem.
+
+```sh
+Boxedwine -root "$ROOT" -zip "$WINE_ZIP" -nosound \
+  -env BOXEDWINE_DSOUND=verify -env BOXEDWINE_DSOUND_PROFILE=1 \
+  /bin/wine /dsound-host.exe
+```
+
+Check for `DirectSound host probe passed`, nonzero host counts and no
+`Host mismatch` errors. Repeat with an older engine and expect zero host
+counts. The test covers looping, one-shot playback, volume, pan, changing
+frequency and both resampling directions.
+
+[`wine11_dmusic_path_volume.patch`](patches/wine11_dmusic_path_volume.patch)
+applies to the main and web builds after the ADPCM patch. DirectMusic
+retains the selected or default audio path through wave dispatch. Separate
+DirectSound duplicates share decoded samples while retaining independent
+volume and cursors per path. Volume changes apply immediately to playing
+and future waves. Timed fades and MIDI synthesis gain are outside this path.
+To check Rise of Nations, enable `WINEDEBUG=fixme-all,+dmime`, open the
+sound options and move the music slider while music is playing. In the
+`update_wave_volume` traces the same music buffer should change volume
+without changing the effects path. Repeat in `wine` mode to check the
+volume fix independently of the fast path.
 
 New Wine 11.0 builds also apply
 [`wine11_dsound_primary_owner.patch`](patches/wine11_dsound_primary_owner.patch)
@@ -1242,6 +1352,24 @@ oss/soundcard.h
 
 into `tmp_oss/` and sets `OSSLIBDIR` for Wine configure. If `--with-oss` is enabled and the header is missing, the script fails before rebuilding Wine.
 
+### OSS format negotiation
+
+The [Wine 11 OSS patch](patches/wine11_oss_stream_format.patch) preserves
+`S_FALSE` for a format query that finds a closest match. When opening a
+stream, Wine must return `AUDCLNT_E_UNSUPPORTED_FORMAT` in that case so
+WinMM can convert the samples to a supported format.
+
+Build the [waveOut probe](probes/oss-wave-format.c) with the command in its
+header and run it in the web player. With the default 11025 Hz limit, the
+22050 and 44100 Hz rows should report `query=32 direct=32 mapped=0`.
+With `audioFreq=22050`, the 22050 Hz row should report all zeros.
+Both runs should end with `OSS_WAVE_RESULT PASS`.
+
+For a playback check, launch Spherejongg without `audioFreq` in a fresh
+browser profile. The two 22050 Hz voices should play at normal speed on
+the 11025 Hz device. “Please wait” lasts about 0.61 seconds and “Welcome
+to Spherejongg” about 1.08 seconds.
+
 ## Output And Diagnostics
 
 The script writes `build.txt` into the output filesystem. It records:
@@ -1265,6 +1393,48 @@ tmp_oss/        staged OSS header tree
 ```
 
 These paths are cleaned at the start of each run as needed, but the Wine build tree remains after the run for inspection.
+
+## DirectMusic ADPCM playback
+
+Rise of Nations uses 22.05 kHz Microsoft ADPCM waves for its soundtrack,
+voices and effects. DirectSound rejects the compressed format with
+`E_NOTIMPL`. The [DirectMusic patch](patches/wine11_dmusic_adpcm.patch)
+uses Wine's existing ACM codec to decode each wave into a 16-bit PCM buffer
+at the original sample rate and channel count. Rebuild `dmime.dll.so`,
+`dmusic.dll.so` and `dswave.dll.so` together because they share
+`dlls/dmusic/wave.c`.
+
+Build the [ADPCM probe](probes/dmusic-adpcm.c) using its header command.
+It downloads silent mono and stereo blocks to a DirectMusic audio path.
+Check the track result directly because Wine's segment download can return
+success even when a track fails. Both cases should return zero. Revision 68
+returns `0x80004001` for both. For a game check, enable sound, open Solo Game
+and return to the main menu. Check the music and button sounds. With
+`WINEDEBUG=+dmusic`, successful conversions log `ADPCM decoded`.
+
+## DirectShow renderer windows
+
+Rise of Nations disconnects the video renderer and sends its menu movie to
+a sample grabber. Wine 11 still initializes the disconnected renderer when
+the graph starts. Showing its empty window takes focus from the game and
+causes the fullscreen Direct3D 8 device to lose access to the display.
+
+The [Quartz patch](patches/wine11_quartz_disconnected_autoshow.patch) checks
+the input connection before the classic renderer, VMR7 or VMR9 automatically
+shows its window. Rebuild `dlls/quartz/quartz.dll.so` for both filesystems.
+
+Build the [window visibility probe](probes/quartz-autoshow.c) with the
+command in its header and run it under Boxedwine. Each renderer should report
+zero failures. The unpatched build shows all three windows during Pause and
+leaves them visible during Run. For connected playback, run the
+[ASF graph probe](probes/movies-writer-stub/reader-graph-probe.c) with a
+short WMV containing audio and video. Check that the renderer appears and
+both passes report a completion event.
+
+For the game test, keep `art/iface_bg_movie.wmv` in place, set
+`FullScreen=1` and `BackVidAsSlideShow=0` in the test profile's `rise2.ini`,
+and start `rise.exe`. Verify the moving background, open Solo Game and
+return to the main menu. The initial profile prompt appears on first launch.
 
 ## DirectShow movie shutdown
 

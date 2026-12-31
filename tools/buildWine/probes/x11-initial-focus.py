@@ -17,7 +17,10 @@ def run_case(args, env, x, exe, iteration):
     # Ensure a real motion event arrives even on consecutive runs.
     x.move(950, 700)
     with path.open("w") as log:
-        process = subprocess.Popen([str(args.wine), str(exe)], env=env, stdout=log, stderr=log)
+        command = [str(args.wine), str(exe)]
+        if args.before_map:
+            command.append("--before-map")
+        process = subprocess.Popen(command, env=env, stdout=log, stderr=log)
         deadline = time.monotonic() + args.timeout
         motion_count, next_motion = 0, 0
         sample_time = None
@@ -49,7 +52,7 @@ def run_case(args, env, x, exe, iteration):
     text = path.read_text(errors="replace")
     passed = (process.returncode == 0 and "PROBE_DONE failures=0" in text and
               "WORKER_INITIAL_MESSAGE_TIME 0" in text and target is not None and focus == target)
-    result = {"case": iteration, "passed": passed, "focus": focus, "target": target,
+    result = {"case": iteration, "before_map": args.before_map, "passed": passed, "focus": focus, "target": target,
               "exit_code": process.returncode, "log": str(path)}
     print(json.dumps(result), flush=True)
     return result
@@ -63,6 +66,8 @@ def main():
     parser.add_argument("--cc", default="i686-w64-mingw32-gcc")
     parser.add_argument("--display", default=":196")
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--before-map", action="store_true",
+                        help="Focus the hidden top-level window before showing it without reactivation")
     parser.add_argument("--timeout", type=float, default=90)
     args = parser.parse_args()
     if args.repeat < 1:

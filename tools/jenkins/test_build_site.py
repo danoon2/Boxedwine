@@ -1,3 +1,4 @@
+import hashlib
 import json
 import io
 import re
@@ -529,6 +530,133 @@ class DemoWindowsVersionTests(unittest.TestCase):
 
 
 class PublishedAssetUrlTests(unittest.TestCase):
+    def test_halo_launch_and_gallery_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
+            create_zip(source / "halo.zip", {"halo.exe": b""})
+            for name in ("web-halflife-v56-r3.zip", "javasolitaire.zip", "mw3.zip",
+                         "mechcommander2-demo-overlay.zip"):
+                create_zip(source / name, {"game.exe": b""})
+            demos = build_site.discover_demos(source)
+            runners = [{"mode": mode, "label": label} for mode, label, _ in build_site.DEMO_RUNNER_SPECS]
+            cards = build_site.render_demo_cards(
+                demos, lambda demo, mode: build_site.build_demo_launch_url(mode, demo), runners)
+            self.assertEqual(re.findall(r"<h2>(.*?)</h2>", cards),
+                             ["Half-Life: Uplink", "Halo", "Java Solitaire",
+                              "MechCommander 2", "MechWarrior 3"])
+            halo, = [demo for demo in demos if demo["zip"] == "halo.zip"]
+            self.assertEqual(cards.count("app=halo.zip"), len(runners))
+            for mode, *_ in build_site.DEMO_RUNNER_SPECS:
+                for link in (build_site.demo_launch_url("branch", "1", mode, halo),
+                             build_site.build_demo_launch_url(mode, halo)):
+                    query = parse_qs(urlsplit(link).query)
+                    self.assertEqual([build_site.DEFAULT_DEMO_ROOT_ZIP], query["root"])
+                    self.assertEqual(["true"], query["auto"])
+                    self.assertEqual(["halo.zip"], query["app"])
+                    self.assertEqual(["halo.exe"], query["p"])
+                    self.assertEqual(["-novideo -vidmode 640,480,60"], query["args"])
+                    self.assertEqual(["640x480"], query["resolution"])
+                    self.assertEqual(["gl"], query["registry"])
+                    self.assertEqual(["nomono"], query["wine-override"])
+
+    def example_demo_queries(self, game, *, archive=None, launcher=None):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copyfile(Path(__file__).with_name("demos.example.json"), source / "demos.json")
+            archive = archive or f"web-{game}-v56-r2.zip"
+            launcher = launcher or f"web-{game}.bat"
+            create_zip(source / archive, {f"home/username/.wine/drive_c/{launcher}": b""})
+            demo, = build_site.discover_demos(source)
+            for mode, *_ in build_site.DEMO_RUNNER_SPECS:
+                links = (build_site.demo_launch_url("branch", "1", mode, demo),
+                         build_site.build_demo_launch_url(mode, demo))
+                for link in links:
+                    yield parse_qs(urlsplit(link).query)
+
+    def test_player_controller_prompt_requires_verified_support(self):
+        defaults = build_site.demo_manifest_entries(
+            json.loads(Path(__file__).with_name('demos.example.json').read_text(encoding='utf-8')))
+
+        def presentation(name, **entry):
+            fields = build_site.demo_display_fields(name, entry, defaults)
+            return build_site.demo_presentation(dict(title=name, **fields))
+
+        def supports(name, **entry):
+            return presentation(name, **entry)['supportsController']
+
+        self.assertTrue(supports('web-f16-v56-r2.zip'))
+        self.assertTrue(supports('web-descent3-v56-r3.zip'))
+        self.assertTrue(supports('halo.zip'))
+        setup = presentation('halo.zip')['controllerSetup']
+        self.assertIn('Settings → Gamepads', setup)
+        self.assertIn('Available Devices', setup)
+        self.assertIn('Settings → Controls Setup', setup)
+        racing = presentation('web-nfshp2-v56-r3.zip')
+        self.assertTrue(racing['supportsController'])
+        self.assertIn('Options → Controller Options', racing['controllerSetup'])
+        nitemare = presentation('web-nitemare-v56-r2.zip')
+        self.assertTrue(nitemare['supportsController'])
+        self.assertIn('Configure Game → Hardware', nitemare['controllerSetup'])
+        self.assertIn('Joystick', nitemare['controllerSetup'])
+        self.assertFalse(supports('web-f16-v56-r2.zip', supportsController=False))
+        self.assertFalse(supports('web-spherejongg-v56-r2.zip'))
+        self.assertFalse(supports('unknown.zip', type='Games'))
+        self.assertTrue(supports('other.zip', type='Games', supportsController=True))
+
+    def test_joystick_filter_marks_only_supported_games_on_both_indexes(self):
+        demos = [
+            dict(title=name, stem=name, zip=name + '.zip', program=name + '.exe',
+                 type=category, supportsController=supported)
+            for name, category, supported in [
+                ('flight', 'Games', True), ('puzzle', 'Games', False),
+                ('editor', 'Apps', True), ('benchmark', 'Benchmarks', True),
+            ]
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            build = site / 'demos' / 'build' / 'branch' / '1'
+            build.mkdir(parents=True)
+            build_site.render_demos_html(site, 'branch', 'branch', 1, demos, [])
+            build_site.render_build_demo_html(build, 'branch', 1, demos, [])
+            for folder in (site / 'demos', build):
+                page = (folder / 'index.html').read_text(encoding='utf-8')
+                self.assertIn('data-type="Joystick"', page)
+                cards = re.findall(r'<article class="demo-card" (.*?)</article>', page, re.S)
+                self.assertEqual(len(cards), 4)
+                eligible = [card for card in cards if 'data-controller' in card]
+                self.assertEqual(len(eligible), 1)
+                self.assertIn('data-category="Games"', eligible[0])
+                self.assertIn('<h2>flight</h2>', eligible[0])
+
+    def test_f16_web_demo_keeps_direct3d_available_for_glide(self):
+        for query in self.example_demo_queries("f16"):
+            self.assertEqual(["gl"], query["registry"])
+            self.assertNotIn("glide", " ".join(query.get("env", [])).lower())
+
+    def test_f16_web_demo_enables_audio_before_launch(self):
+        for query in self.example_demo_queries("f16"):
+            self.assertEqual(["cmd"], query["p"])
+            self.assertEqual(
+                [r'/c reg add "HKCU\Software\Wine\Drivers" /v Audio /t REG_SZ /d oss /f && c:\web-f16.bat'],
+                query["args"],
+            )
+            self.assertEqual(["22050"], query["audioFreq"])
+
+    def test_f22_web_demo_uses_22050_hz_for_radio_voices(self):
+        for query in self.example_demo_queries("f22"):
+            self.assertEqual(["22050"], query.get("audioFreq"))
+
+    def test_motorhead_web_demo_matches_directsound_primary_buffer_rate(self):
+        for query in self.example_demo_queries("motorhead"):
+            self.assertEqual(["22050"], query.get("audioFreq"))
+
+    def test_tropico_desktop_covers_the_tutorial_mouse_range(self):
+        for query in self.example_demo_queries("tropico", archive="tropico-demo-overlay.zip",
+                                               launcher="tropico-demo.bat"):
+            self.assertEqual(["c:/tropico-demo.bat"], query.get("p"))
+            self.assertEqual(["1024x768"], query.get("resolution"))
+
     def test_published_links_resolve_assets_in_all_modes_and_page_locations(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / 'state.json'
@@ -593,22 +721,49 @@ class DemoBuildIdentityTests(unittest.TestCase):
                 runtime.mkdir()
                 for name in build_site.webgl_build_identity.RUNTIME_FILES:
                     (runtime / name).write_text(mode + '-' + name)
+                (runtime / 'boxedwine.html').write_text(
+                    '<head></head><body>' + mode +
+                    '<script src=boxedwine-shell.js></script><script src=boxedwine.js async></script></body>')
                 runners.append({'mode': mode, 'label': mode, 'source': runtime})
             root_id = build_site.webgl_build_identity.root_identity(root)
             reports = {root.name: {'archive': root_id['archive'],
                        'dlls': {'wined3d.dll': root_id['webgl_wined3d']}}}
             identities = build_site.demo_build_identities(source, runners, reports, commit='a' * 40)
             demos = build_site.discover_demos(source)
+            demos[0]['filesystemVersion'] = '53'
             build_site.update_demos(base / 'site', 'branch', 'branch', '1', source,
                                    runners, 5, demos=demos, build_identities=identities)
             self.assertNotIn('buildIdentities', demos[0], 'Do not mutate the caller\'s input manifest')
             output = base / 'site/demos/build/branch/1'
             stored = json.loads((output / 'graphics-builds.json').read_text())['builds']
             self.assertEqual(identities, stored)
-            page = (output / 'index.html').read_text()
-            latest = (base / 'site/demos/index.html').read_text()
+            page = (output / 'index.html').read_text(encoding='utf-8')
+            latest = (base / 'site/demos/index.html').read_text(encoding='utf-8')
+            for html in (page, latest):
+                self.assertIn('id="demo-search"', html)
+                self.assertIn('FS 53', html)
+                self.assertNotIn('@@', html)
+                self.assertEqual(4, html.count('<a data-mode="'))
+            self.assertTrue((base / 'site/demos/fonts/DMSans400.woff2').is_file())
+            script = (output / 'demo-player.js').read_text(encoding='utf-8')
+            self.assertIn(root_id['archive']['sha256'], script)
+            self.assertIn(demos[0]['archive']['revision'], script)
+            self.assertTrue((output / 'demo-player.css').is_file())
+            self.assertTrue((output / 'demo-bridge.js').is_file())
             for runner in runners:
                 mode = runner['mode']
+                player = (output / mode / 'boxedwine.html').read_text(encoding='utf-8')
+                self.assertIn('../demo-player.js', player)
+                self.assertIn('id="demo-progress"', player)
+                self.assertIn('id="system-progress"', player)
+                self.assertNotIn('@@', player)
+                frame = next((output / mode).glob('runner-*.html'))
+                digest = hashlib.sha256(frame.read_bytes()).hexdigest()
+                self.assertIn(f'data-runtime="runner-{digest}.html"', player)
+                content = frame.read_text(encoding='utf-8')
+                self.assertLess(content.index('boxedwine-shell.js'), content.index('../demo-bridge.js'))
+                self.assertLess(content.index('../demo-bridge.js'), content.index('boxedwine.js async'))
+                self.assertNotIn('demo-bridge.js', (runner['source'] / 'boxedwine.html').read_text())
                 value = stored[mode][root.name]
                 self.assertIn('buildid=' + value['id'], page)
                 self.assertIn('buildid=' + value['id'], latest)

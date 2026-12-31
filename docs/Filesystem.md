@@ -25,6 +25,24 @@ See [filesystem downloads](How-To-Build-Boxedwine.md#filesystem-downloads),
 [wine_builds.json](../tools/buildWine/wine_builds.json) and the
 [Wine filesystem builder](../tools/buildWine/README.md).
 
+## Update an installed app’s filesystem
+
+In the Windows, macOS and Linux launchers, close the app and open **App Settings
+→ Advanced → Windows support**. Choose **Update to filesystem** and click
+**Save**. The launcher offers the newest higher revision for the same Wine
+version in its bundled catalog. The package is verified before switching.
+The library default and other apps stay unchanged.
+
+To undo the switch, choose **Roll back to filesystem** in the same place and
+click **Save**. The launcher keeps one previous ZIP locally, including while
+the app is in Removed Apps. A later update replaces that rollback point.
+Rollback works offline. Both actions reuse the app’s writable root, so changes
+to saves or registry files made while playing persist. For a snapshot of those
+files, back up the app before updating. A backup includes only the active ZIP.
+
+A library with rollback references uses format 15. Open it with a launcher
+that supports this format.
+
 ## ZIP and writable root
 
 A typical standalone launch combines a filesystem ZIP with a writable root:

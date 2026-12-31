@@ -3,7 +3,7 @@
 #include <Windows.h>
 #include <wincrypt.h>
 #include <shobjidl.h>
-#include <SDL_syswm.h>
+#include "../sdl/sdlNativeWindow.h"
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -93,9 +93,8 @@ void windowsAppInitialize() {
 void windowsAppSetWindowIcon(SDL_Window* window) {
     auto& app = identity();
     if (!window || !app.largeIcon) return;
-    SDL_SysWMinfo info = {};
-    SDL_VERSION(&info.version);
-    if (!SDL_GetWindowWMInfo(window, &info)) return;
-    SendMessageW(info.info.win.window, WM_SETICON, ICON_BIG, (LPARAM)app.largeIcon);
-    SendMessageW(info.info.win.window, WM_SETICON, ICON_SMALL, (LPARAM)(app.smallIcon ? app.smallIcon : app.largeIcon));
+    NativeWindow info = {};
+    if (!nativeWindow(window, &info)) return;
+    SendMessageW(info.window, WM_SETICON, ICON_BIG, (LPARAM)app.largeIcon);
+    SendMessageW(info.window, WM_SETICON, ICON_SMALL, (LPARAM)(app.smallIcon ? app.smallIcon : app.largeIcon));
 }

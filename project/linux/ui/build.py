@@ -66,7 +66,7 @@ def main():
     portable_desktop = output / 'org.boxedwine.Boxedwine.desktop'
     shutil.copy2(HERE / 'org.boxedwine.Boxedwine.portable.desktop', portable_desktop)
     portable_desktop.chmod(0o755)
-    shutil.copy2(HERE / 'README.md', output)
+    shutil.copy2(HERE / 'README.portable.md', output / 'README.md')
     print('Staged ' + str(output / 'boxedwine-ui'))
     if options.prefix:
         prefix = options.prefix.expanduser().absolute()

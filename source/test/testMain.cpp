@@ -94,12 +94,14 @@ void testX11WindowAttributes();
 void testX11QueryTree();
 void testX11ConfigureStacking();
 void testX11PointerGrabOwnership();
+void testX11CursorLifetime();
 void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
 void testX11RelativeMouseCoordinates();
 void testX11RaisedTransientWindow();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
+void testSDLGlWindowCreationFailure();
 void testSDLGlConcurrentInitialization();
 void testSDLGlThreadExitReleasesBinding();
 #endif
@@ -161,10 +163,40 @@ void testFinalMappedRetirementSerializesNewRetain();
 void testMmapRejectsFileOffsetOverflowBeforeReplacement();
 void testMlockValidatesMappedAccessibleRange();
 void testEventWriteAcceptsReadOnlySource();
+void testJoystickReportReads();
 void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
+void testMmapHintPastGuestEnd();
+void testMmapFinalGuestPage();
+void testMmapFragmentedAddressSpace();
+void testMremapShrinkAtomic();
+void testShmCloneVm();
+void testMremapRangeValidation();
+void testMremapAreaBoundary();
+void testMremapAfterFutexWake();
+void testMremapNativeMemory();
+void testMremapNativePageCopy();
+void testShmatAllocationFailure();
+void testMremapShmShrink();
+void testMremapShmAttachment();
+void testShmdtPreservesReplacements();
+void testMremapPreservesCallback();
+void testShmatPreservesFileMapping();
+void testMmapFixedPreservesCallback();
+void testMremapBoxedwineAllocation();
+void testShmdtPreparationFailure();
+void testMremapHighAreaExhausted();
+void testMremapKeepsLinearMemory();
+void testLinearMemoryPoolAllocationFailure();
+void testMremapLinearMemoryAllocationFailure();
+void testMunmapPreservesCallback();
+void testShmdtReusedAddress();
+void testShmdtUnmappedOlderAttachment();
+void testShmdtFullyUnmapped();
+void testShmdtCloneSnapshot();
 void testInitialStackLinearAlignment();
 void testMmapStackEndAlignment();
+void testMmapAddressSelection();
 void testElfInterpreterHonorsProgramHeaderCount();
 void testMsyncRejectsUnmappedFileRange();
 void testMsyncFlushesRangeAcrossFixedFileOverlay();
@@ -348,7 +380,11 @@ const TestEntry TEST_ENTRIES[] = {
     // Exercise the first initialization before another X11 test initializes it.
     {testX11ConcurrentInitialization, "Test concurrent X11 initialization", TEST_ENTRY_SERIAL},
     {testDspAudioWriteMath, "Test DSP Audio Write Math"},
+    {testDSoundMixer, "Test DirectSound host mixer"},
     {testFastModeSelectionHelpers, "Test fast mode selection helpers"},
+#ifdef __EMSCRIPTEN__
+    {testBrowserPerformanceCounter, "Test browser performance counter precision", TEST_ENTRY_SERIAL},
+#endif
 #ifndef BOXEDWINE_MULTI_THREADED
     {testSingleThreadSchedulerTimeSlice, "Test single-thread scheduler timed turns", TEST_ENTRY_SERIAL},
     {testSingleThreadSchedulerTimers, "Test single-thread scheduler timer deadlines", TEST_ENTRY_SERIAL},
@@ -1258,8 +1294,10 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11QueryTree, "Test X11 query tree across clients and reparenting"},
     {testX11ConfigureStacking, "Test X11 sibling and conditional stacking"},
     {testX11PointerGrabOwnership, "Test X11 pointer grab ownership across clients"},
+    {testX11CursorLifetime, "Test X11 cursor lifetime after XFreeCursor"},
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
+    {testSDLGlWindowCreationFailure, "Test SDL GL temporary window creation failure", TEST_ENTRY_SERIAL},
     {testSDLGlConcurrentInitialization, "Test SDL GL concurrent initialization", TEST_ENTRY_SERIAL},
     {testSDLGlThreadExitReleasesBinding, "Test SDL GL thread exit releases binding", TEST_ENTRY_SERIAL},
 #endif
@@ -1312,14 +1350,45 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapRejectsFileOffsetOverflowBeforeReplacement, "Test mmap rejects file offset overflow before replacement", TEST_ENTRY_SERIAL},
     {testMlockValidatesMappedAccessibleRange, "Test mlock validates mapped accessible ranges", TEST_ENTRY_SERIAL},
     {testEventWriteAcceptsReadOnlySource, "Test eventfd write accepts read-only source", TEST_ENTRY_SERIAL},
+    {testJoystickReportReads, "Test winebus joystick snapshots, partial reads and disconnect", TEST_ENTRY_SERIAL},
     {testEventReadPreservesPrivateClone, "Test eventfd read preserves private clone", TEST_ENTRY_SERIAL},
     {testMemoryCompareAcceptsReadOnlyPages, "Test memory comparison accepts read-only pages", TEST_ENTRY_SERIAL},
+    {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},
+    {testMmapFinalGuestPage, "Test mmap and mremap through the final guest page", TEST_ENTRY_SERIAL},
+    {testMmapFragmentedAddressSpace, "Test mmap uses the last guest-aligned hole", TEST_ENTRY_SERIAL},
+    {testFpuCachedRounding, "Test cached x87 rounding independent of host SSE control", TEST_ENTRY_SERIAL},
+    {testShmCloneVm, "Test shared System V attachments across CLONE_VM", TEST_ENTRY_SERIAL},
+    {testMremapShrinkAtomic, "Test mremap shrink excludes concurrent replacement", TEST_ENTRY_SERIAL},
+    {testMremapRangeValidation, "Test mremap source and growth bounds", TEST_ENTRY_SERIAL},
+    {testMremapAreaBoundary, "Test mremap stays within its allocation area", TEST_ENTRY_SERIAL},
+    {testMremapAfterFutexWake, "Test mremap after futex wake", TEST_ENTRY_SERIAL},
+    {testMremapNativeMemory, "Test mremap preserves native buffer ownership", TEST_ENTRY_SERIAL},
+    {testMremapNativePageCopy, "Test mremap copies the full unguarded native page", TEST_ENTRY_SERIAL},
+    {testShmatAllocationFailure, "Test shmat rolls back attachment allocation failure", TEST_ENTRY_SERIAL},
+    {testMremapShmShrink, "Test System V shrink preserves aliases and reused tail pages", TEST_ENTRY_SERIAL},
+    {testMremapShmAttachment, "Test mremap preserves System V attachments", TEST_ENTRY_SERIAL},
+    {testShmdtPreservesReplacements, "Test shmdt preserves replacement mappings", TEST_ENTRY_SERIAL},
+    {testMremapPreservesCallback, "Test mremap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testShmatPreservesFileMapping, "Test shmat preserves dirty file mappings", TEST_ENTRY_SERIAL},
+    {testMmapFixedPreservesCallback, "Test fixed mmap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testMremapBoxedwineAllocation, "Test mremap keeps Boxedwine allocations in place", TEST_ENTRY_SERIAL},
+    {testShmdtPreparationFailure, "Test shmdt preserves every fragment on preparation failure", TEST_ENTRY_SERIAL},
+    {testMremapHighAreaExhausted, "Test mremap with high area exhausted", TEST_ENTRY_SERIAL},
+    {testMremapKeepsLinearMemory, "Test mremap keeps direct access to moved pages", TEST_ENTRY_SERIAL},
+    {testLinearMemoryPoolAllocationFailure, "Test grouped linear pool allocation rollback", TEST_ENTRY_SERIAL},
+    {testMremapLinearMemoryAllocationFailure, "Test mremap falls back after grouped backing allocation failure", TEST_ENTRY_SERIAL},
+    {testMunmapPreservesCallback, "Test munmap preserves the callback page", TEST_ENTRY_SERIAL},
+    {testShmdtReusedAddress, "Test shmdt detaches every attachment at a reused address", TEST_ENTRY_SERIAL},
+    {testShmdtUnmappedOlderAttachment, "Test shmdt after munmap removes the older attachment", TEST_ENTRY_SERIAL},
+    {testShmdtFullyUnmapped, "Test shmdt after munmap or MAP_FIXED removes the last shared page", TEST_ENTRY_SERIAL},
+    {testShmdtCloneSnapshot, "Test child shmdt after parent munmap during clone", TEST_ENTRY_SERIAL},
     {testInitialStackLinearAlignment, "Test initial stack linear alignment", TEST_ENTRY_SERIAL},
     {testArmLinearReadAddress, "Test ARM linear read address", TEST_ENTRY_SERIAL},
     {testArmScalarZeroLanes, "Test ARM scalar zero lanes", TEST_ENTRY_SERIAL},
     {testArmScalarZeroFaults, "Test ARM scalar zero fault recovery", TEST_ENTRY_SERIAL},
     {testCloneVmCompiledEntryHelpers, "Test CLONE_VM child enters compiled parent code", TEST_ENTRY_SERIAL},
     {testMmapStackEndAlignment, "Test mmap thread stack end alignment", TEST_ENTRY_SERIAL},
+    {testMmapAddressSelection, "Test mmap address hint and area fallback", TEST_ENTRY_SERIAL},
     {testElfInterpreterHonorsProgramHeaderCount, "Test ELF interpreter program header count", TEST_ENTRY_SERIAL},
     {testArmScalarZeroLanePropagation, "Test ARM scalar zero lane propagation", TEST_ENTRY_SERIAL},
     {testArmScalarZeroDirectOps, "Test ARM direct scalar zero-lane operations", TEST_ENTRY_SERIAL},

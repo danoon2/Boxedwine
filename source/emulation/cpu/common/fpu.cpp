@@ -118,19 +118,55 @@ static void prepareSoftFloatArithmetic(FPU* fpu) {
     }
 }
 
+// Round cached binary64 arithmetic to PC=24 without consulting the host's
+// SSE/FP control register. The guest can set it independently of the x87 CW.
 static double roundCachedArithmeticResult(FPU* fpu, double value) {
-    if ((fpu->cw & 0x0300) == 0) {
-        long2Double source;
-        float64_sf sourceBits;
-        FPU_Float result;
-
-        source.d = value;
-        sourceBits.v = source.l;
-        softfloat_roundingMode = fpu->getSoftRounding();
-        result.i = extF80_to_f32(f64_to_extF80(sourceBits)).v;
-        return result.f;
+    if ((fpu->cw & 0x0300) != 0) {
+        return value;
     }
-    return value;
+    long2Double bits;
+    bits.d = value;
+    const U64 magnitude = bits.l & 0x7fffffffffffffffULL;
+    if (!magnitude) {
+        return value; // preserve negative zero
+    }
+
+    // Within the normal binary32 range the exponent is unchanged, apart
+    // from a possible carry. Drop 52 - 23 fraction bits directly in binary64.
+    constexpr U64 minNormal = 0x3810000000000000ULL; // 2^-126
+    constexpr U64 maxFinite = 0x47efffffe0000000ULL; // (2 - 2^-23) * 2^127
+    if (magnitude >= minNormal && magnitude <= maxFinite) {
+#ifdef __wasm__
+        // Wasm f32.demote_f64 always rounds to nearest-even, independent of guest MXCSR.
+        if (fpu->round == ROUND_Nearest) {
+            return (double)(float)value;
+        }
+#endif
+        constexpr U64 unit = 1ULL << 29;
+        const U64 discarded = bits.l & (unit - 1);
+        if (!discarded) {
+            return value;
+        }
+        bits.l &= ~(unit - 1);
+        const bool negative = (bits.l >> 63) != 0;
+        if (fpu->round == ROUND_Nearest) {
+            if (discarded > unit / 2 || (discarded == unit / 2 && (bits.l & unit))) {
+                bits.l += unit;
+            }
+        } else if (fpu->round == (negative ? ROUND_Down : ROUND_Up)) {
+            bits.l += unit;
+        }
+        return bits.d;
+    }
+
+    // Let SoftFloat handle underflow, overflow and NaN payloads. Widen with
+    // SoftFloat too, so host denormals-are-zero cannot erase a subnormal.
+    float64_sf source;
+    source.v = bits.l;
+    softfloat_roundingMode = fpu->getSoftRounding();
+    float32_sf rounded = extF80_to_f32(f64_to_extF80(source));
+    bits.l = extF80_to_f64(f32_to_extF80(rounded)).v;
+    return bits.d;
 }
 
 #define FPU_GET_TOP(fpu) (((fpu)->sw & 0x3800) >> 11)

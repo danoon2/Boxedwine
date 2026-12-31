@@ -1,0 +1,43 @@
+Subject: [PATCH] quartz: Only auto-show a renderer with a connected input
+
+An application can disconnect the video renderer and leave it in the graph
+while routing samples through a grabber. Starting the graph still initializes
+the disconnected renderer. Its empty window can take focus from a fullscreen
+application, and IVideoWindow::put_Visible cannot hide it while disconnected.
+
+Keep the normal state changes and completion notifications for disconnected
+filters. Only suppress the automatic ShowWindow, checking the current peer
+on each stream initialization so reconnecting restores normal behaviour.
+
+diff --git a/dlls/quartz/vmr7.c b/dlls/quartz/vmr7.c
+--- a/dlls/quartz/vmr7.c
++++ b/dlls/quartz/vmr7.c
+@@ -420,6 +420,6 @@ static void vmr_init_stream(struct strmbase_renderer *iface)
+ {
+     struct vmr7 *filter = impl_from_IBaseFilter(&iface->filter.IBaseFilter_iface);
+
+-    if (filter->window.hwnd && filter->window.AutoShow)
++    if (iface->sink.pin.peer && filter->window.hwnd && filter->window.AutoShow)
+         ShowWindow(filter->window.hwnd, SW_SHOW);
+ }
+diff --git a/dlls/quartz/vmr9.c b/dlls/quartz/vmr9.c
+--- a/dlls/quartz/vmr9.c
++++ b/dlls/quartz/vmr9.c
+@@ -455,6 +455,6 @@ static void vmr_init_stream(struct strmbase_renderer *iface)
+ {
+     struct quartz_vmr *filter = impl_from_IBaseFilter(&iface->filter.IBaseFilter_iface);
+
+-    if (filter->window.hwnd && filter->window.AutoShow)
++    if (iface->sink.pin.peer && filter->window.hwnd && filter->window.AutoShow)
+         ShowWindow(filter->window.hwnd, SW_SHOW);
+ }
+diff --git a/dlls/quartz/videorenderer.c b/dlls/quartz/videorenderer.c
+--- a/dlls/quartz/videorenderer.c
++++ b/dlls/quartz/videorenderer.c
+@@ -76,5 +76,5 @@
+ static void VideoRenderer_AutoShowWindow(struct video_renderer *This)
+ {
+-    if (This->window.AutoShow)
++    if (This->renderer.sink.pin.peer && This->window.AutoShow)
+         ShowWindow(This->window.hwnd, SW_SHOW);
+ }

@@ -8,9 +8,9 @@ SITE_DIR="${LOCAL_BUILD_SITE_DIR:-$ROOT_DIR/project/linux/Deploy/LocalBuildSite}
 MIRROR_URL="${BUILD_SITE_MIRROR_URL:-https://boxedwine.org/builds/}"
 LOCAL_PUBLIC_URL="${BUILD_SITE_PUBLIC_URL:-}"
 TITLE="${BUILD_SITE_TITLE:-Boxedwine Local Builds}"
-EMSDK_DIR="${EMSDK_DIR:-/home/james/emsdk}"
+EMSDK_DIR="${EMSDK_DIR:-}"
 BUILDFILES_DIR="${BUILDFILES_DIR:-/var/www/buildfiles}"
-BOXEDWINE_ZIP_URL="${BOXEDWINE_ZIP_URL:-https://boxedwine.org/v2/66/TinyCore15Wine11.0-web.zip}"
+BOXEDWINE_ZIP_URL="${BOXEDWINE_ZIP_URL:-https://boxedwine.org/v2/76/TinyCore15Wine11.0-web.zip}"
 DEMO_ROOT_CONFIG="${BUILD_SITE_DEMO_ROOT_CONFIG:-$ROOT_DIR/tools/buildWine/webgl_filesystems.json}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
@@ -43,7 +43,7 @@ Options:
                         (default: $MIRROR_URL)
   --branch NAME         Branch name recorded in the generated site
   --build-number NUM    Build number recorded in the generated site
-  --emsdk DIR           Emscripten SDK directory (default: $EMSDK_DIR)
+  --emsdk DIR           Use an explicit SDK instead of the branch pin
   --buildfiles-dir DIR  Extra web build files copied like Jenkins
                         (default: $BUILDFILES_DIR)
   --demo-root-config FILE
@@ -305,6 +305,7 @@ copy_web_build() {
     run cp "$build_dir/boxedwine.html" "$destination_dir/"
     run cp "$EMSCRIPTEN_DIR/boxedwine.css" "$destination_dir/"
     run cp "$EMSCRIPTEN_DIR/boxedwine-shell.js" "$destination_dir/"
+    run cp "$EMSCRIPTEN_DIR/fsfs.js" "$destination_dir/"
     run cp "$build_dir/boxedwine.js" "$destination_dir/"
     run cp "$build_dir/boxedwine.wasm" "$destination_dir/"
 
@@ -322,13 +323,17 @@ build_emscripten() {
     fi
 
     require_command make
-    if [ ! -f "$EMSDK_DIR/emsdk_env.sh" ]; then
-        echo "Could not find $EMSDK_DIR/emsdk_env.sh" >&2
+    local sdk_env="$ROOT_DIR/tools/jenkins/emscripten-env.sh"
+    if [ -n "$EMSDK_DIR" ]; then
+        sdk_env="$EMSDK_DIR/emsdk_env.sh"
+    fi
+    if [ ! -f "$sdk_env" ]; then
+        echo "Could not find $sdk_env" >&2
         exit 1
     fi
 
     if [ "$DRY_RUN" = "1" ]; then
-        echo "+ source $EMSDK_DIR/emsdk_env.sh"
+        echo "+ source $sdk_env"
         echo "+ cd $EMSCRIPTEN_DIR"
         echo "+ rm -rf Deploy/Web"
         if [ "$CLEAN_BUILD" = "1" ]; then
@@ -350,7 +355,7 @@ build_emscripten() {
     fi
 
     # shellcheck source=/dev/null
-    source "$EMSDK_DIR/emsdk_env.sh"
+    source "$sdk_env"
     cd "$EMSCRIPTEN_DIR"
     rm -rf Deploy/Web
     if [ "$CLEAN_BUILD" = "1" ]; then

@@ -44,7 +44,9 @@ public sealed class LibraryRepository : IDisposable
     public void Save(LibraryDocument document)
     {
         Validate(document);
-        document.Version = document.Apps.Concat(document.RemovedApps.Select(a => a.App)).Any(a => a.DemoSettings?.InstallWindowsVersion != null) ? 14 : 13;
+        var all = document.Apps.Concat(document.RemovedApps.Select(a => a.App));
+        document.Version = all.Any(a => a.PreviousWinePackage != null) ? 15 :
+            all.Any(a => a.DemoSettings?.InstallWindowsVersion != null) ? 14 : 13;
         string path = Path.Combine(DirectoryPath, "library.json");
         if (File.Exists(path))
         {
@@ -65,7 +67,7 @@ public sealed class LibraryRepository : IDisposable
     }
     public void Validate(LibraryDocument document)
     {
-        if (document.Version is < 1 or > 14) throw new InvalidDataException($"Unsupported library format {document.Version}. Your library has not been changed.");
+        if (document.Version is < 1 or > 15) throw new InvalidDataException($"Unsupported library format {document.Version}. Your library has not been changed.");
         if (document.Apps == null || document.RemovedApps == null) throw new InvalidDataException("The library is incomplete.");
         var all = document.Apps.Concat(document.RemovedApps.Select(x => x.App)).ToList();
         if (all.Select(a => a.Id).Distinct().Count() != all.Count) throw new InvalidDataException("Duplicate app identities in the library.");
@@ -90,6 +92,12 @@ public sealed class LibraryRepository : IDisposable
             app.Installer?.StartsWith("Installer/", StringComparison.Ordinal) != true))
             throw new InvalidDataException("Invalid installer source folder.");
         if (app.WinePackage is { } wine) { ValidateReference(wine); if (wine.WineVersion != app.SavedWineVersion) throw new InvalidDataException("The saved Wine version does not match its package."); }
+        if (app.PreviousWinePackage is { } previous)
+        {
+            ValidateReference(previous);
+            if (app.WinePackage == null || !Packages.IsUpgrade(previous, app.WinePackage))
+                throw new InvalidDataException("Invalid previous Wine package.");
+        }
         if (!LaunchArguments.WindowsVersions.ContainsKey(app.PreferredWindows) || !new[] { "wineDefault", "glx", "egl" }.Contains(app.PreferredBackend) || !new[] { "wineDefault", "openGL", "gdi" }.Contains(app.PreferredRenderer)) throw new InvalidDataException("Unknown Wine configuration setting.");
         if (app.WindowsVersionPending == true && app.WindowsVersion == null || app.OpenGLBackendPending == true && app.OpenGLBackend == null || app.WineRendererPending == true && app.WineRenderer == null) throw new InvalidDataException("A pending Wine setting has no requested value.");
         if (app.ConfiguredWindowsVersion != null && !LaunchArguments.WindowsVersions.ContainsKey(app.ConfiguredWindowsVersion)) throw new InvalidDataException("Unknown configured Windows version.");
@@ -310,10 +318,48 @@ public sealed class LibraryRepository : IDisposable
         SafeFiles.DeleteTree(AppDirectory(removed.App), Path.Combine(DirectoryPath, "Applications"));
         document.RemovedApps.Remove(removed); Save(document);
     }
+    // Keep the old pin live until the new package and the rollback copy have both been verified.
+    public async Task<LibraryApp> ChangeWine(LibraryApp edited, CatalogWine? update, CancellationToken cancellation, IProgress<OperationProgress>? progress = null)
+    {
+        var current = edited.WinePackage ?? throw new InvalidOperationException("This app has no pinned Wine package.");
+        var result = DataFormat.Clone(edited);
+        if (update != null)
+        {
+            if (!Packages.IsUpgrade(current, update.Reference)) throw new InvalidDataException("Choose a newer filesystem for the same Wine version.");
+            await Packages.VerifyWineChecksum(PackagePath(current), current, cancellation, progress);
+            result.WinePackage = await Packages.Ensure(this, update, cancellation, progress);
+            result.PreviousWinePackage = current;
+        }
+        else
+        {
+            var previous = edited.PreviousWinePackage ?? throw new InvalidOperationException("There is no previous Wine package.");
+            if (await Packages.ValidateWine(PackagePath(previous), cancellation, progress) != previous)
+                throw new InvalidDataException("The previous Wine package has changed.");
+            result.WinePackage = previous;
+            result.PreviousWinePackage = null;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        SaveWineChange(edited, result);
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.Synchronized)]
+    private void SaveWineChange(LibraryApp edited, LibraryApp result)
+    {
+        var document = Load();
+        int index = document.Apps.FindIndex(a => a.Id == edited.Id);
+        if (index < 0 || document.Apps[index].WinePackage != edited.WinePackage ||
+            document.Apps[index].PreviousWinePackage != edited.PreviousWinePackage)
+            throw new InvalidOperationException("This app’s Windows support changed. Reopen App Settings.");
+        document.Apps[index] = result;
+        Save(document);
+    }
+
     public async Task<LibraryApp> Trial(LibraryApp original, string name, WineReference wine, CancellationToken cancellation, IProgress<OperationProgress>? progress)
     {
         var app = DataFormat.Clone(original); app.Id = Guid.NewGuid(); app.Name = name; app.CreatedAt = DataFormat.Now; app.LastOpened = null;
         app.WinePackage = wine; app.SavedWineVersion = wine.WineVersion;
+        app.PreviousWinePackage = null;
         app.WindowsVersion = original.PreferredWindows; app.WindowsVersionPending = true;
         app.OpenGLBackend = original.PreferredBackend; app.OpenGLBackendPending = true;
         app.WineRenderer = original.PreferredRenderer; app.WineRendererPending = true;
@@ -335,8 +381,10 @@ public sealed class LibraryRepository : IDisposable
         var document = Load();
         var pending = Pending();
         if (pending.Any(p => p.Problem != null)) throw new InvalidDataException("Inspect unreadable records in Unfinished Work before cleaning Wine packages.");
-        var referenced = document.Apps.Concat(document.RemovedApps.Select(a => a.App)).Select(a => a.WinePackage?.Sha256)
-            .Concat(pending.Select(p => p.App?.WinePackage?.Sha256)).Append(DefaultWine?.Sha256).Where(s => s != null).ToHashSet();
+        var referenced = document.Apps.Concat(document.RemovedApps.Select(a => a.App))
+            .Concat(pending.Select(p => p.App).OfType<LibraryApp>())
+            .SelectMany(app => new[] { app.WinePackage?.Sha256, app.PreviousWinePackage?.Sha256 })
+            .Append(DefaultWine?.Sha256).Where(s => s != null).ToHashSet();
         string directory = Path.Combine(DirectoryPath, "WinePackages");
         if (!Directory.Exists(directory)) return;
         SafeFiles.NoLinks(directory);

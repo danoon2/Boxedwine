@@ -42,6 +42,7 @@ extension LibraryRepository {
         app.lastOpened = nil
         app.savedWineVersion = package.info.wineVersion
         app.winePackage = nil
+        app.previousWinePackage = nil
         let destination = appDirectory(app)
         _ = try beginOperation(kind: .wineTrial, name: name, id: app.id)
         do {

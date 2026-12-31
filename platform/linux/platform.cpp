@@ -24,7 +24,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <sys/mman.h>
 #include "pixelformat.h"
 #include UNISTD
@@ -194,7 +194,7 @@ U32 Platform::getCpuCount() {
             count = 2;
         }
 #else
-        int count = SDL_GetCPUCount();
+        int count = SDL_GetNumLogicalCPUCores();
 #endif
         return count > 0 ? (U32)count : 1;
     }();

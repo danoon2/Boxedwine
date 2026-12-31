@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 The BoxedWine Team
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <functional>
 
 enum class SdlMouseCaptureState { Free, Captured, Released };

@@ -17,10 +17,13 @@
  */
 
 #include "boxedwine.h"
-#include <SDL.h>
+#include "sdlWindow.h"
+#include "sdlEvents.h"
 #include "../../source/x11/x11.h"
 #include "sdlcallback.h"
 #include "devinput.h"
+#include "devjoystick.h"
+#include "sdlJoystick.h"
 #include "knativeinputSDL.h"
 #include "knativesystem.h"
 #include "kdspaudio.h"
@@ -135,7 +138,12 @@ static void boxedwineInstallEmscriptenInputHandlers() {
         residualX = residualY = 0;
     }, false);
 
-    window.addEventListener('blur', releaseCapturedMouseButtons, false);
+    window.addEventListener('blur', function() {
+        releaseCapturedMouseButtons();
+#if !defined(BOXEDWINE_MULTI_THREADED)
+        releaseCapturedKeys();
+#endif
+    }, false);
 
     function activeCanvasRect() {
         var presentCanvas = document.getElementById('boxedwine-webgl-canvas-0');
@@ -220,8 +228,26 @@ static void boxedwineInstallEmscriptenInputHandlers() {
         };
     }
 
+    // Keep a physical key on the route that saw its first press. For example,
+    // pressing Ctrl to fire after starting a turn must not send the arrow's
+    // release to SDL, which never saw the press and will discard the release.
+    var capturedKeys = new Map();
+
+    function releaseCapturedKeys() {
+        capturedKeys.forEach(function(key) {
+            _boxedwineEmscriptenKey(key.scanCode, key.key, 0);
+        });
+        capturedKeys.clear();
+    }
+
     window.addEventListener('keydown', function(event) {
-        var key = boxedwineKey(event);
+        var key = capturedKeys.get(event.code);
+        if (!key && !event.repeat) {
+            key = boxedwineKey(event);
+            if (key) {
+                capturedKeys.set(event.code, key);
+            }
+        }
         if (!key) {
             return;
         }
@@ -231,14 +257,29 @@ static void boxedwineInstallEmscriptenInputHandlers() {
     }, true);
 
     window.addEventListener('keyup', function(event) {
-        var key = boxedwineKey(event);
+        var key = capturedKeys.get(event.code);
         if (!key) {
             return;
         }
+        capturedKeys.delete(event.code);
         _boxedwineEmscriptenKey(key.scanCode, key.key, 0);
         event.preventDefault();
         event.stopImmediatePropagation();
     }, true);
+#else
+    // SDL receives keyboard events on a worker, too late to cancel scrolling.
+    // Cancel only the focused canvas's default action and let SDL handle input.
+    canvas.addEventListener('keydown', function(event) {
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        switch (event.code) {
+            case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight':
+            case 'Space': case 'PageUp': case 'PageDown': case 'Home': case 'End':
+                event.preventDefault();
+                break;
+        }
+    });
 #endif
 
     window.addEventListener('mousemove', function(event) {
@@ -310,14 +351,11 @@ static void boxedwineInstallEmscriptenInputHandlers() {
 }
 #endif
 
-U32 sdlCustomEvent;
-static U32 sdlMouseConfinementEvent;
 static int getMouseButtonFromEvent(SDL_Event* e);
 
 KNativeInputSDL::KNativeInputSDL(U32 cx, U32 cy, int scaleX, int scaleY) {
-    if (!sdlCustomEvent) {
-        sdlCustomEvent = SDL_RegisterEvents(2);
-        sdlMouseConfinementEvent = sdlCustomEvent + 1;
+    if (!registerBoxedwineEvents()) {
+        kpanic_fmt("Failed to register SDL events: %s", SDL_GetError());
     }
     
     this->width = cx;
@@ -339,7 +377,7 @@ void KNativeInputSDL::runOnUiThread(std::function<void()> callback) {
 
 bool KNativeInputSDL::wantsMouseCapture() {
     XServer* server = XServer::getServer(true);
-    return mouseConfinementRequested || ownsRelativeMouseMode ||
+    return mouseConfinementRequested || relativeMouseWindowId ||
         (server && (server->wantsMouseConfinement() || server->wantsRelativeMouse()));
 }
 
@@ -374,10 +412,8 @@ void KNativeInputSDL::updateMouseConfinement(SDL_Window* window) {
     SDL_Window* target = wanted && !mouseCaptureReleased && window &&
         sdlStatusBarInputWindow(focused) == window ? focused : nullptr;
     if (previous && previous != target) {
-        SDL_SetWindowGrab(previous, SDL_FALSE);
-#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_SetWindowMouseGrab(previous, false);
         SDL_SetWindowMouseRect(previous, nullptr);
-#endif
     }
     confinedWindowId = target ? SDL_GetWindowID(target) : 0;
     mouseConfinementRect = {};
@@ -386,20 +422,18 @@ void KNativeInputSDL::updateMouseConfinement(SDL_Window* window) {
         // guest window so neither letterboxing nor the status strip is captured.
         SDL_Rect client = {};
         SDL_GetWindowSize(window, &client.w, &client.h);
-        SDL_IntersectRect(&bounds, &client, &mouseConfinementRect);
-#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_GetRectIntersection(&bounds, &client, &mouseConfinementRect);
         const SDL_Rect* rect = SDL_RectEmpty(&mouseConfinementRect) ? nullptr : &mouseConfinementRect;
         const SDL_Rect* current = SDL_GetWindowMouseRect(target);
-        if ((rect && (!current || !SDL_RectEquals(rect, current))) || (!rect && current)) {
+        if ((rect && (!current || !SDL_RectsEqual(rect, current))) || (!rect && current)) {
             SDL_SetWindowMouseRect(target, rect);
         }
-#endif
     }
-    if (target && SDL_GetWindowGrab(target) != SDL_TRUE) {
+    if (target && SDL_GetWindowMouseGrab(target) != true) {
         // Preserve absolute motion and the game's existing cursor warps.
-        SDL_SetWindowGrab(target, SDL_TRUE);
+        SDL_SetWindowMouseGrab(target, true);
     }
-    bool captured = target && SDL_GetWindowGrab(target) == SDL_TRUE;
+    bool captured = target && SDL_GetWindowMouseGrab(target) == true;
     sdlStatusBarSetMouseCapture(captured ? SdlMouseCaptureState::Captured :
         mouseCaptureReleased && !hostUiMouseReleased ? SdlMouseCaptureState::Released : SdlMouseCaptureState::Free);
     captureGuestWindowId = window && (captured || (mouseCaptureReleased && !hostUiMouseReleased)) ? SDL_GetWindowID(window) : 0;
@@ -408,20 +442,20 @@ void KNativeInputSDL::updateMouseConfinement(SDL_Window* window) {
 
 void KNativeInputSDL::constrainMouseToViewport(SDL_Event& event) {
     if (!confinedWindowId || mouseCaptureReleased || SDL_RectEmpty(&mouseConfinementRect)) return;
-    bool motion = event.type == SDL_MOUSEMOTION;
-    bool button = event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
+    bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
+    bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
     if ((!motion && !button) || (event.window.windowID != confinedWindowId &&
             event.window.windowID != captureGuestWindowId)) return;
-    int& x = motion ? event.motion.x : event.button.x;
-    int& y = motion ? event.motion.y : event.button.y;
-    int clippedX = std::clamp(x, mouseConfinementRect.x, mouseConfinementRect.x + mouseConfinementRect.w - 1);
-    int clippedY = std::clamp(y, mouseConfinementRect.y, mouseConfinementRect.y + mouseConfinementRect.h - 1);
+    float& x = motion ? event.motion.x : event.button.x;
+    float& y = motion ? event.motion.y : event.button.y;
+    float clippedX = std::clamp(x, (float)mouseConfinementRect.x, (float)(mouseConfinementRect.x + mouseConfinementRect.w - 1));
+    float clippedY = std::clamp(y, (float)mouseConfinementRect.y, (float)(mouseConfinementRect.y + mouseConfinementRect.h - 1));
     if (x != clippedX || y != clippedY) {
         // Also cover queued events from before a resize and SDL backends without
         // mouse rectangles. Clamp the physical pointer, not only guest coordinates,
         // so moving back from an edge has no accumulated travel through black bars.
         x = clippedX; y = clippedY;
-        if (SDL_Window* window = SDL_GetWindowFromID(confinedWindowId)) SDL_WarpMouseInWindow(window, x, y);
+        if (SDL_Window* window = SDL_GetWindowFromID(confinedWindowId)) warpSdlMouse(window, x, y);
     }
 }
 
@@ -429,7 +463,7 @@ void KNativeInputSDL::setCursor(SDL_Cursor* cursor) {
     guestCursor = cursor;
     guestCursorVisible = cursor != nullptr;
     SDL_SetCursor(mouseCaptureReleased ? SDL_GetDefaultCursor() : cursor);
-    SDL_ShowCursor(mouseCaptureReleased || guestCursorVisible ? SDL_ENABLE : SDL_DISABLE);
+    if (mouseCaptureReleased || guestCursorVisible) SDL_ShowCursor(); else SDL_HideCursor();
 }
 
 void KNativeInputSDL::setMouseCaptureReleased(bool released) {
@@ -441,15 +475,15 @@ void KNativeInputSDL::setMouseCaptureReleased(bool released) {
         int x, y;
         getMousePos(&x, &y, false);
         releasedMousePosition = ((U64)(U32)x << 32) | (U32)y;
-        focusClickthroughBeforeRelease = SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, SDL_FALSE);
+        focusClickthroughBeforeRelease = SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, false);
         // Receive the click that focuses the window, so one click can recapture.
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         // Balance button presses already delivered to the guest, then swallow
         // their eventual physical releases as well as the recapture click.
         for (U32 button = 1; button <= SDL_BUTTON_X2; ++button) {
-            if (pressedMouseButtons & SDL_BUTTON(button)) {
+            if (pressedMouseButtons & SDL_BUTTON_MASK(button)) {
                 SDL_Event event = {};
-                event.type = SDL_MOUSEBUTTONUP;
+                event.type = SDL_EVENT_MOUSE_BUTTON_UP;
                 event.button.button = button;
                 U32 guestButton = getMouseButtonFromEvent(&event);
                 BOXEDWINE_RECORDER_HANDLE_MOUSE_BUTTON_UP(guestButton, xToScreen(x), yToScreen(y));
@@ -459,26 +493,26 @@ void KNativeInputSDL::setMouseCaptureReleased(bool released) {
         swallowedMouseButtons.fetch_or(pressedMouseButtons);
         pressedMouseButtons = 0;
         mouseCaptureReleased = true;
-        if (ownsRelativeMouseMode) {
-            SDL_SetRelativeMouseMode(SDL_FALSE);
-            ownsRelativeMouseMode = false;
+        if (relativeMouseWindowId) {
+            if (SDL_Window* previous = SDL_GetWindowFromID(relativeMouseWindowId)) SDL_SetWindowRelativeMouseMode(previous, false);
+            relativeMouseWindowId = 0;
             if (XServer* server = XServer::getServer(true)) server->setRelativeMouseMode(false);
         }
         SDL_SetCursor(SDL_GetDefaultCursor());
-        SDL_ShowCursor(SDL_ENABLE);
+        SDL_ShowCursor();
     } else {
         const bool restorePosition = !hostUiMouseReleased;
         hostUiMouseReleased = false;
         mouseCaptureReleased = false;
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, focusClickthroughBeforeRelease ? "1" : "0");
         SDL_SetCursor(guestCursor);
-        SDL_ShowCursor(guestCursorVisible ? SDL_ENABLE : SDL_DISABLE);
+        if (guestCursorVisible) SDL_ShowCursor(); else SDL_HideCursor();
         // A released game returns to its virtual position. An ordinary desktop
         // app follows the pointer back from the host UI, without jumping it.
         if (restorePosition) {
             U64 position = releasedMousePosition;
             setMousePos((S32)(position >> 32), (S32)position);
-            SDL_FlushEvent(SDL_MOUSEMOTION);
+            SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
         }
     }
     updateRelativeMouseMode();
@@ -494,18 +528,18 @@ void KNativeInputSDL::releaseMouseForHostUi() {
 
 bool KNativeInputSDL::handleMouseCaptureEvent(SDL_Event* event) {
 #ifndef __EMSCRIPTEN__
-    bool guestPointerInput = event->type == SDL_MOUSEMOTION || event->type == SDL_MOUSEBUTTONDOWN ||
-        event->type == SDL_MOUSEBUTTONUP || event->type == SDL_MOUSEWHEEL;
+    bool guestPointerInput = event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+        event->type == SDL_EVENT_MOUSE_BUTTON_UP || event->type == SDL_EVENT_MOUSE_WHEEL;
     if (hostUiMouseReleased && guestPointerInput) {
         SDL_Window* window = SDL_GetWindowFromID(event->window.windowID);
         // Host UI events have already been consumed. A focused popup maps to
         // nullptr, so moving over the guest behind it must not resume input.
         if (window && window == sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) setMouseCaptureReleased(false);
     }
-    if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_g &&
-            (captureShortcutDown || ((event->key.keysym.mod & KMOD_CTRL) &&
-                (event->key.keysym.mod & KMOD_ALT) && !(event->key.keysym.mod & (KMOD_SHIFT | KMOD_GUI)))) &&
-            (confinedWindowId || ownsRelativeMouseMode || (mouseCaptureReleased && !hostUiMouseReleased) || captureShortcutDown)) {
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_G &&
+            (captureShortcutDown || ((event->key.mod & SDL_KMOD_CTRL) &&
+                (event->key.mod & SDL_KMOD_ALT) && !(event->key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_GUI)))) &&
+            (confinedWindowId || relativeMouseWindowId || (mouseCaptureReleased && !hostUiMouseReleased) || captureShortcutDown)) {
         if (!event->key.repeat && !captureShortcutDown) {
             captureShortcutDown = true;
 #ifdef __APPLE__
@@ -518,14 +552,14 @@ bool KNativeInputSDL::handleMouseCaptureEvent(SDL_Event* event) {
         }
         return true;
     }
-    if (event->type == SDL_KEYUP && event->key.keysym.sym == SDLK_g && captureShortcutDown) {
+    if (event->type == SDL_EVENT_KEY_UP && event->key.key == SDLK_G && captureShortcutDown) {
         captureShortcutDown = false;
         return true;
     }
-    if (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP) {
-        U32 mask = SDL_BUTTON(event->button.button);
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        U32 mask = SDL_BUTTON_MASK(event->button.button);
         if (mouseCaptureReleased) {
-            if (event->type == SDL_MOUSEBUTTONDOWN) {
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 swallowedMouseButtons.fetch_or(mask);
                 SDL_Window* window = SDL_GetWindowFromID(event->button.windowID);
                 if (window && window == sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) setMouseCaptureReleased(false);
@@ -535,13 +569,13 @@ bool KNativeInputSDL::handleMouseCaptureEvent(SDL_Event* event) {
             return true;
         }
         if (swallowedMouseButtons & mask) {
-            if (event->type == SDL_MOUSEBUTTONUP) swallowedMouseButtons.fetch_and(~mask);
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_UP) swallowedMouseButtons.fetch_and(~mask);
             return true;
         }
-        if (event->type == SDL_MOUSEBUTTONDOWN) pressedMouseButtons |= mask;
+        if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) pressedMouseButtons |= mask;
         else pressedMouseButtons &= ~mask;
     }
-    if (mouseCaptureReleased && (event->type == SDL_MOUSEMOTION || event->type == SDL_MOUSEWHEEL)) return true;
+    if (mouseCaptureReleased && (event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_WHEEL)) return true;
 #endif
     return false;
 }
@@ -554,8 +588,8 @@ void KNativeInputSDL::setMouseConfinement(bool confined) {
     } else {
         // Do not wait for SDL while the guest may hold X server locks.
         SDL_Event event = {};
-        event.type = sdlMouseConfinementEvent;
-        if (SDL_PushEvent(&event) < 0) {
+        event.type = mouseConfinementEvent();
+        if (!SDL_PushEvent(&event)) {
             klog_fmt("Failed to queue mouse confinement: %s", SDL_GetError());
         }
     }
@@ -608,9 +642,12 @@ bool KNativeInputSDL::mouseWheel(int amount, int x, int y) {
 
     XServer* server = XServer::getServer(true);
     if (server) {
-        U32 btn = amount > 0 ? 4 : 5;
-        server->mouseButton(btn, x, y, true, &host);
-        server->mouseButton(btn, x, y, false, &host);
+        const U32 btn = amount > 0 ? 4 : 5;
+        while (amount != 0) {
+            server->mouseButton(btn, x, y, true, &host);
+            server->mouseButton(btn, x, y, false, &host);
+            amount += amount > 0 ? -1 : 1;
+        }
         return true;
     }
     return false;
@@ -672,7 +709,7 @@ void KNativeInputSDL::getEmscriptenMousePosition(int* x, int* y) {
         *x = (S32)(position >> 32);
         *y = (S32)(U32)position;
     } else {
-        SDL_GetMouseState(x, y);
+        sdlMouseState(x, y);
     }
 }
 #endif
@@ -704,7 +741,7 @@ bool KNativeInputSDL::getMousePos(int* x, int* y, bool allowWarp) {
     // Use the same virtual cursor for browser motion, clicks and guest warps.
     getEmscriptenMousePosition(x, y);
 #else
-    SDL_GetMouseState(x, y);
+    sdlMouseState(x, y);
 #endif
 
     const CapturedMouse::HostPosition host = {*x, *y};
@@ -754,7 +791,7 @@ void KNativeInputSDL::setMousePos(int x, int y) {
         if (XServer* server = XServer::getServer(true)) server->warpCapturedMouse(guestX, guestY, &host);
         // Relative input has a guest cursor independent of SDL's absolute
         // position. A guest recenter must not move the physical host pointer.
-        if (ownsRelativeMouseMode) return;
+        if (relativeMouseWindowId) return;
         KNativeSystem::warpMouse(x, y);
     });
 }
@@ -817,9 +854,6 @@ bool KNativeInputSDL::checkMousePos(int& x, int& y, bool allowWarp) {
     return allowWarp || !warp;
 }
 
-#ifndef KMOD_SCROLL
-#define KMOD_SCROLL KMOD_RESERVED
-#endif
 
 U32 KNativeInputSDL::getInputModifiers() {
 #ifdef BOXEDWINE_RECORDER
@@ -831,7 +865,7 @@ U32 KNativeInputSDL::getInputModifiers() {
     U32 result = emscriptenMouseButtons.load();
 #else
     int x, y;
-    unsigned int result = SDL_GetMouseState(&x, &y);
+    unsigned int result = sdlMouseState(&x, &y);
 #endif
     result = mouseCaptureReleased ? 0 : result & ~swallowedMouseButtons.load();
     U32 modifiers = 0;
@@ -851,22 +885,22 @@ U32 KNativeInputSDL::getInputModifiers() {
         modifiers |= NATIVE_BUTTON_5_MASK;
     }
     SDL_Keymod mods = SDL_GetModState();
-    if (mods & KMOD_SHIFT) {
+    if (mods & SDL_KMOD_SHIFT) {
         modifiers |= NATIVE_SHIFT_MASK;
     }
-    if (mods & KMOD_CAPS) {
+    if (mods & SDL_KMOD_CAPS) {
         modifiers |= NATIVE_CAPS_MASK;
     }
-    if (mods & KMOD_CTRL) {
+    if (mods & SDL_KMOD_CTRL) {
         modifiers |= NATIVE_CONTROL_MASK;
     }
-    if (mods & KMOD_ALT) {
+    if (mods & SDL_KMOD_ALT) {
         modifiers |= NATIVE_ALT_MASK;
     }
-    if (mods & KMOD_NUM) {
+    if (mods & SDL_KMOD_NUM) {
         modifiers |= NATIVE_NUM_MASK;
     }
-    if (mods & KMOD_SCROLL) {
+    if (mods & SDL_KMOD_SCROLL) {
         modifiers |= NATIVE_SCROLL_MASK;
     }
     return modifiers;
@@ -892,7 +926,7 @@ void KNativeInputSDL::updateRelativeMouseMode() {
                 !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ||
                 window != sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) {
             fullscreenCaptureWindowId = 0;
-        } else if (SDL_TICKS_PASSED(SDL_GetTicks(), fullscreenCaptureAt)) {
+        } else if (SDL_GetTicks() >= fullscreenCaptureAt) {
             updateMouseConfinement(window);
             setMouseCaptureReleased(false);
             return;
@@ -902,22 +936,31 @@ void KNativeInputSDL::updateRelativeMouseMode() {
 #ifndef __EMSCRIPTEN__
     // Browser pointer lock is controlled by a user gesture, not X11 grabs.
     XServer* server = XServer::getServer(true);
-    bool wanted = !mouseCaptureReleased && server && server->wantsRelativeMouse() && sdlStatusBarInputWindow(SDL_GetKeyboardFocus());
+    // An embedded guest receives the events, but SDL activates relative mode
+    // only on the window with keyboard focus (the outer host on Windows).
+    SDL_Window* target = SDL_GetKeyboardFocus();
+    bool wanted = !mouseCaptureReleased && server && server->wantsRelativeMouse() && sdlStatusBarInputWindow(target);
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) wanted = false;
 #endif
-    if (wanted && !ownsRelativeMouseMode) {
+    if (wanted && relativeMouseWindowId && relativeMouseWindowId != SDL_GetWindowID(target)) {
+        if (SDL_Window* previous = SDL_GetWindowFromID(relativeMouseWindowId)) SDL_SetWindowRelativeMouseMode(previous, false);
+        relativeMouseWindowId = 0;
+        server->setRelativeMouseMode(false);
+    }
+    if (wanted && !relativeMouseWindowId) {
         int x, y;
         getMousePos(&x, &y, false);
-        if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0) {
+        if (SDL_SetWindowRelativeMouseMode(target, true)) {
             server->setRelativeMouseMode(true, x, y);
-            ownsRelativeMouseMode = true;
+            relativeMouseWindowId = SDL_GetWindowID(target);
+            relativeRemainder = {};
         }
-    } else if (!wanted && ownsRelativeMouseMode) {
+    } else if (!wanted && relativeMouseWindowId) {
         int x = 0, y = 0;
         bool restorePosition = server && server->getRelativeMousePosition(x, y);
-        SDL_SetRelativeMouseMode(SDL_FALSE);
-        ownsRelativeMouseMode = false;
+        if (SDL_Window* previous = SDL_GetWindowFromID(relativeMouseWindowId)) SDL_SetWindowRelativeMouseMode(previous, false);
+        relativeMouseWindowId = 0;
         if (server) server->setRelativeMouseMode(false);
         if (restorePosition && sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) setMousePos(x, y);
     }
@@ -940,7 +983,7 @@ static int waitForSdlEvent(SDL_Event* event, int timeout) {
         // serialized. BadWindow then exits from the posting guest thread.
         // Use SDL's polling fallback, which never arms that native wake-up.
         // Sleep between polls so idle waits do not spin.
-        const Uint32 start = SDL_GetTicks();
+        const Uint64 start = SDL_GetTicks();
         for (;;) {
             if (SDL_PollEvent(event)) return 1;
             if (timeout >= 0 && SDL_GetTicks() - start >= (Uint32)timeout) return 0;
@@ -1014,12 +1057,6 @@ bool KNativeInputSDL::processEvents() {
     return true;
 }
 
-#ifndef SDLK_NUMLOCK
-#define SDLK_NUMLOCK SDL_SCANCODE_NUMLOCKCLEAR
-#endif
-#ifndef SDLK_SCROLLOCK
-#define SDLK_SCROLLOCK SDLK_SCROLLLOCK
-#endif
 
 static U32 translate(U32 key) {
     switch (key) {
@@ -1053,25 +1090,25 @@ static U32 translate(U32 key) {
         return K_KEY_BACKSPACE;
     case SDLK_TAB:
         return K_KEY_TAB;
-    case SDLK_q:
+    case SDLK_Q:
         return K_KEY_Q;
-    case SDLK_w:
+    case SDLK_W:
         return K_KEY_W;
-    case SDLK_e:
+    case SDLK_E:
         return K_KEY_E;
-    case SDLK_r:
+    case SDLK_R:
         return K_KEY_R;
-    case SDLK_t:
+    case SDLK_T:
         return K_KEY_T;
-    case SDLK_y:
+    case SDLK_Y:
         return K_KEY_Y;
-    case SDLK_u:
+    case SDLK_U:
         return K_KEY_U;
-    case SDLK_i:
+    case SDLK_I:
         return K_KEY_I;
-    case SDLK_o:
+    case SDLK_O:
         return K_KEY_O;
-    case SDLK_p:
+    case SDLK_P:
         return K_KEY_P;
     case SDLK_LEFTBRACKET:
         return K_KEY_LEFTBRACE;
@@ -1083,29 +1120,29 @@ static U32 translate(U32 key) {
         return K_KEY_LEFTCTRL;
     case SDLK_RCTRL:
         return K_KEY_RIGHTCTRL;
-    case SDLK_a:
+    case SDLK_A:
         return K_KEY_A;
-    case SDLK_s:
+    case SDLK_S:
         return K_KEY_S;
-    case SDLK_d:
+    case SDLK_D:
         return K_KEY_D;
-    case SDLK_f:
+    case SDLK_F:
         return K_KEY_F;
-    case SDLK_g:
+    case SDLK_G:
         return K_KEY_G;
-    case SDLK_h:
+    case SDLK_H:
         return K_KEY_H;
-    case SDLK_j:
+    case SDLK_J:
         return K_KEY_J;
-    case SDLK_k:
+    case SDLK_K:
         return K_KEY_K;
-    case SDLK_l:
+    case SDLK_L:
         return K_KEY_L;
     case SDLK_SEMICOLON:
         return K_KEY_SEMICOLON;
-    case SDLK_QUOTE:
+    case SDLK_APOSTROPHE:
         return K_KEY_APOSTROPHE;
-    case SDLK_BACKQUOTE:
+    case SDLK_GRAVE:
         return K_KEY_GRAVE;
     case SDLK_LSHIFT:
         return K_KEY_LEFTSHIFT;
@@ -1113,19 +1150,19 @@ static U32 translate(U32 key) {
         return K_KEY_RIGHTSHIFT;
     case SDLK_BACKSLASH:
         return K_KEY_BACKSLASH;
-    case SDLK_z:
+    case SDLK_Z:
         return K_KEY_Z;
-    case SDLK_x:
+    case SDLK_X:
         return K_KEY_X;
-    case SDLK_c:
+    case SDLK_C:
         return K_KEY_C;
-    case SDLK_v:
+    case SDLK_V:
         return K_KEY_V;
-    case SDLK_b:
+    case SDLK_B:
         return K_KEY_B;
-    case SDLK_n:
+    case SDLK_N:
         return K_KEY_N;
-    case SDLK_m:
+    case SDLK_M:
         return K_KEY_M;
     case SDLK_COMMA:
         return K_KEY_COMMA;
@@ -1161,9 +1198,9 @@ static U32 translate(U32 key) {
         return K_KEY_F9;
     case SDLK_F10:
         return K_KEY_F10;
-    case SDLK_NUMLOCK:
+    case SDLK_NUMLOCKCLEAR:
         return K_KEY_NUMLOCK;
-    case SDLK_SCROLLOCK:
+    case SDLK_SCROLLLOCK:
         return K_KEY_SCROLLLOCK;
     case SDLK_F11:
         return K_KEY_F11;
@@ -1220,20 +1257,20 @@ void KNativeInputSDL::processCustomEvents(std::function<bool(bool isKeyDown, int
     }
 #endif
     while (waitForSdlEvent(&e, -1)) {
-        if (e.type == SDL_KEYUP) {
-            if (!onKey(false, e.key.keysym.sym, e.key.keysym.sym == SDLK_F11)) {
+        if (e.type == SDL_EVENT_KEY_UP) {
+            if (!onKey(false, e.key.key, e.key.key == SDLK_F11)) {
                 return;
             }
-        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
-            if (!onMouseButton(true, getMouseButtonFromEvent(&e), e.motion.x, e.motion.y)) {
+        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (!onMouseButton(true, getMouseButtonFromEvent(&e), (int)e.button.x, (int)e.button.y)) {
                 return;
             }
-        } else if (e.type == SDL_MOUSEBUTTONUP) {
-            if (!onMouseButton(false, getMouseButtonFromEvent(&e), e.motion.x, e.motion.y)) {
+        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            if (!onMouseButton(false, getMouseButtonFromEvent(&e), (int)e.button.x, (int)e.button.y)) {
                 return;
             }
-        } else if (e.type == SDL_MOUSEMOTION) {
-            if (!onMouseMove(e.motion.x, e.motion.y)) {
+        } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
+            if (!onMouseMove((int)e.motion.x, (int)e.motion.y)) {
                 return;
             }
         }
@@ -1253,20 +1290,218 @@ static bool cdromHotkeyDown;
 static bool cdromMenuHotkeyDown;
 
 [[maybe_unused]] static bool isCDRomHotkey(SDL_Event* e) {
-    return e->key.keysym.sym == SDLK_F12 && (e->key.keysym.mod & KMOD_CTRL) && (e->key.keysym.mod & KMOD_SHIFT);
+    return e->key.key == SDLK_F12 && (e->key.mod & SDL_KMOD_CTRL) && (e->key.mod & SDL_KMOD_SHIFT);
+}
+
+namespace SdlJoystick {
+struct Controller {
+    SDL_Joystick* joystick = nullptr;
+    SDL_Gamepad* pad = nullptr;
+    JoystickReport state = {};
+
+    void button(int index, bool down) {
+        if (pad) {
+            // Wine HID gamepad order. D-pad has both button and POV usages.
+            static constexpr U8 mapping[] = {0, 1, 2, 3, 6, 16, 7, 8, 9, 4, 5, 10, 12, 13, 11};
+            if (index >= (int)SDL_arraysize(mapping)) return;
+            index = mapping[index];
+        }
+        if (index >= state.buttonCount) return;
+        if (down) state.buttons |= 1u << index;
+        else state.buttons &= ~(1u << index);
+        if (pad) state.hats[0] = (state.buttons >> 10) & 15;
+    }
+
+    void close() {
+        if (!joystick) return;
+        if (pad) SDL_CloseGamepad(pad);
+        else SDL_CloseJoystick(joystick);
+        state.instance = 0;
+        publishJoystick(state);
+        *this = {};
+    }
+};
+
+static Controller controllers[joystickSlots];
+static bool initialized;
+
+static Controller* find(SDL_JoystickID id) {
+    for (auto& c : controllers) {
+        if (c.state.instance == id) return &c;
+    }
+    return nullptr;
+}
+
+#ifdef BOXEDWINE_RECORDER
+// Exercise the normal SDL event path in a headless Wine probe.
+static SDL_JoystickID testDevice;
+static void SDLCALL updateTestDevice(void*) {
+    SDL_Joystick* joy = SDL_GetJoystickFromID(testDevice);
+    if (!joy) return;
+    bool down = (SDL_GetTicks() / 500) % 2 != 0;
+    SDL_SetJoystickVirtualAxis(joy, 0, down ? 24576 : -24576);
+    SDL_SetJoystickVirtualButton(joy, 0, down);
+    if (SDL_GetJoystickType(joy) == SDL_JOYSTICK_TYPE_GAMEPAD) {
+        SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, down);
+        SDL_SetJoystickVirtualAxis(joy, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, down ? 32767 : -32768);
+    } else {
+        SDL_SetJoystickVirtualHat(joy, 0, down ? SDL_HAT_RIGHT : SDL_HAT_CENTERED);
+    }
+}
+#endif
+
+static void add(SDL_JoystickID id) {
+    if (!id || find(id)) return;
+#ifdef BOXEDWINE_RECORDER
+    if (testDevice && testDevice != id) return;
+#endif
+    Controller* c = find(0);
+    if (!c) return;
+#ifdef __EMSCRIPTEN__
+    c->joystick = openBrowserJoystick(id, &c->pad);
+#else
+    SDL_JoystickType type = SDL_GetJoystickTypeForID(id);
+    if (type != SDL_JOYSTICK_TYPE_WHEEL && type != SDL_JOYSTICK_TYPE_FLIGHT_STICK &&
+        type != SDL_JOYSTICK_TYPE_THROTTLE && SDL_IsGamepad(id)) {
+        c->pad = SDL_OpenGamepad(id);
+    }
+    c->joystick = c->pad ? SDL_GetGamepadJoystick(c->pad) : SDL_OpenJoystick(id);
+#endif
+    if (!c->joystick) return;
+    auto& state = c->state;
+    state.slot = (U8)(c - controllers);
+    state.instance = id;
+    state.gamepad = c->pad != nullptr;
+    const char* name = SDL_GetJoystickName(c->joystick);
+    SDL_utf8strlcpy(state.name, name ? name : "Boxedwine Joystick", sizeof(state.name));
+    state.axisCount = c->pad ? 6 : (U8)SDL_clamp(SDL_GetNumJoystickAxes(c->joystick), 0, 8);
+    state.buttonCount = c->pad ? 17 : (U8)SDL_clamp(SDL_GetNumJoystickButtons(c->joystick), 0, 32);
+    state.hatCount = c->pad ? 1 : (U8)SDL_clamp(SDL_GetNumJoystickHats(c->joystick), 0, 4);
+    for (int i = 0; i < state.axisCount; ++i) {
+        state.axes[i] = c->pad ? SDL_GetGamepadAxis(c->pad, (SDL_GamepadAxis)i) : SDL_GetJoystickAxis(c->joystick, i);
+    }
+    if (c->pad) {
+        for (int i = 0; i <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT; ++i) c->button(i, SDL_GetGamepadButton(c->pad, (SDL_GamepadButton)i));
+    } else {
+        for (int i = 0; i < state.buttonCount; ++i) c->button(i, SDL_GetJoystickButton(c->joystick, i));
+        for (int i = 0; i < state.hatCount; ++i) state.hats[i] = SDL_GetJoystickHat(c->joystick, i);
+    }
+    publishJoystick(state);
+}
+
+static void fillSlots() {
+    SDL_JoystickID* ids = SDL_GetJoysticks(nullptr);
+    if (!ids) return;
+    for (int i = 0; ids[i] && find(0); ++i) add(ids[i]);
+    SDL_free(ids);
+}
+
+void init() {
+    if (initialized) return;
+#ifdef BOXEDWINE_RECORDER
+    if (Player::instance) return;
+#endif
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        klog_fmt("Joystick initialization failed: %s", SDL_GetError());
+        return;
+    }
+    initialized = true;
+#ifdef BOXEDWINE_RECORDER
+    const char* test = SDL_getenv("BOXEDWINE_TEST_JOYSTICK");
+    if (test && (!strcmp(test, "pad") || !strcmp(test, "stick"))) {
+        bool pad = !strcmp(test, "pad");
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = pad ? SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JOYSTICK_TYPE_FLIGHT_STICK;
+        desc.name = pad ? "Boxedwine Test Pad" : "Boxedwine Test Stick";
+        desc.naxes = pad ? 6 : 4;
+        desc.nbuttons = pad ? 15 : 8;
+        desc.nhats = pad ? 0 : 1;
+        desc.Update = updateTestDevice;
+        testDevice = SDL_AttachVirtualJoystick(&desc);
+    }
+#endif
+    fillSlots();
+}
+
+void shutdown() {
+    if (!initialized) return;
+    initialized = false;
+    for (auto& c : controllers) c.close();
+#ifdef BOXEDWINE_RECORDER
+    if (testDevice) SDL_DetachVirtualJoystick(testDevice);
+    testDevice = 0;
+#endif
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
+void handleEvent(const SDL_Event& e) {
+    if (!initialized) return;
+    Controller* c;
+    switch (e.type) {
+    case SDL_EVENT_JOYSTICK_ADDED:
+        add(e.jdevice.which);
+        return;
+    case SDL_EVENT_JOYSTICK_REMOVED:
+        if ((c = find(e.jdevice.which))) {
+            c->close();
+            // Devices added while all slots were full get no second add event.
+            fillSlots();
+        }
+        return;
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+        c = find(e.jaxis.which);
+        if (!c || c->pad || e.jaxis.axis >= c->state.axisCount) return;
+        c->state.axes[e.jaxis.axis] = e.jaxis.value;
+        break;
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
+        c = find(e.jhat.which);
+        if (!c || c->pad || e.jhat.hat >= c->state.hatCount) return;
+        c->state.hats[e.jhat.hat] = e.jhat.value;
+        break;
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
+        c = find(e.jbutton.which);
+        if (!c || c->pad) return;
+        c->button(e.jbutton.button, e.jbutton.down);
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        c = find(e.gaxis.which);
+        if (!c || !c->pad || e.gaxis.axis >= c->state.axisCount) return;
+        c->state.axes[e.gaxis.axis] = e.gaxis.value;
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        c = find(e.gbutton.which);
+        if (!c || !c->pad) return;
+        c->button(e.gbutton.button, e.gbutton.down);
+        break;
+    default:
+        return;
+    }
+    publishJoystick(c->state);
+}
 }
 
 bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
-    if (e->type == sdlMouseConfinementEvent) {
+    SdlJoystick::handleEvent(*e);
+#ifdef __EMSCRIPTEN__
+    if (handledByBrowserMouse(*e)) return true;
+#endif
+    if (e->type == mouseConfinementEvent()) {
         updateMouseConfinement(sdlStatusBarInputWindow(SDL_GetKeyboardFocus()));
         return true;
     }
 #ifdef BOXEDWINE_RECORDER
     if (Player::instance) {
-        if (e->type == SDL_QUIT) {
-            return false;
-        }
+#ifdef __EMSCRIPTEN__
+        // The last guest thread posts QUIT before the next browser frame.
+        // Let the player finish on that frame. SDL_Quit resets SDL3's clock
+        // and makes the player's elapsed time wrap before it can report DONE.
         return true;
+#else
+        return e->type != SDL_EVENT_QUIT;
+#endif
     }
 #endif    
     const bool wasFullscreen = sdlStatusBarIsFullscreen();
@@ -1320,18 +1555,18 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
         if (releaseCapture) releaseMouseForHostUi();
         restoreFullscreenCapture();
         // A menu may acquire focus while modifiers are still down in the guest.
-        if (e->type == SDL_KEYUP && (e->key.keysym.sym == SDLK_LCTRL || e->key.keysym.sym == SDLK_RCTRL ||
-                e->key.keysym.sym == SDLK_LSHIFT || e->key.keysym.sym == SDLK_RSHIFT ||
-                e->key.keysym.sym == SDLK_LALT || e->key.keysym.sym == SDLK_RALT ||
-                e->key.keysym.sym == SDLK_LGUI || e->key.keysym.sym == SDLK_RGUI)) {
-            key(e->key.keysym.scancode, e->key.keysym.sym, 0);
+        if (e->type == SDL_EVENT_KEY_UP && (e->key.key == SDLK_LCTRL || e->key.key == SDLK_RCTRL ||
+                e->key.key == SDLK_LSHIFT || e->key.key == SDLK_RSHIFT ||
+                e->key.key == SDLK_LALT || e->key.key == SDLK_RALT ||
+                e->key.key == SDLK_LGUI || e->key.key == SDLK_RGUI)) {
+            key(e->key.scancode, e->key.key, 0);
         }
-        if (e->type == SDL_KEYUP && e->key.keysym.sym == SDLK_F11) cdromMenuHotkeyDown = false;
+        if (e->type == SDL_EVENT_KEY_UP && e->key.key == SDLK_F11) cdromMenuHotkeyDown = false;
         return true;
     }
 #ifndef __EMSCRIPTEN__
-    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_F11 &&
-            (e->key.keysym.mod & KMOD_CTRL) && (e->key.keysym.mod & KMOD_SHIFT)) {
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_F11 &&
+            (e->key.mod & SDL_KMOD_CTRL) && (e->key.mod & SDL_KMOD_SHIFT)) {
         if (!e->key.repeat) {
             cdromMenuHotkeyDown = true;
             releaseMouseForHostUi();
@@ -1339,13 +1574,13 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
         }
         return true;
     }
-    if (e->type == SDL_KEYUP && e->key.keysym.sym == SDLK_F11 && cdromMenuHotkeyDown) {
+    if (e->type == SDL_EVENT_KEY_UP && e->key.key == SDLK_F11 && cdromMenuHotkeyDown) {
         cdromMenuHotkeyDown = false;
         return true;
     }
 #endif
     if (handleMouseCaptureEvent(e)) return true;
-    if (e->type == SDL_QUIT) {
+    if (e->type == SDL_EVENT_QUIT) {
         KThread::setCurrentThread(nullptr);
         KProcessPtr p = KSystem::getProcess(10);
         if (p && !KSystem::shutingDown) {
@@ -1354,57 +1589,71 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
             return true;
         }
         return false;
-    } else if (e->type == SDL_MOUSEMOTION) {
-        BOXEDWINE_RECORDER_HANDLE_MOUSE_MOVE(e->motion.x, e->motion.y);
-        if (ownsRelativeMouseMode) {
-            mouseMove(e->motion.xrel, e->motion.yrel, true);
-        } else if (!mouseMove(e->motion.x, e->motion.y, false)) {
-            onMouseMove(e->motion.x, e->motion.y, false);
+    } else if (e->type == SDL_EVENT_MOUSE_MOTION) {
+        const int x = (int)e->motion.x, y = (int)e->motion.y;
+        BOXEDWINE_RECORDER_HANDLE_MOUSE_MOVE(x, y);
+        if (relativeMouseWindowId) {
+            // SDL3 reports fractional movement. Carry subpixel deltas over
+            // until the guest can consume a whole unit of raw motion.
+            relativeRemainder.x += e->motion.xrel;
+            relativeRemainder.y += e->motion.yrel;
+            int dx = (int)relativeRemainder.x, dy = (int)relativeRemainder.y;
+            relativeRemainder.x -= (float)dx;
+            relativeRemainder.y -= (float)dy;
+            if (dx || dy) mouseMove(dx, dy, true);
+        } else if (!mouseMove(x, y, false)) {
+            onMouseMove(x, y, false);
         }
-    } else if (e->type == SDL_MOUSEBUTTONDOWN) {    
+    } else if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         U32 button = getMouseButtonFromEvent(e);
-        BOXEDWINE_RECORDER_HANDLE_MOUSE_BUTTON_DOWN(button, e->motion.x, e->motion.y);
-        if (!mouseButton(1, button, e->motion.x, e->motion.y)) {
+        BOXEDWINE_RECORDER_HANDLE_MOUSE_BUTTON_DOWN(button, (int)e->button.x, (int)e->button.y);
+        if (!mouseButton(1, button, (int)e->button.x, (int)e->button.y)) {
             onMouseButtonDown(button);
         }
-    } else if (e->type == SDL_MOUSEBUTTONUP) {      
+    } else if (e->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         U32 button = getMouseButtonFromEvent(e);
-        BOXEDWINE_RECORDER_HANDLE_MOUSE_BUTTON_UP(button, e->motion.x, e->motion.y);
-        if (!mouseButton(0, button, e->motion.x, e->motion.y)) {
+        BOXEDWINE_RECORDER_HANDLE_MOUSE_BUTTON_UP(button, (int)e->button.x, (int)e->button.y);
+        if (!mouseButton(0, button, (int)e->button.x, (int)e->button.y)) {
             onMouseButtonUp(button);
         }
-    } else if (e->type == SDL_MOUSEWHEEL) {
-        // Handle up/down mouse wheel movements
-        int x, y;
-        SDL_GetMouseState(&x, &y);
-        if (!mouseWheel(e->wheel.y * 80, x, y)) {
-            onMouseWheel(e->wheel.y);
+    } else if (e->type == SDL_EVENT_MOUSE_WHEEL) {
+        const int ticks = sdlWheelTicks(e->wheel.y, wheelRemainder);
+        if (ticks) {
+            int x, y;
+#ifdef __EMSCRIPTEN__
+            getEmscriptenMousePosition(&x, &y);
+#else
+            sdlMouseState(&x, &y);
+#endif
+            if (!mouseWheel(ticks, x, y)) {
+                onMouseWheel(ticks);
+            }
         }
-    } else if (e->type == SDL_KEYDOWN) {       
-        if (!BOXEDWINE_RECORDER_HANDLE_KEY_DOWN(e->key.keysym.scancode, e->key.keysym.sym == SDLK_F11)) {
-            if (e->key.keysym.sym == SDLK_SCROLLOCK) {
+    } else if (e->type == SDL_EVENT_KEY_DOWN) {
+        if (!BOXEDWINE_RECORDER_HANDLE_KEY_DOWN(e->key.scancode, e->key.key == SDLK_F11)) {
+            if (e->key.key == SDLK_SCROLLLOCK) {
                 KSystem::printStacks();
 #ifndef __EMSCRIPTEN__
             } else if (isCDRomHotkey(e)) {
                 cdromHotkeyDown = true;
                 if (!e->key.repeat) cdromNextDisc();
 #endif
-            } else if (!key(e->key.keysym.scancode, e->key.keysym.sym, 1)) {
-                onKeyDown(translate(e->key.keysym.sym));
+            } else if (!key(e->key.scancode, e->key.key, 1)) {
+                onKeyDown(translate(e->key.key));
             }
         }
-    } else if (e->type == SDL_KEYUP) {
-        if (!BOXEDWINE_RECORDER_HANDLE_KEY_UP(e->key.keysym.scancode, e->key.keysym.sym == SDLK_F11)) {
-            if (cdromHotkeyDown && e->key.keysym.sym == SDLK_F12) {
+    } else if (e->type == SDL_EVENT_KEY_UP) {
+        if (!BOXEDWINE_RECORDER_HANDLE_KEY_UP(e->key.scancode, e->key.key == SDLK_F11)) {
+            if (cdromHotkeyDown && e->key.key == SDLK_F12) {
                 cdromHotkeyDown = false;
-            } else if (!key(e->key.keysym.scancode, e->key.keysym.sym, 0)) {
-                onKeyUp(translate(e->key.keysym.sym));
+            } else if (!key(e->key.scancode, e->key.key, 0)) {
+                onKeyUp(translate(e->key.key));
             }
         }
-    } else if (e->type == SDL_WINDOWEVENT) {
-        if (e->window.event == SDL_WINDOWEVENT_CLOSE) {
+    } else if ((e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST)) {
+        if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             KNativeSystem::closeVulkanWindow(e->window.windowID);
-        } else if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        } else if (e->type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
             if (XServer* server = XServer::getServer(true)) server->setMouseFocused(true);
             KNativeSystem::focusVulkanWindow(e->window.windowID);
             SDL_Window* window = SDL_GetWindowFromID(e->window.windowID);
@@ -1414,7 +1663,7 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
             for (auto& callback : onFocusGained) {
                 callback();
             }
-        } else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        } else if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             captureShortcutDown = false; // Its key-up may go to another application.
             if (XServer* server = XServer::getServer(true)) server->setMouseFocused(false);
             if (e->window.windowID == confinedWindowId || e->window.windowID == captureGuestWindowId) {
@@ -1423,7 +1672,7 @@ bool KNativeInputSDL::handlSdlEvent(SDL_Event* e) {
             for (auto& callback : onFocusLost) {
                 callback();
             }
-        } else if (e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+        } else if (e->type == SDL_EVENT_WINDOW_RESIZED || e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             if (XServer* server = XServer::getServer(true)) server->resetCapturedMouse();
             SDL_Window* window = SDL_GetWindowFromID(e->window.windowID);
             if (window && window == sdlStatusBarInputWindow(SDL_GetKeyboardFocus())) updateMouseConfinement(window);

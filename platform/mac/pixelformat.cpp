@@ -28,7 +28,7 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/glu.h>
 #include <OpenGL/CGLRenderers.h>
-//#include <SDL_opengl.h>
+//#include <SDL3/SDL_opengl.h>
 #include "pixelformat.h"
 #include "macOpenGL.h"
 #include <string.h>

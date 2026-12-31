@@ -22,7 +22,7 @@
 #include "../cpu/testCPU.h"
 #include "../../util/stb_image.h"
 #ifdef BOXEDWINE_RECORDER
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "../../../platform/sdl/knativescreenSDL.h"
 #include "player.h"
 #endif
@@ -257,7 +257,7 @@ void testRecorderWindowClipping() {
             for (S32 i = 0; i < width * height; ++i) {
                 source16[i] = ((i & 1) ? 0xF800 : 0) | ((i & 2) ? 0x07E0 : 0) | ((i & 4) ? 0x001F : 0);
             }
-            if (bitsPerPixel == 16 && SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGB565,
+            if (bitsPerPixel == 16 && !SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGB565,
                     source16.data(), width * 2, SDL_PIXELFORMAT_ARGB8888, source.data(), width * 4)) {
                 testFail("Could not convert the unclipped reference pixels");
             }

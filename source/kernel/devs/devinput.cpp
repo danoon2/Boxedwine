@@ -19,6 +19,8 @@
 #include "boxedwine.h"
 
 #include "devinput.h"
+#include "devjoystick.h"
+#include <deque>
 #include "ksignal.h"
 #include "kscheduler.h"
 #include "knativesystem.h"
@@ -26,6 +28,102 @@
 #include <string.h>
 
 #include "../../io/fsvirtualopennode.h"
+
+namespace {
+BOXEDWINE_MUTEX joystickMutex;
+JoystickReport connected[joystickSlots] = {};
+struct JoystickQueue {
+    BOXEDWINE_CONDITION changed = std::make_shared<BoxedWineCondition>(B("winebus joystick"));
+    std::deque<JoystickReport> pending;
+    U32 offset = 0;
+
+    void push(const JoystickReport& report) {
+        if (pending.size() >= 128) {
+            // A stalled reader needs the latest state of every slot, including removals.
+            if (offset) {
+                pending.resize(1); // finish any partially consumed record
+            } else {
+                pending.clear();
+            }
+            for (U8 i = 0; i < joystickSlots; ++i) {
+                pending.push_back(connected[i]);
+                pending.back().slot = i;
+            }
+        } else {
+            pending.push_back(report);
+        }
+    }
+};
+std::vector<std::shared_ptr<JoystickQueue>> readers;
+
+class JoystickReader : public FsVirtualOpenNode {
+public:
+    JoystickReader(const std::shared_ptr<FsNode>& node, U32 flags) : FsVirtualOpenNode(node, flags) {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(joystickMutex);
+        for (const auto& report : connected) {
+            if (report.instance) queue->push(report);
+        }
+        readers.push_back(queue);
+    }
+
+    ~JoystickReader() override {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(joystickMutex);
+        readers.erase(std::find(readers.begin(), readers.end(), queue));
+    }
+
+    U32 readNative(U8* buffer, U32 len) override {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(joystickMutex);
+        auto& pending = queue->pending;
+        auto& offset = queue->offset;
+        if (pending.empty()) return -K_EWOULDBLOCK;
+        // FsOpenNode can split one read at a guest page boundary.
+        U32 count = std::min<U32>(len, sizeof(JoystickReport) - offset);
+        memcpy(buffer, (const U8*)&pending.front() + offset, count);
+        offset += count;
+        if (offset == sizeof(JoystickReport)) {
+            pending.pop_front();
+            offset = 0;
+        }
+        return count;
+    }
+
+    U32 writeNative(U8*, U32) override { return -K_EBADF; }
+    bool isWriteReady() override { return false; }
+    bool isReadReady() override {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(joystickMutex);
+        return !queue->pending.empty();
+    }
+    void waitForEvents(BOXEDWINE_CONDITION& parent, U32 events) override {
+        if (events & K_POLLIN) {
+            BOXEDWINE_CONDITION_ADD_PARENT(queue->changed, parent);
+        } else {
+            BOXEDWINE_CONDITION_REMOVE_PARENT(queue->changed, parent);
+        }
+    }
+private:
+    std::shared_ptr<JoystickQueue> queue = std::make_shared<JoystickQueue>();
+};
+}
+
+void publishJoystick(const JoystickReport& report) {
+    if (report.slot >= joystickSlots) return;
+    std::vector<std::shared_ptr<JoystickQueue>> notify;
+    {
+        BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(joystickMutex);
+        connected[report.slot] = report;
+        for (const auto& queue : readers) {
+            if (queue->pending.empty()) notify.push_back(queue);
+            queue->push(report);
+        }
+    }
+    // poll holds the parent condition while checking readiness. Signal
+    // outside joystickMutex so the two lock orders cannot deadlock.
+    for (const auto& queue : notify) BOXEDWINE_CONDITION_SIGNAL_ALL(queue->changed);
+}
+
+FsOpenNode* openDevJoystick(const std::shared_ptr<FsNode>& node, U32 flags, U32 data) {
+    return new JoystickReader(node, flags);
+}
 
 class EventData {
 public:

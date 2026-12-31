@@ -18,10 +18,12 @@
 
 #include "boxedwine.h"
 #include "knativesystem.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#include "kdspaudio_math.h"
 #include "knativescreenSDL.h"
 #include "sdlcallback.h"
 #include "sdlStatusBar.h"
+#include "sdlJoystick.h"
 #ifdef __EMSCRIPTEN__
 #include "knativeinputSDL.h"
 #endif
@@ -49,6 +51,7 @@
 #endif
 
 #ifndef __TEST
+#include <SDL3/SDL_main.h>
 int boxedmain(int argc, const char** argv);
 
 int main(int argc, char** argv) {
@@ -101,18 +104,13 @@ bool KNativeSystem::init(VideoOption videoOption, bool allowAudio) {
         && false
 #endif
         ) {
+        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(KDspAudioMath::getRequestedSdlPeriodFrames()).c_str());
         flags |= SDL_INIT_AUDIO;
     }
-    if (SDL_Init(flags) != 0) {
+    if (!SDL_Init(flags)) {
         klog_fmt("SDL_Init Error: %s", SDL_GetError());
         return false;
     }
-#if defined(__linux__) && defined(BOXEDWINE_NATIVE_RUNTIME)
-    // SDL enables host text input by default. The guest receives physical key
-    // events instead; leaving an IME active lets Plasma's hold-for-accents
-    // picker intercept game controls. The native launcher is a separate process.
-    SDL_StopTextInput();
-#endif
 #if defined(__APPLE__) && defined(BOXEDWINE_NATIVE_RUNTIME)
     macLaunchFinishApplication(videoOption == VIDEO_NORMAL);
     // Publish the guest artwork after AppKit creates the visible Dock tile.
@@ -123,6 +121,9 @@ bool KNativeSystem::init(VideoOption videoOption, bool allowAudio) {
 
 void KNativeSystem::initWindow(U32 cx, U32 cy, U32 bpp, int scaleX, int scaleY, const BString& scaleQuality, U32 fullScreen, U32 vsync) {
     screen = std::make_shared<KNativeScreenSDL>(cx, cy, bpp, scaleX, scaleY, scaleQuality, fullScreen, vsync);
+#ifndef __TEST
+    SdlJoystick::init();
+#endif
 }
 
 KNativeInputPtr KNativeSystem::getCurrentInput() {
@@ -140,9 +141,13 @@ void KNativeSystem::tick() {
     return;
 #endif
     auto gl = getOpenGL(true);
-    if (gl && gl->getLastUpdateTime() + 100 < screen->getLastUpdateTime()) {
-        gl->hideCurrentWindow();
-    }
+    if (!gl || !screen) return;
+    const U32 lastGL = gl->getLastUpdateTime();
+    if ((S32)(screen->getLastUpdateTime() - lastGL) <= 100) return;
+#ifdef __APPLE__
+    if (KSystem::videoOption == VIDEO_NORMAL && !screen->confirmDesktopSwitch(lastGL, SDL_GetTicks())) return;
+#endif
+    gl->hideCurrentWindow();
 }
 
 void KNativeSystem::showScreen(bool show) {
@@ -238,10 +243,10 @@ void KNativeSystem::showWindow(const XWindowPtr & wnd, bool bShow) {
             return;
         }
 #if !defined(BOXEDWINE_MULTI_THREADED)
-        // WineD3D can map the non-GL parent window after the GL drawable is
-        // active. In the single-threaded build that software window shares the
-        // browser canvas stack, so showing it can cover the real GL frame.
-        if (gl && gl->isActive() && !screen->isVisible() && wnd) {
+        // WineD3D may map the non-GL parent after the first GL swap. Both
+        // presenters now share a visible SDL window, so use the drawable's
+        // state to protect the frame until GL releases it.
+        if (wnd && gl && gl->isActive()) {
             return;
         }
 #endif
@@ -262,6 +267,9 @@ void KNativeSystem::closeVulkanWindow(U32 nativeId) {
 }
 
 void KNativeSystem::shutdown() {
+#ifndef __TEST
+    SdlJoystick::shutdown();
+#endif
 #ifdef __APPLE__
     macCursorReset();
 #endif
@@ -307,42 +315,29 @@ void KNativeSystem::cleanup() {
 
 void KNativeSystem::postQuit() {
     SDL_Event sdlevent;
-    sdlevent.type = SDL_QUIT;
+    sdlevent.type = SDL_EVENT_QUIT;
     SDL_PushEvent(&sdlevent);
 }
 
-void KNativeSystem::processMainThreadCallbacks() {
-#ifdef BOXEDWINE_MULTI_THREADED
-    extern U32 sdlCustomEvent;
-    if (!sdlCustomEvent) return;
-    SDL_Event event = {};
-    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, sdlCustomEvent, sdlCustomEvent) == 1) {
-        static_cast<SdlCallback*>(event.user.data1)->run();
-    }
-#endif
-}
-
 U32 KNativeSystem::getTicks() {
-    return SDL_GetTicks();
+    return (U32)SDL_GetTicks();
 }
 
 bool KNativeSystem::getScreenDimensions(U32* width, U32* height) {
-    SDL_DisplayMode mode;
-    if (!SDL_GetCurrentDisplayMode(0, &mode)) {
-        *width = mode.w;
-        *height = mode.h;
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay())) {
+        *width = mode->w;
+        *height = mode->h;
         return true;
     }
     return false;
 }
 
 BString KNativeSystem::getAppDirectory() {
-    char* s = SDL_GetBasePath();
+    const char* s = SDL_GetBasePath();
     BString result;
 
     if (s) {
         result = BString::copy(s);
-        SDL_free(s);
     }
     return result;
 }
@@ -377,22 +372,12 @@ bool KNativeSystem::clipboardSetText(BString text) {
 }
 
 U32 KNativeSystem::getDpiScale() {
-    const float defaultDPI =
-#ifdef __APPLE__
-        72.0f;
-#else
-        96.0f;
-#endif
-    float dpi = defaultDPI;
-
-    if (SDL_GetDisplayDPI(0, nullptr, &dpi, nullptr) != 0) {
-        return SCALE_DENOMINATOR;
-    }
-    return (U32)(dpi / defaultDPI * SCALE_DENOMINATOR);
+    float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    return scale > 0 ? (U32)(scale * SCALE_DENOMINATOR) : SCALE_DENOMINATOR;
 }
 
 void KNativeSystem::preReturnToUI() {
     // make sure if the user closed the SDL windows for the game/app, that it doesn't carry over into the UI
     SDL_PumpEvents();
-    SDL_FlushEvent(SDL_QUIT);
+    SDL_FlushEvent(SDL_EVENT_QUIT);
 }

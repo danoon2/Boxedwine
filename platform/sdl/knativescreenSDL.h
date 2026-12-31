@@ -83,6 +83,9 @@ public:
     void showWindow(bool show) override;
     void getPos(S32& x, S32& y) override;
     U32 getLastUpdateTime() override;
+#ifdef __APPLE__
+    bool confirmDesktopSwitch(U32 lastGL, U32 now);
+#endif
 
     void clear() override;
     void putBitsOnWnd(U32 id, U8* bits, U32 bitsPerPixel, U32 srcPitch, S32 dstX, S32 dstY, U32 width, U32 height, U32* palette, bool isDirty) override;
@@ -101,7 +104,7 @@ public:
 #ifdef BOXEDWINE_RECORDER
     void startRecorderScreenShot() override;
     void finishRecorderScreenShot() override;
-    void drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
+    void drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
 #endif
 
     bool partialScreenShot(const BString& filepath, U32 x, U32 y, U32 w, U32 h, U8* buffer, U32 bufferlen) override;
@@ -110,7 +113,6 @@ public:
     bool internalScreenShot(const BString& filepath, SDL_Rect* r, U8* buffer, U32 bufferlen);
 
     void setCursor(const std::shared_ptr<XCursor>& cursor) override;
-    void buildCursor(KThread* thread, const std::shared_ptr<XCursor>& cursor, U32 pixelsAddress, U32 width, U32 height, S32 xHot, S32 yHot) override;
 
     KNativeInputSDLPtr input;
 
@@ -134,6 +136,11 @@ private:
     U32 defaultScreenHeight;
     U32 defaultScreenBpp;
     U32 lastUpdateTime = 0;
+#ifdef __APPLE__
+    bool desktopSwitchPending = false;
+    U32 pendingGLTime = 0;
+    U32 desktopSwitchStart = 0;
+#endif
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     U32 additionalSDLWindowFlags = 0;
@@ -153,8 +160,9 @@ private:
     BOXEDWINE_MUTEX wndCacheMutex;
     BHashTable<U32, WndCachePtr> wndCache;
 
-    BOXEDWINE_MUTEX cursorsMutex;
-    BHashTable<U32, SDL_Cursor*> cursors;
+    // Only the selected cursor needs a native resource, including during capture release.
+    U32 activeCursorId = 0;
+    SDL_Cursor* activeCursor = nullptr;
 
 #ifdef BOXEDWINE_RECORDER
     SDL_Texture* screenCopyTexture = nullptr;
