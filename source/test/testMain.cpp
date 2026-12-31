@@ -404,6 +404,8 @@ const TestEntry TEST_ENTRIES[] = {
     {testWasmJitMaterializedConditions, "Test WASM JIT materialized flag conditions"},
     {testWasmJitLoopRegisterState, "Test WASM JIT loop carried registers"},
     {testWasmJitLoopRegisterFaults, "Test WASM JIT loop carried fault state"},
+    {testWasmJitForwardedCarry, "Test WASM JIT carry from add to adc/sbb"},
+    {testWasmJitForwardedCarryFaults, "Test WASM JIT carry from add to adc/sbb fault state"},
     {testWasmJitLoopRegisterCodeWrite, "Test WASM JIT loop carried code write state"},
     {testWasmJitForwardLoopBranches, "Test WASM JIT forward branches within loops"},
     {testWasmJitForwardBranches, "Test WASM JIT forward branches across blocks and loops"},

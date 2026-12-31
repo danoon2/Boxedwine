@@ -99,6 +99,8 @@ void testWasmJitOnlyBlockEntryIsCallable();
 void testWasmJitMaterializedConditions();
 void testWasmJitLoopRegisterState();
 void testWasmJitLoopRegisterFaults();
+void testWasmJitForwardedCarry();
+void testWasmJitForwardedCarryFaults();
 void testWasmJitLoopRegisterCodeWrite();
 void testWasmJitForwardLoopBranches();
 void testWasmJitForwardBranches();

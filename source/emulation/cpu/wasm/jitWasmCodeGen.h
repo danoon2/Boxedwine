@@ -221,7 +221,8 @@ static constexpr U32 WASM_FPU_VALID_BASE = WASM_FPU_TOP_LOCAL + 1;
 // Adjacent flag consumers may reuse this value across scratch-pool resets.
 static constexpr U32 WASM_FLAG_RESULT_LOCAL = WASM_FPU_VALID_BASE + 8;
 static constexpr U32 WASM_LOOP_CARRY_LOCAL = WASM_FLAG_RESULT_LOCAL + 1;
-static constexpr U32 WASM_LOCAL_COUNT = WASM_LOOP_CARRY_LOCAL + 1;
+static constexpr U32 WASM_FORWARD_CARRY_LOCAL = WASM_LOOP_CARRY_LOCAL + 1;
+static constexpr U32 WASM_LOCAL_COUNT = WASM_FORWARD_CARRY_LOCAL + 1;
 
 // ---------------------------------------------------------------------------
 // Mapping from emulated register index to WASM local index.
@@ -1202,6 +1203,12 @@ protected:
     bool m_preserveCpuRegisterState = false;
     DecodedOp* m_forwardedResultConsumer = nullptr;
     U32 m_forwardedResultEndEip = 0;
+    // An add's carry kept in a local for the adc/sbb that follows it.
+    DecodedOp* m_carryProducer = nullptr;
+    DecodedOp* m_carryConsumer = nullptr;
+    bool m_carryReady = false;
+    bool m_carryUnpublished = false;
+    void findCarryConsumer(DecodedOp* op);
     U32 findFlagResultForwardEnd(DecodedOp* producer) const;
     // Actual published CPU state, distinct from the current flag formula.
     LazyFlagType m_publishedLazyFlagType = FLAGS_NULL;
