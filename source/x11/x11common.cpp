@@ -1645,10 +1645,15 @@ static X11FlushState x11FlushState;
 
 // int XFlush(Display* display)
 static void x11_Flush(CPU* cpu) {
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+    // The UI thread draws a changed display in its next animation frame. Waiting
+    // here for it to draw would hold the guest to the refresh rate of the page.
+#else
     XServer* server = XServer::getServer();
     // Keep drawing flushes immediate, but let input-only polling use the
     // normal redraw cadence instead of synchronously presenting stale pixels.
     server->draw(x11FlushState.takePendingRequests());
+#endif
     EAX = Success;
 }
 

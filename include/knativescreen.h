@@ -48,6 +48,8 @@ public:
 	virtual bool presentedSinceLastCheck() = 0;
 	virtual void clearTextureCache(U32 id) = 0;	
 	virtual bool canBltToScreen() = 0;
+	// true if the last presented frame is still on screen, so an identical one need not be drawn
+	virtual bool canKeepFrame() { return false; }
 
 #ifdef BOXEDWINE_RECORDER
 	virtual void startRecorderScreenShot() = 0;

@@ -60,7 +60,8 @@ void mainloop() {
         // Direct X11 drawing can dirty a window without an XFlush (for example,
         // MDK Perf's 8-bit GDI graph). Present it on the normal redraw cadence
         // instead of waiting for mouse input to flush the guest's X display.
-        server->draw();
+        // This runs once per animation frame, so there is no need to limit the rate.
+        server->draw(true);
     }
         U32 t = KSystem::getMilliesSinceStart();
         U32 nextTimer = getNextTimer();

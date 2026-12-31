@@ -1097,6 +1097,21 @@ void XWindow::readImageForDepth(U8* dst, U32 dstPitch, S32 x, S32 y, U32 width, 
 	});
 }
 
+void XWindow::addToLayout(std::vector<S32>& layout, bool& dirty) {
+	if (c_class == InputOnly || !isMapped) {
+		return;
+	}
+	S32 screenX = 0;
+	S32 screenY = 0;
+	windowToScreen(screenX, screenY);
+	layout.insert(layout.end(), { (S32)id, screenX, screenY, (S32)width(), (S32)height() });
+	dirty = dirty || isDirty || (colorMap && colorMap->dirty);
+	iterateMappedChildrenBackToFront([&layout, &dirty](const XWindowPtr& child) {
+		child->addToLayout(layout, dirty);
+		return true;
+	});
+}
+
 void XWindow::draw() {
 	if (c_class == InputOnly || !isMapped) {
 		return;

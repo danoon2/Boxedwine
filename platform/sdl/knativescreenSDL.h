@@ -93,6 +93,7 @@ public:
     bool presentedSinceLastCheck() override;
     void clearTextureCache(U32 id) override;
     bool canBltToScreen() override;
+    bool canKeepFrame() override;
 
     void warpMouse(int x, int y) override;
     bool isVisible() override;
@@ -145,10 +146,16 @@ private:
     SDL_Renderer* renderer = nullptr;
     U32 additionalSDLWindowFlags = 0;
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_OPENGL_SDL)
-    U8* emscriptenSoftwareBuffer = nullptr;
-    U32 emscriptenSoftwareBufferSize = 0;
+    // The frame being composed, in canvas (RGBA) pixels
+    U32* emscriptenSoftwareBuffer = nullptr;
+    U32 emscriptenSoftwareBufferCount = 0;
+    U32 emscriptenSoftwareWidth = 0;
+    U32 emscriptenSoftwareHeight = 0;
+    bool emscriptenSoftwareShown = false; // the canvas is showing that frame
     bool emscriptenSoftwareDirty = false;
     bool emscriptenSoftwareDisabled = false;
+
+    void composeSoftwareWindow(const U8* bits, U32 bitsPerPixel, U32 srcPitch, S32 dstX, S32 dstY, U32 width, U32 height, const U32* palette);
 #endif
 
     void recreateMainWindow();

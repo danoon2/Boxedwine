@@ -576,6 +576,25 @@ void XServer::draw(bool drawNow) {
 		return;
 	}
 	screen->getInput()->runOnUiThread([screen, this]() {
+		if (screen->canKeepFrame()) {
+			// Skip the redraw if the same windows are in the same places and none
+			// was drawn to. Redraw once a second anyway, in case the page lost the
+			// canvas contents.
+			std::vector<S32> layout;
+			bool dirty = false;
+			root->iterateMappedChildrenBackToFront([&layout, &dirty](const XWindowPtr& child) {
+				if (child->c_class == InputOutput) child->addToLayout(layout, dirty);
+				return true;
+			});
+			U32 now = KSystem::getMilliesSinceStart();
+			if (!dirty && !layout.empty() && layout == lastLayout && now - lastFullDraw < 1000) {
+				return;
+			}
+			lastLayout = std::move(layout);
+			lastFullDraw = now;
+		} else {
+			lastLayout.clear(); // it does not describe this frame
+		}
 		screen->clear();
 		// Recompose every mapped window in stacking order, including cached ones.
 		// A second pass over only dirty windows can cover a clean foreground dialog.

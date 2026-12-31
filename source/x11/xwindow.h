@@ -211,6 +211,8 @@ public:
 	const U32 c_class;
 
 	void draw();
+	// Lists what draw() would show, and sets dirty if any of it changed since it was drawn
+	void addToLayout(std::vector<S32>& layout, bool& dirty);
 	int copyImageData(KThread* thread, const std::shared_ptr<XGC>& gc, U32 data, U32 bytes_per_line, S32 bits_per_pixel, S32 src_x, S32 src_y, S32 dst_x, S32 dst_y, U32 width, U32 height) override;
 	void setDirty() override;
 	XWindowPtr getWindowFromPoint(S32 screenX, S32 screenY);

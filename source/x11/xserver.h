@@ -149,6 +149,9 @@ public:
 	bool trace = false;
 	bool traceGC = false;
 	std::atomic<bool> isDisplayDirty = false;
+	// UI thread only: the ids and rectangles of the windows in the last frame drawn
+	std::vector<S32> lastLayout;
+	U32 lastFullDraw = 0;
 
 	CLXFBConfigPtr getFbConfig(U32 id);	
 	U32 getFbConfigCount();
