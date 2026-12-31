@@ -20,6 +20,12 @@
 #include "knativesystem.h"
 #include "sdlEvents.h"
 #include "sdlcallback.h"
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+#include <atomic>
+#include <pthread.h>
+#include <emscripten/emscripten.h>
+#include <emscripten/proxying.h>
+#endif
 
 Uint32 sdlCustomEvent;
 
@@ -42,6 +48,42 @@ void KNativeSystem::processMainThreadCallbacks() {
 }
 
 #ifdef BOXEDWINE_MULTI_THREADED
+
+#ifdef __EMSCRIPTEN__
+// In the browser the SDL thread runs its loop once per animation frame, and a
+// queued callback otherwise waits for the next frame's processEvents. Ask the
+// SDL thread to run queued callbacks as soon as it returns to the browser's
+// event loop. Emscripten runs the request only there, between frames, never
+// inside the loop body. One request at a time: the flag is cleared before the
+// drain, so a callback queued during the drain asks again.
+static std::atomic<pthread_t> sdlThread{0};
+static std::atomic<bool> sdlWakePending{false};
+static std::atomic<bool> sdlWakeEnabled{true};
+
+void sdlDispatchSetThread() {
+    sdlThread.store(pthread_self());
+}
+
+static void sdlWake(void*) {
+    sdlWakePending.store(false);
+    KNativeSystem::processMainThreadCallbacks();
+}
+
+static void sdlRequestWake() {
+    pthread_t target = sdlThread.load();
+    if (!target || !sdlWakeEnabled.load() || sdlWakePending.exchange(true)) {
+        return;
+    }
+    if (!emscripten_proxy_async(emscripten_proxy_get_system_queue(), target, sdlWake, nullptr)) {
+        sdlWakePending.store(false);
+    }
+}
+
+// Console switch for comparing with the frame-paced behaviour: 0 off, 1 on.
+extern "C" EMSCRIPTEN_KEEPALIVE void boxedwine_sdl_dispatch_wake(int on) {
+    sdlWakeEnabled.store(on != 0);
+}
+#endif
 
 static SdlCallback* freeSdlCallbacks;
 static BOXEDWINE_MUTEX freeSdlCallbacksMutex;
@@ -88,6 +130,9 @@ U32 sdlDispatch(std::function<U32()> p) {
             kpanic("Failed to queue SDL callback");
             return 0;
         }
+#ifdef __EMSCRIPTEN__
+        sdlRequestWake();
+#endif
         // This is a host call whose captures can refer to the caller's stack.
         // Guest signals, termination, and spurious wakeups must not release or
         // recycle it while the UI thread still owns the queued callback.
