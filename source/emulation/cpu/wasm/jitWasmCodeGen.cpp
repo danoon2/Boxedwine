@@ -22,6 +22,7 @@
 
 #include "jitWasmCodeGen.h"
 #include "wasmJitImports.h"
+#include "wasmLutLoop.h"
 #include "wasmJitBatchPolicy.h"
 #include "wasmMemoryOrdering.h"
 #include "wasmModuleMerger.h"
@@ -3545,6 +3546,7 @@ static const void* g_wasmHelperTable[] = {
     (void*)scasb32rPrefix,
     (void*)scasw32rPrefix,
     (void*)scasd32rPrefix,
+    (void*)wasmLutLoopRun,
 };
 static constexpr int WASM_HELPER_COUNT = (int)(sizeof(g_wasmHelperTable) / sizeof(g_wasmHelperTable[0]));
 
@@ -13657,6 +13659,13 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
                 m_directLoop = &loop;
                 break;
             }
+        }
+    }
+    if (!skippedOp && !wasmJitPersistenceActive()) {
+        // The helper's descriptor index is only valid in this session.
+        WasmLutLoopMatch lutLoop;
+        if (wasmLutLoopMatch(op, this->currentEip, lastOpEip, lutLoop)) {
+            callNonFaultingCpuHelper(wasmLutLoopRun, (U32)lutLoop.index, lutLoop.regs, lutLoop.written);
         }
     }
     if (!skippedOp && m_directLoop && !m_directLoopOpen) {
