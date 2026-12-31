@@ -74,7 +74,10 @@ static void sdlRequestWake() {
     if (!target || !sdlWakeEnabled.load() || sdlWakePending.exchange(true)) {
         return;
     }
-    if (!emscripten_proxy_async(emscripten_proxy_get_system_queue(), target, sdlWake, nullptr)) {
+    // The system queue can run inside SDL_Delay. Keep a private queue for
+    // the lifetime of the module so wakes run on return to the event loop.
+    static em_proxying_queue* const queue = em_proxying_queue_create();
+    if (!queue || !emscripten_proxy_async(queue, target, sdlWake, nullptr)) {
         sdlWakePending.store(false);
     }
 }
