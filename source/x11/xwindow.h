@@ -182,7 +182,7 @@ public:
 	void setProperty(U32 atom, U32 type, U32 format, U32 length, const U8* value, bool trace = false);
 	void setProperty(U32 atom, U32 type, U32 format, U32 length, U32 value, bool trace = false);
 	void deleteProperty(U32 atom, bool trace = false);
-	int handleNetWmStatePropertyEvent(const XEvent& event);
+	int handleNetWmStatePropertyEvent(const GuestXEvent& event);
 
 	int mapWindow();
 	int unmapWindow();

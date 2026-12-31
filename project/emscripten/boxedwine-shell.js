@@ -1136,7 +1136,11 @@
             document.getElementById('startbtn').textContent = "Running...";
             setupCDRomControls();
             awaitingStart = false;
-            Module["removeRunDependency"]("setupBoxedWine");
+            // Let the demo player wait for input after downloads, before SDL
+            // enumerates controllers. Standalone runners start immediately.
+            const launch = () => Module["removeRunDependency"]("setupBoxedWine");
+            if (Module.boxedwineBeforeStart) Module.boxedwineBeforeStart(launch);
+            else launch();
         }
         function isPointerLockEnabled() {
             var pointerLock = document.getElementById('pointerLock');

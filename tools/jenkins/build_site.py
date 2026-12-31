@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from publish_site_state import program_from_names
+from publish_site_state import demo_archive_info
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,17 +150,6 @@ def link_or_copy(source, destination):
         destination.symlink_to(relative_source)
     except OSError:
         shutil.copy2(source, destination)
-
-
-def find_demo_program(zip_path):
-    with zipfile.ZipFile(zip_path) as archive:
-        names = [name for name in archive.namelist() if not name.endswith("/")]
-    return program_from_names(names, zip_path.stem)
-
-
-def is_overlay_demo(zip_path):
-    with zipfile.ZipFile(zip_path) as archive:
-        return any(name.startswith("home/username/.wine/drive_c/") for name in archive.namelist())
 
 
 def normalize_demo_program(program):
@@ -842,249 +831,166 @@ def render_html(site_dir, branches, title, public_url):
     (site_dir / "index.html").write_text(html_page, encoding="utf-8")
 
 
+DEMO_THEME = Path(__file__).with_name("demo_site")
+WEB_FONTS = REPO_ROOT / "project/emscripten/web-release/www/assets"
+
+
+def demo_template(name):
+    return (DEMO_THEME / name).read_text(encoding="utf-8")
+
+
+def demo_styles(name, fonts):
+    return demo_template("theme.css").replace("@@FONTS@@", fonts) + demo_template(name)
+
+
+def demo_player_pages(source):
+    # Keep the engine in its own document, in the same directory as its Wasm,
+    # workers and local archives. Attach the bridge after Module is declared
+    # and before the async Emscripten script can begin downloading archives.
+    runner = (Path(source) / "boxedwine.html").read_bytes()
+    runner, count = re.subn(rb'(<script\b[^>]*\bboxedwine-shell\.js[^>]*>\s*</script>)',
+                            rb'\1<script src="../demo-bridge.js"></script>', runner, count=1)
+    if not count and b'<script' in runner:
+        raise ValueError(f"Missing boxedwine-shell.js script in {source}/boxedwine.html")
+    # The existing graphics identity hashes boxedwine.html. Include the exact
+    # runner's digest in its URL so the identity still covers the built HTML.
+    name = "runner-" + hashlib.sha256(runner).hexdigest() + ".html"
+    page = demo_template("player.html").replace("@@NIGHT@@", demo_template("night.html"))
+    return page.replace("@@RUNTIME@@", name).encode("utf-8"), name, runner
+
+
+def demo_runtime_identity(source):
+    runtime = webgl_build_identity.runtime_identity(source)
+    page, _, _ = demo_player_pages(source)
+    runtime["boxedwine.html"] = {"bytes": len(page), "sha256": hashlib.sha256(page).hexdigest()}
+    return runtime
+
+
+def copy_demo_runner(source, target):
+    copy_tree_contents(source, target, skip_zip=True)
+    page, name, runner = demo_player_pages(source)
+    (target / name).write_bytes(runner)
+    (target / "boxedwine.html").write_bytes(page)
+
+
+def write_demo_player(build_dir, branch, number, demos, identities):
+    # A build has one pinned archive per root, identical across runner modes.
+    roots = {}
+    apps = {}
+    by_root = next(iter(identities.values())) if identities else {}
+    for demo in demos:
+        root = demo["root"]
+        if root in by_root:
+            roots[root] = {**by_root[root]["filesystem"]["archive"],
+                           "version": demo.get("filesystemVersion"), "base": demo.get("rootBase", "")}
+        apps[demo["zip"]] = {**(demo.get("archive") or {}), "base": demo.get("archiveBase", ""),
+                             **demo_presentation(demo)}
+    config = {"branch": branch, "build": str(number), "roots": roots, "apps": apps}
+    player = demo_template("player.js").replace("/*@@ARCHIVES@@*/{}", json.dumps(config))
+    bridge = demo_template("cache.js") + "\n" + demo_template("bridge.js")
+    (build_dir / "demo-player.js").write_text(player, encoding="utf-8")
+    (build_dir / "demo-bridge.js").write_text("(() => {\n" + bridge + "\n})();\n", encoding="utf-8")
+    (build_dir / "demo-player.css").write_text(demo_styles("player.css", "../../../fonts/"), encoding="utf-8")
+
+
+def demo_display_fields(name, entry, defaults):
+    # Existing server manifests may lack newer player and gallery metadata.
+    # Only use presentation metadata from the example, never launch settings.
+    fallback = defaults.get(name, {})
+    return {k: entry.get(k, fallback.get(k))
+            for k in ("type", "year", "genre", "displayTitle", "supportsController", "controllerSetup")}
+
+
+def demo_presentation(demo):
+    # Older titles include a year and graphics API. Keep those searchable.
+    raw = demo["title"]
+    match = re.search(r" \(((?:19|20)\d{2})\s*([^)]*)\)$", raw)
+    name = raw[:match.start()] if match else raw
+    return {
+        "title": demo.get("displayTitle") or re.sub(r" (Demo|Trial)$", "", name) or raw,
+        "year": demo.get("year") or (int(match[1]) if match else 0),
+        "api": match[2] if match else "",
+        "type": demo.get("type") or "Games",
+        "supportsController": demo.get("supportsController") is True,
+        "controllerSetup": demo.get("controllerSetup") or "",
+        "genre": demo.get("genre"),
+        "description": demo.get("description", ""),
+    }
+
+
 def render_demos_html(site_dir, branch, branch_slug, build_number, demos, runners):
     if re.fullmatch(r'PR-[1-9][0-9]*', branch_slug):
         return
     demos_dir = site_dir / "demos"
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    branch_html = html.escape(branch)
-    build_html = html.escape(str(build_number))
-    content = render_demo_cards(
-        demos,
-        lambda demo, mode: demo_launch_url(branch_slug, build_number, mode, demo),
-        "images",
-        runners,
-    )
-    page = render_demo_page(
-        "Boxedwine Demos",
-        f"Branch {branch_html}, build {build_html}. Last updated {html.escape(generated_at)}",
-        "Each demo can run against the current web build flavors.",
-        "../",
-        content,
-    )
+    cards = render_demo_cards(demos, lambda demo, mode: demo_launch_url(branch_slug, build_number, mode, demo), runners)
+    page = render_demo_page(branch, build_number, demos, "../", "fonts/", cards)
     demos_dir.mkdir(parents=True, exist_ok=True)
     (demos_dir / "index.html").write_text(page, encoding="utf-8")
 
 
 def render_build_demo_html(build_dir, branch, build_number, demos, runners):
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    branch_html = html.escape(branch)
-    build_html = html.escape(str(build_number))
-    content = render_demo_cards(
-        demos,
-        lambda demo, mode: build_demo_launch_url(mode, demo),
-        "images",
-        runners,
-    )
-    page = render_demo_page(
-        "Boxedwine Demos",
-        f"Branch {branch_html}, build {build_html}. Last updated {html.escape(generated_at)}",
-        "Each demo can run against this build's web runner flavors.",
-        "../../../../",
-        content,
-    )
+    cards = render_demo_cards(demos, lambda demo, mode: build_demo_launch_url(mode, demo), runners)
+    page = render_demo_page(branch, build_number, demos, "../../../../", "../../../fonts/", cards)
     (build_dir / "index.html").write_text(page, encoding="utf-8")
+    # Share the same typefaces across branches, including PR builds.
+    fonts = build_dir.parents[2] / "fonts"
+    fonts.mkdir(parents=True, exist_ok=True)
+    for name in ("DMSans400.woff2", "IBMPlexMono500.woff2", "dmsans-license.txt", "ibmplexmono-license.txt"):
+        shutil.copy2(WEB_FONTS / name, fonts / name)
 
 
-def render_demo_cards(demos, url_builder, image_prefix, runners):
+def render_demo_cards(demos, url_builder, runners):
     cards = []
-    for demo in sorted(demos, key=lambda demo: demo["title"].casefold()):
-        image_url = demo.get("imageUrl") or f"{image_prefix}/{demo['stem']}.png"
+    order = ("st-jit", "mt-jit", "st", "mt")
+    choices = sorted(runners, key=lambda r: order.index(r["mode"]))
+    for demo in sorted(demos, key=lambda item: demo_presentation(item)["title"].casefold()):
+        image_url = demo.get("imageUrl") or f"images/{quote(demo['stem'], safe='')}.png"
         if demo.get("imageVersion"):
             image_url += "?v=" + demo["imageVersion"]
-        image = html.escape(image_url)
-        title = html.escape(demo["title"])
-        zip_name = html.escape(demo["zip"])
-        program = html.escape(demo["program"] or "Select executable")
-        description = html.escape(demo.get("description", ""))
+        display = demo_presentation(demo)
+        title = html.escape(display["title"])
+        category, year = display["type"], display["year"]
+        controller = ' data-controller' if category == 'Games' and display["supportsController"] else ''
+        meta = " · ".join(str(x) for x in (year, display["genre"] or category) if x)
+        details = " · ".join(filter(None, (display["api"], demo["zip"],
+                                            demo["program"] or "Select executable")))
         actions = "\n".join(
-            f'              <a href="{html.escape(url_builder(demo, runner["mode"]))}">{html.escape(runner["label"])}</a>'
-            for runner in runners
+            f'            <a data-mode="{r["mode"]}" title="{html.escape(r["label"])}" '
+            f'aria-label="{title} · {html.escape(r["label"])}" target="_blank" rel="noopener" '
+            f'href="{html.escape(url_builder(demo, r["mode"]))}">{r["mode"].upper()}</a>'
+            for r in choices
         )
         cards.append(f"""
-        <article class="demo-card">
-          <div class="screenshot">
-            <img src="{image}" alt="{title} screenshot" loading="lazy">
+        <article class="demo-card" data-category="{html.escape(category)}" data-year="{html.escape(str(year))}"{controller}>
+          <div class="demo-thumbnail">
+            <span aria-hidden="true">No preview</span>
+            <img src="{html.escape(image_url)}" alt="{title} screenshot" loading="lazy" decoding="async">
           </div>
-          <div class="demo-body">
+          <div class="demo-copy">
             <h2>{title}</h2>
-            <p>{zip_name}</p>
-            <p class="program">{program}</p>
-            {f'<p class="description">{description}</p>' if description else ''}
-            <div class="actions">
-{actions}
-            </div>
+            <p class="demo-meta">{html.escape(meta)}</p>
+            <p class="demo-details">{html.escape(demo.get("description", ""))}</p>
+            <p class="demo-details demo-files demo-meta">{html.escape(details)}</p>
           </div>
-        </article>
-        """)
+          <div class="actions">
+{actions}
+          </div>
+        </article>""")
+    return "\n".join(cards)
 
-    return "\n".join(cards) if cards else "<p class=\"empty\">No demos are available.</p>"
 
-
-def render_demo_page(title, subtitle, intro, back_href, content):
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(title)}</title>
-  {https_redirect_script()}
-  <style>
-    :root {{
-      --bg: #f4f6f8;
-      --panel: #ffffff;
-      --text: #17202a;
-      --muted: #667487;
-      --line: #d9e0e8;
-      --link: #155cc1;
-      --button: #1f6f43;
-      --button-alt: #244f82;
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }}
-    header {{
-      background: #202a35;
-      color: #fff;
-      border-bottom: 4px solid #4ba36f;
-      padding: 26px 22px;
-    }}
-    header .inner, main {{
-      max-width: 1180px;
-      margin: 0 auto;
-    }}
-    h1 {{
-      margin: 0;
-      font-size: 28px;
-      letter-spacing: 0;
-    }}
-    header p {{
-      margin: 6px 0 0;
-      color: #c9d3df;
-    }}
-    main {{
-      padding: 24px;
-    }}
-    .toolbar {{
-      display: flex;
-      justify-content: space-between;
-      gap: 16px;
-      align-items: center;
-      margin-bottom: 18px;
-      color: var(--muted);
-    }}
-    .toolbar a {{
-      color: var(--link);
-      font-weight: 700;
-      text-decoration: none;
-    }}
-    .grid {{
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-      gap: 18px;
-    }}
-    .demo-card {{
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      overflow: hidden;
-      box-shadow: 0 1px 2px rgba(23, 32, 42, 0.05);
-      display: flex;
-      flex-direction: column;
-    }}
-    .screenshot {{
-      aspect-ratio: 16 / 10;
-      background: #e8edf3;
-      border-bottom: 1px solid var(--line);
-    }}
-    .screenshot img {{
-      width: 100%;
-      height: 100%;
-      display: block;
-      object-fit: cover;
-    }}
-    .demo-body {{
-      padding: 14px;
-      display: flex;
-      flex: 1;
-      flex-direction: column;
-    }}
-    h2 {{
-      margin: 0;
-      font-size: 18px;
-      letter-spacing: 0;
-    }}
-    .demo-body p {{
-      margin: 5px 0 0;
-      color: var(--muted);
-      overflow-wrap: anywhere;
-    }}
-    .program {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 13px;
-    }}
-    .description {{
-      min-height: 42px;
-    }}
-    .actions {{
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      margin-top: auto;
-      padding-top: 14px;
-    }}
-    .actions a {{
-      display: inline-flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 38px;
-      border-radius: 6px;
-      background: var(--button);
-      color: #fff;
-      font-weight: 700;
-      text-decoration: none;
-      padding: 8px 10px;
-      text-align: center;
-    }}
-    .actions a + a {{
-      background: var(--button-alt);
-    }}
-    .empty {{
-      color: var(--muted);
-    }}
-    @media (max-width: 640px) {{
-      header {{ padding: 22px 16px; }}
-      main {{ padding: 16px; }}
-      .toolbar {{
-        align-items: flex-start;
-        flex-direction: column;
-      }}
-    }}
-  </style>
-</head>
-<body>
-  <header>
-    <div class="inner">
-      <h1>{html.escape(title)}</h1>
-      <p>{subtitle}</p>
-    </div>
-  </header>
-  <main>
-    <div class="toolbar">
-      <span>{html.escape(intro)}</span>
-      <a href="{html.escape(back_href)}">Build Status</a>
-    </div>
-    <div class="grid">
-      {content}
-    </div>
-  </main>
-</body>
-</html>
-"""
+def render_demo_page(branch, build_number, demos, back_href, fonts, cards):
+    versions = sorted({demo["filesystemVersion"] for demo in demos if demo.get("filesystemVersion")})
+    fields = {
+        "BRANCH": html.escape(branch), "NUMBER": html.escape(str(build_number)),
+        "FS": " &middot; FS " + html.escape(", ".join(versions)) if versions else "",
+        "REDIRECT": https_redirect_script(), "BACK": back_href, "CARDS": cards,
+        "COUNT": f'{len(demos)} demo' + ('' if len(demos) == 1 else 's'),
+        "NIGHT": demo_template("night.html"),
+        "CSS": demo_styles("demos.css", fonts),
+        "SCRIPT": demo_template("demos.js"),
+    }
+    return re.sub(r"@@([A-Z]+)@@", lambda m: fields[m[1]], demo_template("index.html"))
 
 
 def demo_launch_url(branch_slug, build_number, mode, demo):
@@ -1181,6 +1087,7 @@ def published_demo_inputs(state_path, config_path, public_url, runners, *, root_
     public_url = public_url.rstrip('/')
     archive_base = site_relative_asset_url(public_url + '/demos/apps/', public_url)
     manifest = demo_manifest_entries(state["demoManifest"])
+    defaults = demo_manifest_entries(read_json(DEMO_THEME.parent / "demos.example.json", {}))
     demos = []
     for asset in state["archives"]:
         name = normalize_demo_root(asset["zip"], "")
@@ -1199,6 +1106,8 @@ def published_demo_inputs(state_path, config_path, public_url, runners, *, root_
         if zip_param not in {"app", "overlay"}:
             raise ValueError("Invalid demo ZIP parameter: " + str(zip_param))
         demos.append({"zip": name, "stem": Path(name).stem,
+            **demo_display_fields(name, entry, defaults),
+            "archive": asset.get("archive"), "filesystemVersion": profile["filesystem_version"],
             "title": entry.get("title") or title_from_zip(Path(name)),
             "description": entry.get("description", ""),
             "program": normalize_demo_program(entry.get("exe") or entry.get("program") or asset["program"]),
@@ -1214,7 +1123,7 @@ def published_demo_inputs(state_path, config_path, public_url, runners, *, root_
                   "webgl_wined3d": {"entry": webgl_build_identity.WINE_DLL,
                                     "bytes": dll["size"], "sha256": dll["sha256"]}}
     identities = {runner["mode"]: {filename: webgl_build_identity.build_identity(
-        mode=runner["mode"], runtime=webgl_build_identity.runtime_identity(runner["source"]),
+        mode=runner["mode"], runtime=demo_runtime_identity(runner["source"]),
         filesystem=filesystem, commit=commit)} for runner in runners}
     return demos, identities, root_url
 
@@ -1230,13 +1139,14 @@ def update_published_demos(site_dir, branch, branch_slug, build_number, runners,
     build_dir.mkdir(parents=True)
     for runner in runners:
         target = build_dir / runner["mode"]
-        copy_tree_contents(runner["source"], target, skip_zip=True)
+        copy_demo_runner(runner["source"], target)
         actual = webgl_build_identity.runtime_identity(target)
         if any(identity["runtime"] != actual for identity in identities[runner["mode"]].values()):
             raise ValueError("Demo runtime changed while copying")
     write_json(build_dir / 'graphics-builds.json', {"schema_version": 1, "builds": identities,
         "filesystemSource": {"url": root_url, "verification": "release-manifest"},
         "demoSource": "shared published archives"})
+    write_demo_player(build_dir, branch, build_number, demos, identities)
     render_build_demo_html(build_dir, branch, build_number, demos, runners)
     prune_old_demo_builds(site_dir, branch_slug, keep)
     render_demos_html(site_dir, branch, branch_slug, build_number, demos, runners)
@@ -1257,6 +1167,7 @@ def discover_demos(demo_source):
         raise FileNotFoundError(f"Demo source not found: {demo_source}")
 
     manifest = load_demo_manifest(demo_source)
+    defaults = demo_manifest_entries(read_json(DEMO_THEME.parent / "demos.example.json", {}))
     has_manifest = (demo_source / "demos.json").is_file()
     available_zip_names = {path.name for path in demo_source.glob("*.zip")}
     default_root = (
@@ -1288,7 +1199,8 @@ def discover_demos(demo_source):
         ):
             continue
         manifest_entry = manifest.get(zip_path.name, {})
-        program = manifest_entry.get("exe") or manifest_entry.get("program") or find_demo_program(zip_path)
+        asset = demo_archive_info(zip_path)
+        program = manifest_entry.get("exe") or manifest_entry.get("program") or asset["program"]
         root = normalize_demo_root(
             manifest_entry.get("root", manifest_entry.get("rootZip")), default_root
         )
@@ -1306,6 +1218,8 @@ def discover_demos(demo_source):
         demos.append(
             {
                 "zip": zip_path.name,
+                **demo_display_fields(zip_path.name, manifest_entry, defaults),
+                "archive": asset["archive"],
                 "stem": zip_path.stem,
                 "imageVersion": image_version,
                 "title": manifest_entry.get("title") or title_from_zip(zip_path),
@@ -1313,7 +1227,7 @@ def discover_demos(demo_source):
                 "program": normalize_demo_program(program),
                 "root": root,
                 "directDrawRenderer": renderer,
-                "zipParam": "overlay" if is_overlay_demo(zip_path) else "app",
+                "zipParam": asset["zipParam"],
                 "windowsVersion": manifest_entry.get(
                     "windowsVersion", manifest_entry.get("winVersion")
                 ),
@@ -1368,7 +1282,7 @@ def demo_build_identities(demo_source, runners, root_reports, *, commit=None):
         roots[name] = value
     result = {}
     for runner in runners:
-        runtime = webgl_build_identity.runtime_identity(Path(runner["source"]))
+        runtime = demo_runtime_identity(runner["source"])
         result[runner["mode"]] = {name: webgl_build_identity.build_identity(
             mode=runner["mode"], runtime=runtime, filesystem=value, commit=commit)
             for name, value in roots.items()}
@@ -1433,7 +1347,7 @@ def update_demos(
         shutil.copy2(root_zip, build_dir / root_zip_name)
 
     for runner in runners:
-        copy_tree_contents(runner["source"], build_dir / runner["mode"], skip_zip=True)
+        copy_demo_runner(runner["source"], build_dir / runner["mode"])
     build_images_dir = build_dir / "images"
     build_images_dir.mkdir(parents=True, exist_ok=True)
     for demo in demos:
@@ -1464,6 +1378,7 @@ def update_demos(
                     raise ValueError(f"Demo root changed while copying: {root_name}")
         write_json(build_dir / "graphics-builds.json", {"schema_version": 1, "builds": build_identities})
 
+    write_demo_player(build_dir, branch, build_number, demos, build_identities)
     render_build_demo_html(build_dir, branch, build_number, demos, runners)
     prune_old_demo_builds(site_dir, branch_slug, keep)
     render_demos_html(site_dir, branch, branch_slug, build_number, demos, runners)
@@ -1597,6 +1512,8 @@ def main():
             if demo_runners and not args.validate_demo_roots_only:
                 build_identities = demo_build_identities(args.demo_source, demo_runners,
                     root_reports, commit=args.commit)
+                for demo in discovered_demos:
+                    demo["filesystemVersion"] = root_reports[demo["root"]]["filesystem_version"]
         except (
             OSError,
             ValueError,

@@ -99,6 +99,7 @@ public:
 	
 	void addCursor(const XCursorPtr& cursor);
 	XCursorPtr getCursor(U32 id);
+	int removeCursor(U32 id);
 	void updateCursor(const XWindowPtr& wnd);
 
 	void iterateEventMask(U32 wndId, U32 mask, std::function<void(const DisplayDataPtr& data)> callback);

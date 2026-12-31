@@ -33,6 +33,7 @@
 #include "../x11/x11.h"
 #include "kunixsocket.h"
 #include "devcdrom.h"
+#include "dsound_mixer.h"
 #include "../io/fsiso.h"
 
 #include <stdlib.h>
@@ -2940,6 +2941,9 @@ U32 KProcess::memfd_create(BString name, U32 flags) {
 }
 
 U32 KProcess::prctl(U32 option, U32 arg2) {
+    if (option == DSoundMixer::option) {
+        return DSoundMixer::process(memory, arg2);
+    }
     if (option == 15) { // PR_SET_NAME
         this->name = memory->readString(arg2);
         return 0;

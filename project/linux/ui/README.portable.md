@@ -10,7 +10,7 @@ Run the command for your distribution once.
 **Debian 13+, Ubuntu 24.04+ or Linux Mint 22+**
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 libsdl2-2.0-0 \
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
   libcurl4t64 libgl1 libx11-6 libwayland-client0 libvulkan1 \
   ca-certificates hicolor-icon-theme zenity
 ```
@@ -18,7 +18,7 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 libsdl2-2.0-0 \
 **Fedora**
 
 ```sh
-sudo dnf install python3-gobject gtk4 libadwaita sdl2-compat \
+sudo dnf install python3-gobject gtk4 libadwaita \
   libcurl libglvnd-glx libX11 libwayland-client vulkan-loader \
   ca-certificates hicolor-icon-theme zenity
 ```

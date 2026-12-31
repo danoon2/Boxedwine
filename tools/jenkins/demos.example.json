@@ -1,6 +1,9 @@
 {
   "demos": {
     "aoe-overlay.zip": {
+      "year": 1997,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Age of Empires Trial (1997 DirectDraw)",
       "exe": "c:/aoe.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -14,6 +17,9 @@
       "description": "Gather resources and build a civilization in the original strategy demo."
     },
     "MaxPayneDemo.zip": {
+      "year": 2001,
+      "genre": "Action",
+      "type": "Games",
       "title": "Max Payne Demo (2001 D3D 8)",
       "exe": "MaxPayneDemo.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -27,6 +33,9 @@
       "description": "Try Max Payne's third-person action and Bullet Time."
     },
     "simtower-demo-overlay.zip": {
+      "year": 1994,
+      "genre": "Tower building",
+      "type": "Games",
       "title": "SimTower Demo (1994 WinG)",
       "exe": "c:/simtower-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -40,6 +49,9 @@
       "description": "Build a tower in the interactive SimTower demo. This is a time-limited tour."
     },
     "Simcity3000Demo.zip": {
+      "year": 1999,
+      "genre": "City building",
+      "type": "Games",
       "title": "SimCity 3000 Demo (1999 DirectDraw)",
       "exe": "SC3/sc3demo.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -54,6 +66,9 @@
       "description": "Build and manage a city in the interactive SimCity 3000 demo."
     },
     "SystemShock2Demo-r3.zip": {
+      "year": 1999,
+      "genre": "Action RPG",
+      "type": "Games",
       "title": "System Shock 2 Demo (1999 D3D 6)",
       "exe": "c:/system-shock2-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -67,6 +82,11 @@
       "description": "Explore the starship Von Braun in this science-fiction action RPG."
     },
     "pinball.zip": {
+      "year": 1995,
+      "genre": "Arcade",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Press F8 to open Player Controls and select Enable Joystick. Press F3 to resume if the game pauses.",
       "title": "Full Tilt! Pinball Demo (1995)",
       "exe": "DEMO.EXE",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -78,6 +98,9 @@
       "description": "Try the Space Cadet table in this classic pinball demo."
     },
     "c3.zip": {
+      "year": 1998,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Caesar III Demo (1998 DirectDraw)",
       "exe": "c:/c3.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -90,6 +113,9 @@
       "description": "Build a Roman city and keep its citizens happy."
     },
     "TombRaider3.zip": {
+      "year": 1998,
+      "genre": "Adventure",
+      "type": "Games",
       "title": "Tomb Raider III Demo (1998 D3D 6)",
       "exe": "cmd",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -102,6 +128,10 @@
       "description": "Explore, climb, and solve puzzles with Lara Croft."
     },
     "mw3.zip": {
+      "year": 1999,
+      "genre": "Simulation",
+      "type": "Games",
+      "displayTitle": "MechWarrior 3",
       "title": "Mech Warrior 3 Demo (1999 D3D 6)",
       "exe": "mech3demo.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -113,7 +143,11 @@
       "description": "Take the controls of a BattleMech in this combat demo."
     },
     "drowned.zip": {
-      "title": "Drowed God Demo (1996)",
+      "year": 1996,
+      "genre": "Adventure",
+      "type": "Games",
+      "displayTitle": "Drowned God",
+      "title": "Drowned God Demo (1996)",
       "exe": "drowngod.bat",
       "root": "TinyCore15Wine11.0-web.zip",
       "zipParam": "app",
@@ -125,6 +159,9 @@
       "description": "Explore a strange world of conspiracies and puzzles."
     },
     "javasolitaire.zip": {
+      "year": 2007,
+      "genre": "Cards",
+      "type": "Games",
       "title": "Java Solitaire (2007)",
       "exe": "java8jre/bin/java.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -137,6 +174,8 @@
       "description": "Settle in for a game of Klondike solitaire."
     },
     "abiword.zip": {
+      "genre": "Word processor",
+      "type": "Apps",
       "title": "AbiWord",
       "exe": "ABIWORD.EXE",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -148,6 +187,9 @@
       "description": "Try a lightweight desktop word processor."
     },
     "3dmark2001se.zip": {
+      "year": 2002,
+      "genre": "3D graphics",
+      "type": "Benchmarks",
       "title": "3DMark2001 SE (2002 D3D 8.1)",
       "exe": "c:/3dmark2001se.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -161,6 +203,9 @@
       "description": "Watch the graphics tests from this early 2000s benchmark."
     },
     "3dmark03.zip": {
+      "year": 2003,
+      "genre": "3D graphics",
+      "type": "Benchmarks",
       "title": "3DMark03 (2003 D3D 9)",
       "exe": "c:/3dmark03.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -175,6 +220,9 @@
       "description": "Explore the Wings of Fury, Battle of Proxycon, Troll's Lair and Mother Nature graphics tests."
     },
     "mdkperf.zip": {
+      "year": 1999,
+      "genre": "Graphics",
+      "type": "Benchmarks",
       "title": "MDK Performance Test (1999 DirectDraw)",
       "exe": "PERF_W95.EXE",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -189,6 +237,10 @@
       "description": "Run the performance test distributed with MDK."
     },
     "videodd1.zip": {
+      "year": 2003,
+      "genre": "2D graphics",
+      "type": "Benchmarks",
+      "displayTitle": "VideoDD",
       "title": "VideoDD Benchmark (2003 DirectDraw)",
       "exe": "onedd.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -201,6 +253,9 @@
       "description": "Try a small benchmark for 2D graphics performance."
     },
     "pharaoh-demo-overlay.zip": {
+      "year": 1999,
+      "genre": "City building",
+      "type": "Games",
       "title": "Pharaoh Demo (1999 DirectDraw)",
       "exe": "c:/pharaoh-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -215,6 +270,9 @@
       "description": "Build a city in ancient Egypt across three demo missions."
     },
     "EvenMoreContraptionsDemo.zip": {
+      "year": 2001,
+      "genre": "Puzzle",
+      "type": "Games",
       "title": "The Incredible Machine: Even More Contraptions Demo (2001 DirectDraw)",
       "exe": "EvenMore Demo.exe",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -229,6 +287,9 @@
       "description": "Build playful machines and solve puzzles."
     },
     "force-commander-demo-overlay.zip": {
+      "year": 2000,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Star Wars: Force Commander Demo (2000 Direct3D)",
       "exe": "c:/force-commander-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -242,6 +303,9 @@
       "description": "Command Imperial troops and vehicles in a 3D Star Wars real-time strategy game."
     },
     "steel-soldiers-demo-overlay.zip": {
+      "year": 2001,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Z: Steel Soldiers Demo (2001 Direct3D)",
       "exe": "c:/steel-soldiers-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -255,6 +319,9 @@
       "description": "Command robot infantry and armored vehicles in a 3D strategy game."
     },
     "world-of-goo-demo-overlay.zip": {
+      "year": 2008,
+      "genre": "Puzzle",
+      "type": "Games",
       "title": "World of Goo Demo (2008 Direct3D)",
       "exe": "c:/world-of-goo-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -268,6 +335,9 @@
       "description": "Build bridges and towers from living goo balls in the first chapter of this physics puzzle game."
     },
     "settlers4-demo-overlay.zip": {
+      "year": 2001,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "The Settlers IV Demo (2001 Direct3D)",
       "exe": "c:/settlers4-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -281,6 +351,9 @@
       "description": "Build a settlement and manage its resources."
     },
     "tropico-demo-overlay.zip": {
+      "year": 2001,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Tropico Demo (2001)",
       "exe": "c:/tropico-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -294,6 +367,9 @@
       "description": "Build and govern a Caribbean island for up to 50 years."
     },
     "the-movies-demo-overlay.zip": {
+      "year": 2006,
+      "genre": "Simulation",
+      "type": "Games",
       "title": "The Movies Demo (2006 Direct3D)",
       "exe": "c:/the-movies-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -307,6 +383,9 @@
       "description": "Build and run a Hollywood studio."
     },
     "mechcommander2-demo-overlay.zip": {
+      "year": 2001,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "MechCommander 2 Demo (2001 Direct3D)",
       "exe": "c:/mechcommander2-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -320,6 +399,11 @@
       "description": "Command a mercenary company of BattleMechs in real-time tactical combat."
     },
     "monkey-island-demo-overlay.zip": {
+      "year": 2000,
+      "genre": "Adventure",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Use the keyboard for menus. After the opening dialogue, use the stick to turn and walk.",
       "title": "Escape from Monkey Island Demo (2000 Direct3D)",
       "exe": "c:/monkey-island-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -333,6 +417,9 @@
       "description": "Join Guybrush Threepwood for a comic pirate adventure on Melee Island."
     },
     "links2003-demo-overlay.zip": {
+      "year": 2002,
+      "genre": "Sports",
+      "type": "Games",
       "title": "Links 2003 Demo (2002 Direct3D)",
       "exe": "c:/links2003-demo.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -346,6 +433,9 @@
       "description": "Play nine holes at Skeleton Coast with Sergio Garcia."
     },
     "galactic-battlegrounds-trial-overlay.zip": {
+      "year": 2001,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Star Wars: Galactic Battlegrounds Trial (2001 DirectDraw)",
       "exe": "c:/galactic-battlegrounds-trial.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -360,6 +450,9 @@
       "description": "Lead Darth Vader and Imperial troops into battle on Yavin IV."
     },
     "web-3dmark05-v56-r2.zip": {
+      "year": 2004,
+      "genre": "3D graphics",
+      "type": "Benchmarks",
       "title": "3DMark05",
       "exe": "c:/web-3dmark05.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -375,6 +468,9 @@
       "description": "Watch detailed 3D scenes from this mid-2000s graphics benchmark."
     },
     "web-bang-v56-r2.zip": {
+      "year": 1990,
+      "genre": "Artillery",
+      "type": "Games",
       "title": "Bang! Bang!",
       "exe": "c:/web-bang.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -388,6 +484,9 @@
       "description": "Aim a cannon across the landscape in this classic artillery game."
     },
     "web-basstour-v56-r2.zip": {
+      "year": 1998,
+      "genre": "Fishing",
+      "type": "Games",
       "title": "BassTour Professional",
       "exe": "c:/web-basstour.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -401,6 +500,9 @@
       "description": "Head out on the lake and try your hand at bass fishing."
     },
     "web-brokensword-v56-r2.zip": {
+      "year": 1996,
+      "genre": "Adventure",
+      "type": "Games",
       "title": "Broken Sword",
       "exe": "c:/web-brokensword.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -415,6 +517,9 @@
       "description": "Explore Paris and unravel a mystery in this point-and-click adventure."
     },
     "web-castle-v56-r2.zip": {
+      "year": 1992,
+      "genre": "Role-playing",
+      "type": "Games",
       "title": "Castle of the Winds",
       "exe": "c:/web-castle.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -428,6 +533,11 @@
       "description": "Explore dungeons, collect treasure, and face monsters in a Norse-inspired adventure."
     },
     "web-daytona-v56-r2.zip": {
+      "year": 1996,
+      "genre": "Racing",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Select Option → Change Control → PC Pad. Use the keyboard to start the race.",
       "title": "Daytona USA",
       "exe": "c:/web-daytona.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -441,6 +551,9 @@
       "description": "Take a stock car onto the track in Sega's arcade racing demo."
     },
     "web-deadlock-v56-r2.zip": {
+      "year": 1996,
+      "genre": "Strategy",
+      "type": "Games",
       "title": "Deadlock",
       "exe": "c:/web-deadlock.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -454,6 +567,11 @@
       "description": "Build a colony and compete for control of an alien world."
     },
     "web-descent3-v56-r3.zip": {
+      "year": 1999,
+      "genre": "Action",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Open Options → Config → Joy/Mouse to assign the stick and buttons.",
       "title": "Descent 3",
       "exe": "c:/web-descent3.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -468,6 +586,9 @@
       "description": "Pilot a combat ship through twisting passages and open terrain."
     },
     "web-diablo2-v56-r2.zip": {
+      "year": 2000,
+      "genre": "Action RPG",
+      "type": "Games",
       "title": "Diablo II Shareware",
       "exe": "c:/web-diablo2.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -482,6 +603,10 @@
       "description": "Battle monsters and collect equipment in Diablo II's shareware adventure."
     },
     "web-f16-v56-r2.zip": {
+      "year": 1998,
+      "genre": "Flight simulation",
+      "type": "Games",
+      "supportsController": true,
       "title": "F-16 Multirole Fighter",
       "exe": "cmd",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -497,6 +622,11 @@
       "description": "Fly an F-16 and take on a combat mission."
     },
     "web-f22-v56-r2.zip": {
+      "year": 1997,
+      "genre": "Flight simulation",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Press a controller button while the game loads. Use the stick to steer once the plane is rolling.",
       "title": "F-22 Raptor",
       "exe": "c:/web-f22.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -511,6 +641,11 @@
       "description": "Take the controls of an F-22 in a combat flight demo."
     },
     "web-firefight-v56-r2.zip": {
+      "year": 1996,
+      "genre": "Action",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "In the launcher, open Options → Controls and select Joystick + Keyboard.",
       "title": "Fire Fight",
       "exe": "c:/web-firefight.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -525,6 +660,11 @@
       "description": "Pilot a futuristic craft across an overhead battlefield."
     },
     "web-halflife-v56-r3.zip": {
+      "year": 1999,
+      "genre": "Action",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Open Configuration → Controls → Advanced controls and enable Joystick. Select Joystick look to aim with the stick.",
       "title": "Half-Life: Uplink",
       "exe": "c:/web-halflife.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -538,7 +678,29 @@
       },
       "description": "Play a standalone Half-Life mission as Gordon Freeman."
     },
+    "halo.zip": {
+      "year": 2003,
+      "genre": "Action",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "In Settings → Gamepads, select your controller from Available Devices on the right to add it to your profile. Then open Settings → Controls Setup to map the buttons.",
+      "title": "Halo Trial (2003 D3D 9)",
+      "exe": "halo.exe",
+      "root": "TinyCore15Wine11.0-web.zip",
+      "zipParam": "app",
+      "urlParams": {
+        "args": "-novideo -vidmode 640,480,60",
+        "resolution": "640x480",
+        "registry": "gl",
+        "wine-override": "nomono",
+        "auto": "true"
+      },
+      "description": "Play The Silent Cartographer. Select Capture mouse to turn freely and press Esc to release the pointer."
+    },
     "web-motorhead-v56-r2.zip": {
+      "year": 1998,
+      "genre": "Racing",
+      "type": "Games",
       "title": "Motorhead",
       "exe": "c:/web-motorhead.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -554,6 +716,9 @@
       "description": "Race through futuristic streets in this high-speed driving demo."
     },
     "web-netsurf-v56-r3.zip": {
+      "year": 2020,
+      "genre": "Web browser",
+      "type": "Apps",
       "title": "NetSurf",
       "exe": "c:/web-netsurf.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -568,6 +733,11 @@
       "description": "Explore a lightweight desktop web browser."
     },
     "web-nfshp2-v56-r3.zip": {
+      "year": 2002,
+      "genre": "Racing",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Open Options → Controller Options to change your controller mappings.",
       "title": "Need for Speed: Hot Pursuit 2",
       "exe": "c:/web-nfshp2.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -582,6 +752,11 @@
       "description": "Race exotic cars and evade the police in this driving demo."
     },
     "web-nitemare-v56-r2.zip": {
+      "year": 1994,
+      "genre": "Action",
+      "type": "Games",
+      "supportsController": true,
+      "controllerSetup": "Open Configure Game → Hardware. Highlight Joystick, press Space to enable it, then select Save.",
       "title": "Nitemare 3D",
       "exe": "c:/web-nitemare.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -596,6 +771,9 @@
       "description": "Explore monster-filled corridors in a spooky first-person adventure."
     },
     "web-norse-v56-r2.zip": {
+      "year": 1997,
+      "genre": "Puzzle platformer",
+      "type": "Games",
       "title": "Norse by Norse West",
       "exe": "c:/web-norse.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -610,6 +788,8 @@
       "description": "Combine the abilities of a band of heroes to solve platforming puzzles."
     },
     "web-opentdd-v56-r3.zip": {
+      "genre": "Transport simulation",
+      "type": "Games",
       "title": "OpenTTD",
       "exe": "c:/web-opentdd.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -623,6 +803,9 @@
       "description": "Build a transport network with trains, roads, ships, and aircraft."
     },
     "web-rct1-v56-r2.zip": {
+      "year": 1999,
+      "genre": "Theme park simulation",
+      "type": "Games",
       "title": "RollerCoaster Tycoon",
       "exe": "c:/web-rct1.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -637,6 +820,8 @@
       "description": "Build rides, welcome visitors, and manage your own theme park."
     },
     "web-realdeal-v56-r2.zip": {
+      "genre": "Cards",
+      "type": "Games",
       "title": "The Real Deal",
       "exe": "c:/web-realdeal.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -650,6 +835,9 @@
       "description": "Sit down for a game of cards in this classic desktop collection."
     },
     "web-spherejongg-v56-r2.zip": {
+      "year": 1995,
+      "genre": "Puzzle",
+      "type": "Games",
       "title": "Spherejongg",
       "exe": "c:/web-spherejongg.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -664,6 +852,9 @@
       "description": "Match pairs of patterned spheres to clear the board."
     },
     "web-thief-v56-r3.zip": {
+      "year": 1998,
+      "genre": "Stealth",
+      "type": "Games",
       "title": "Thief",
       "exe": "c:/web-thief.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -678,6 +869,9 @@
       "description": "Move through the shadows and put your stealth skills to the test."
     },
     "web-winroids-v56-r2.zip": {
+      "year": 1994,
+      "genre": "Arcade",
+      "type": "Games",
       "title": "WinRoids",
       "exe": "c:/web-winroids.bat",
       "root": "TinyCore15Wine11.0-web.zip",
@@ -692,6 +886,9 @@
       "description": "Steer a spaceship and blast drifting asteroids."
     },
     "web-wintrek-v56-r2.zip": {
+      "year": 1992,
+      "genre": "Space strategy",
+      "type": "Games",
       "title": "WinTrek",
       "exe": "c:/web-wintrek.bat",
       "root": "TinyCore15Wine11.0-web.zip",

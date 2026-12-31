@@ -22,6 +22,21 @@ def program_from_names(names, stem):
     return min(choices, key=lambda name: (name.count('/'), len(name), name.lower())) if choices else ''
 
 
+def demo_archive_info(path):
+    """Identify replacements without reading gigabytes of compressed game data."""
+    size = path.stat().st_size
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        # Names, order and CRCs distinguish even equal-size edits. Ignore server
+        # timestamps and paths so all build copies use the same browser key.
+        digest = hashlib.sha256()
+        for item in archive.infolist():
+            digest.update(json.dumps([item.filename, item.CRC, item.file_size]).encode())
+    return {'zip': path.name, 'program': program_from_names(names, path.stem),
+            'zipParam': 'overlay' if any(name.startswith('home/username/.wine/drive_c/') for name in names) else 'app',
+            'archive': {'bytes': size, 'revision': digest.hexdigest()}}
+
+
 def safe_path(site, relative):
     parts = PurePosixPath(relative).parts
     if not parts or relative != '/'.join(parts) or any(p in ('.', '..') for p in parts) or '\\' in relative:
@@ -71,10 +86,7 @@ def snapshot(site, demos=False):
         for path in sorted(apps.glob('*.zip'), key=lambda p: p.name.lower()):
             if path.name not in selected or path.name.lower().startswith(('boxedwine', 'tinycore')):
                 continue
-            with zipfile.ZipFile(path) as archive:
-                names = archive.namelist()
-            item = {'zip': path.name, 'program': program_from_names(names, path.stem),
-                    'zipParam': 'overlay' if any(name.startswith('home/username/.wine/drive_c/') for name in names) else 'app'}
+            item = demo_archive_info(path)
             for image in (apps / 'images' / (path.stem + '.png'), site / 'demos/images' / (path.stem + '.png')):
                 if image.is_file():
                     item['imagePath'] = image.relative_to(site).as_posix()

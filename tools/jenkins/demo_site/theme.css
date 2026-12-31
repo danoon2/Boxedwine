@@ -1,0 +1,52 @@
+@font-face {font-family:'DM Sans';src:url('@@FONTS@@DMSans400.woff2') format('woff2');font-weight:100 1000;font-display:swap}
+@font-face {font-family:'IBM Plex Mono';src:url('@@FONTS@@IBMPlexMono500.woff2') format('woff2');font-weight:500 600;font-display:swap}
+* {box-sizing:border-box}
+html,body,h1,h2,p {margin:0}
+body {--bar:0px;color:#232a49;font-family:'DM Sans',Arial,sans-serif}
+a,button {color:inherit;text-decoration:none;font:inherit;cursor:pointer}
+button {border:0;padding:0;background:none}
+a:focus-visible,button:focus-visible {outline:3px solid currentColor;outline-offset:4px}
+svg,img {display:block;max-width:100%}
+
+@media(prefers-color-scheme:dark){
+  :root {
+    color-scheme:dark;
+    --night:#293c56;
+    --cloud:#3c526f;
+    --cloud-edge:#4a627f;
+    --shelf:#172536;
+    --seam:#0e1c2c;
+    --shelf-edge:#394b60;
+    --copy:#d8e5f6;
+    --bright:#f2f6ff;
+    --title:#fff6d9;
+    --title-shadow:#111e37;
+    --link:#99daff;
+    --focus:#ffe48c;
+    --divider:#445871;
+    --rule:#546984;
+    --star:#ffebac;
+    --spark:#cee4ff;
+    --dust:#758eae;
+    --line:#101a31;
+    --recess:#26354e;
+    --side:#4b607c;
+    --bevel:#7288a4;
+    --case-bottom:#889cb5;
+    --case:#a1b4cb;
+    --key:#bacde3;
+    --shine:#e1f2ff;
+    --shadow:#1d2c43;
+    --panel:#354d69;
+    --hover:#46607e;
+    --field-line:#829ab8;
+    --muted:#b0c5df;
+    --well:#0e1929;
+    --button-text:#202843;
+  }
+  .night-scene {display:block;position:absolute;inset:0;pointer-events:none;z-index:-1;overflow:hidden}
+  .night-dust {position:absolute;inset:0;color:var(--dust)}
+  .night-moon {position:absolute;width:clamp(54px,5vw,84px);top:8%;left:46%}
+  .night-scene + .clouds {color:var(--cloud)}
+  .clouds svg {filter:drop-shadow(0 -3px var(--cloud-edge))}
+}

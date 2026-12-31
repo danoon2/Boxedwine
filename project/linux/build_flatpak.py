@@ -4,6 +4,7 @@
 """Build a native, single-file Boxedwine Flatpak without installing it."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -39,6 +40,14 @@ def build(jobs):
         inputs = work / 'inputs'
         inputs.mkdir()
         source_archive(inputs / 'source.tar')
+        # The sandbox has no network access. Stage the pinned SDL source
+        # for SDKs that do not ship SDL3 development files.
+        source = json.loads((LINUX.parents[1] / 'resources/sdl3.lock.json').read_text())['source']
+        with urllib.request.urlopen(source['url'], timeout=90) as response:
+            archive = response.read()
+        if hashlib.sha256(archive).hexdigest() != source['sha256']:
+            raise ValueError('SDL source checksum mismatch')
+        (inputs / 'sdl3.tar.gz').write_bytes(archive)
         with urllib.request.urlopen(ZENITY, timeout=90) as response:
             archive = response.read()
         if hashlib.sha256(archive).hexdigest() != ZENITY_SHA256:

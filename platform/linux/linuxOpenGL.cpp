@@ -1,8 +1,9 @@
 /* Copyright (C) 2012-2026 The BoxedWine Team. GPL-2.0-or-later. */
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <GL/glx.h>
+#include "../sdl/sdlWindow.h"
 #include <EGL/egl.h>
-#include <SDL_opengl.h>
+#include <SDL3/SDL_opengl.h>
 #include "linuxOpenGL.h"
 #include <mutex>
 #include <atomic>
@@ -55,7 +56,7 @@ struct Presentation {
     LOAD_GLX(glXMakeContextCurrent)
     LOAD_GLX(glXSwapBuffers)
 #undef LOAD_GLX
-    void* eglLibrary = nullptr;
+    SDL_SharedObject* eglLibrary = nullptr;
     EGLDisplay eglDisplay = EGL_NO_DISPLAY;
     EGLSurface eglWindow = EGL_NO_SURFACE, eglBacking = EGL_NO_SURFACE;
     EGLConfig eglConfig = nullptr;
@@ -152,7 +153,7 @@ struct Presentation {
         if (!useEgl && eglDisplay != EGL_NO_DISPLAY && eglWindow != EGL_NO_SURFACE &&
                 eglGetCurrentContext && eglGetCurrentContext() == (EGLContext)SDL_GL_GetCurrentContext()) return false;
         SDL_ClearError();
-        if (interval < 0) interval = SDL_GL_GetSwapInterval();
+        if (interval < 0) interval = sdlSwapInterval();
         if (!useEgl && (!glXGetCurrentDisplay || !glXGetCurrentDrawable ||
                 !glXGetCurrentContext || !glXQueryContext || !glXChooseFBConfig ||
                 !glXCreatePbuffer || !glXDestroyPbuffer || !glXMakeContextCurrent || !glXSwapBuffers)) {
@@ -182,7 +183,7 @@ struct Presentation {
             GLXFBConfig* choices = glXChooseFBConfig(display, screen, attributes, &count);
             if (choices && count) config = choices[0];
             // XFree is resolved dynamically to avoid adding a direct Xlib dependency.
-            void* xlib = SDL_LoadObject("libX11.so.6");
+            SDL_SharedObject* xlib = SDL_LoadObject("libX11.so.6");
             auto freeX = xlib ? reinterpret_cast<int (*)(void*)>(SDL_LoadFunction(xlib, "XFree")) : nullptr;
             if (choices && freeX) freeX(choices);
             if (xlib) SDL_UnloadObject(xlib);
@@ -195,12 +196,12 @@ struct Presentation {
         doubleBuffered = doubleBuffer != GL_FALSE;
         if (backingWindow) {
             SDL_GLContext context = SDL_GL_GetCurrentContext();
-            if (SDL_GL_MakeCurrent(backingWindow, context) != 0) return false;
+            if (!SDL_GL_MakeCurrent(backingWindow, context)) return false;
             eglBacking = eglGetCurrentSurface(EGL_DRAW);
             // A hidden surface never receives compositor frame callbacks.
             // Keep its swaps unthrottled and leave visible-window pacing to SDL.
             eglSwapInterval(eglDisplay, 0);
-            if (SDL_GL_MakeCurrent(window, context) != 0) return false;
+            if (!SDL_GL_MakeCurrent(window, context)) return false;
         }
         initialized = true;
         return true;
@@ -251,7 +252,7 @@ struct Presentation {
         }
         SDL_GLContext context = currentContext();
         int hostWidth = 0, hostHeight = 0;
-        SDL_GL_GetDrawableSize(window, &hostWidth, &hostHeight);
+        SDL_GetWindowSizeInPixels(window, &hostWidth, &hostHeight);
         auto viewport = OpenGLViewport::fit(hostWidth, hostHeight, backingWidth, backingHeight, aspect);
         if (!viewport.valid()) return false;
 
@@ -261,7 +262,7 @@ struct Presentation {
         // GL calls, framebuffer names, textures or shaders need translating.
         if (!makeCurrent(context, true)) return false;
         // The swap interval belongs to the drawable, not the guest context.
-        if (SDL_GL_GetSwapInterval() != interval.load()) SDL_GL_SetSwapInterval(interval.load());
+        if (sdlSwapInterval() != interval.load()) SDL_GL_SetSwapInterval(interval.load());
         GLint readFbo = 0, drawFbo = 0, readBuffer = 0, drawBuffer = 0;
         gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
         gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
@@ -289,7 +290,7 @@ struct Presentation {
             viewport.x, bottom, viewport.x + viewport.width, bottom + viewport.height,
             GL_COLOR_BUFFER_BIT, GL_LINEAR);
         bool displayed = true;
-        if (doubleBuffered) SDL_GL_SwapWindow(window);
+        if (doubleBuffered) displayed = SDL_GL_SwapWindow(window);
         else gl.glFlush();
 
         gl.glReadBuffer(readBuffer);
@@ -311,7 +312,7 @@ struct Presentation {
 };
 
 Presentation* presentation(SDL_Window* window) {
-    return (Presentation*)SDL_GetWindowData(window, presentationKey);
+    return (Presentation*)SDL_GetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
 }
 }
 
@@ -321,11 +322,12 @@ bool linuxOpenGLConfigureFullscreen(SDL_Window* window, int width, int height, b
         // Wayland EGL configs commonly support windows but no pbuffers. SDL
         // creates a native EGL surface for a hidden window without mapping a
         // desktop toplevel. Keep it guest-sized and never show it.
-        p->backingWindow = SDL_CreateWindow("Boxedwine OpenGL backing", 0, 0, width, height,
+        p->backingWindow = createSdlWindow("Boxedwine OpenGL backing", 0, 0, width, height,
             SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         if (!p->backingWindow) { delete p; return false; }
     }
-    delete (Presentation*)SDL_SetWindowData(window, presentationKey, p);
+    delete (Presentation*)SDL_GetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), presentationKey, p);
     return true;
 }
 
@@ -372,7 +374,7 @@ OpenGLViewport linuxOpenGLGetViewport(SDL_Window* window) {
 
 bool linuxOpenGLMakeCurrent(SDL_Window* window, SDL_GLContext context) {
     if (SDL_GL_GetCurrentWindow() != window || SDL_GL_GetCurrentContext() != context) {
-        if (SDL_GL_MakeCurrent(window, context) != 0) return false;
+        if (!SDL_GL_MakeCurrent(window, context)) return false;
     }
     auto p = presentation(window);
     if (!p || !p->enabled) return true;
@@ -382,7 +384,7 @@ bool linuxOpenGLMakeCurrent(SDL_Window* window, SDL_GLContext context) {
 
 bool linuxOpenGLSetSwapInterval(SDL_Window* window, int interval) {
     if (auto p = presentation(window)) { p->interval = interval; if (p->enabled) return true; }
-    return SDL_GL_GetSwapInterval() == interval || SDL_GL_SetSwapInterval(interval) == 0;
+    return sdlSwapInterval() == interval || SDL_GL_SetSwapInterval(interval);
 }
 
 bool linuxOpenGLSwapBuffers(SDL_Window* window, bool swap) {
@@ -403,7 +405,8 @@ bool linuxOpenGLSwapBuffers(SDL_Window* window, bool swap) {
 }
 
 void linuxOpenGLDestroyWindow(SDL_Window* window) {
-    delete (Presentation*)SDL_SetWindowData(window, presentationKey, nullptr);
+    delete (Presentation*)SDL_GetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), presentationKey, nullptr);
 }
 
 #endif

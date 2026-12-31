@@ -1,0 +1,298 @@
+Subject: [PATCH] dmime: Honor AudioPath volume for active and queued wave segments
+
+Carry the selected path through PlaySegmentEx and dispatch. Track wave
+buffers per path so changing music volume in Rise of Nations does not
+change effects that share downloaded samples. Apply the target gain
+immediately, including on currently playing buffers.
+
+diff --git a/dlls/dmime/audiopath.c b/dlls/dmime/audiopath.c
+--- a/dlls/dmime/audiopath.c
++++ b/dlls/dmime/audiopath.c
+@@ -30,7 +30,27 @@
+     IDirectSoundBuffer*       pPrimary;
+
+     BOOL fActive;
++    SRWLOCK lock;
++    LONG volume;
++    struct list waves;
+ };
++
++/* DuplicateSoundBuffer shares the samples but gives each path its own
++ * playback cursor and gain, even when the segment is shared. */
++struct path_wave
++{
++    struct list entry;
++    IDirectSoundBuffer *source, *buffer;
++    LONG volume;
++};
++
++static void release_wave(struct path_wave *wave)
++{
++    list_remove(&wave->entry);
++    IDirectSoundBuffer_Release(wave->buffer);
++    IDirectSoundBuffer_Release(wave->source);
++    free(wave);
++}
+
+ struct audio_path_pchannel_to_buffer
+ {
+@@ -128,6 +148,9 @@
+     TRACE("(%p): ref=%ld\n", This, ref);
+
+     if (ref == 0) {
++        struct path_wave *wave, *next;
++        LIST_FOR_EACH_ENTRY_SAFE(wave, next, &This->waves, struct path_wave, entry)
++            release_wave(wave);
+         if (This->pPrimary)
+             IDirectSoundBuffer_Release(This->pPrimary);
+         if (This->pDSBuffer)
+@@ -252,11 +275,36 @@
+     return S_OK;
+ }
+
++static void update_wave_volume(IDirectMusicAudioPathImpl *path, struct path_wave *wave)
++{
++    LONGLONG volume = (LONGLONG)path->volume + wave->volume;
++    LONG gain = min(DSBVOLUME_MAX, max(DSBVOLUME_MIN, volume));
++    HRESULT hr;
++
++    TRACE("path %p wave %p buffer %p volume %ld\n", path, wave->source, wave->buffer, gain);
++    if (FAILED(hr = IDirectSoundBuffer_SetVolume(wave->buffer, gain)))
++        WARN("Failed to set wave volume, hr %#lx\n", hr);
++}
++
+ static HRESULT WINAPI IDirectMusicAudioPathImpl_SetVolume (IDirectMusicAudioPath *iface, LONG lVolume, DWORD dwDuration)
+ {
+-  struct IDirectMusicAudioPathImpl *This = impl_from_IDirectMusicAudioPath(iface);
+-  FIXME("(%p, %li, %ld): stub\n", This, lVolume, dwDuration);
+-  return S_OK;
++    IDirectMusicAudioPathImpl *This = impl_from_IDirectMusicAudioPath(iface);
++    struct path_wave *wave, *next;
++    DWORD status;
++
++    TRACE("(%p, %li, %ld)\n", This, lVolume, dwDuration);
++    if (dwDuration) FIXME("Applying volume immediately instead of ramping over %lu ms\n", dwDuration);
++    AcquireSRWLockExclusive(&This->lock);
++    This->volume = lVolume;
++    LIST_FOR_EACH_ENTRY_SAFE(wave, next, &This->waves, struct path_wave, entry)
++    {
++        if (FAILED(IDirectSoundBuffer_GetStatus(wave->buffer, &status)) || !(status & DSBSTATUS_PLAYING))
++            release_wave(wave);
++        else
++            update_wave_volume(This, wave);
++    }
++    ReleaseSRWLockExclusive(&This->lock);
++    return S_OK;
+ }
+
+ static HRESULT WINAPI IDirectMusicAudioPathImpl_ConvertPChannel (IDirectMusicAudioPath *iface, DWORD dwPChannelIn, DWORD* pdwPChannelOut)
+@@ -275,6 +323,50 @@
+   IDirectMusicAudioPathImpl_SetVolume,
+   IDirectMusicAudioPathImpl_ConvertPChannel
+ };
++
++HRESULT audiopath_play_wave(IDirectMusicAudioPath *iface, IDirectSound *dsound, IDirectSoundBuffer *source, LONG volume)
++{
++    IDirectMusicAudioPathImpl *path;
++    struct path_wave *wave, *next, *current = NULL;
++    DWORD status;
++    HRESULT hr;
++
++    if (!iface || iface->lpVtbl != &DirectMusicAudioPathVtbl || !dsound)
++        return IDirectSoundBuffer_Play(source, 0, 0, 0);
++
++    path = impl_from_IDirectMusicAudioPath(iface);
++    AcquireSRWLockExclusive(&path->lock);
++    LIST_FOR_EACH_ENTRY_SAFE(wave, next, &path->waves, struct path_wave, entry)
++    {
++        if (wave->source == source)
++            current = wave;
++        else if (FAILED(IDirectSoundBuffer_GetStatus(wave->buffer, &status)) || !(status & DSBSTATUS_PLAYING))
++            release_wave(wave);
++    }
++    if (!current)
++    {
++        if (!(current = malloc(sizeof(*current))))
++        {
++            ReleaseSRWLockExclusive(&path->lock);
++            return E_OUTOFMEMORY;
++        }
++        if (FAILED(hr = IDirectSound_DuplicateSoundBuffer(dsound, source, &current->buffer)))
++        {
++            free(current);
++            ReleaseSRWLockExclusive(&path->lock);
++            WARN("Could not duplicate wave buffer, hr %#lx\n", hr);
++            return IDirectSoundBuffer_Play(source, 0, 0, 0);
++        }
++        current->source = source;
++        IDirectSoundBuffer_AddRef(source);
++        list_add_tail(&path->waves, &current->entry);
++    }
++    current->volume = volume;
++    update_wave_volume(path, current);
++    hr = IDirectSoundBuffer_Play(current->buffer, 0, 0, 0);
++    ReleaseSRWLockExclusive(&path->lock);
++    return hr;
++}
+
+ /* IDirectMusicObject */
+ static HRESULT WINAPI path_config_IDirectMusicObject_ParseDescriptor(IDirectMusicObject *iface,
+@@ -736,6 +828,8 @@
+
+     *ppobj = NULL;
+     if (!(obj = calloc(1, sizeof(*obj)))) return E_OUTOFMEMORY;
++    InitializeSRWLock(&obj->lock);
++    list_init(&obj->waves);
+     obj->IDirectMusicAudioPath_iface.lpVtbl = &DirectMusicAudioPathVtbl;
+     obj->ref = 1;
+
+diff --git a/dlls/dmime/dmime_private.h b/dlls/dmime/dmime_private.h
+--- a/dlls/dmime/dmime_private.h
++++ b/dlls/dmime/dmime_private.h
+@@ -77,8 +77,12 @@
+ extern void set_audiopath_dsound_buffer(IDirectMusicAudioPath*,IDirectSoundBuffer*);
+ extern void set_audiopath_primary_dsound_buffer(IDirectMusicAudioPath*,IDirectSoundBuffer*);
+
++HRESULT audiopath_play_wave(IDirectMusicAudioPath *path, IDirectSound *dsound, IDirectSoundBuffer *source, LONG volume);
++IDirectMusicAudioPath *segment_state_get_path(IDirectMusicSegmentState *state);
++void performance_set_wave_path(IDirectMusicPerformance *performance, DMUS_PMSG *msg, IDirectMusicSegmentState *state);
++
+ extern HRESULT segment_state_create(IDirectMusicSegment *segment, MUSIC_TIME start_time,
+-        IDirectMusicPerformance8 *performance, IDirectMusicSegmentState **ret_iface);
++        IDirectMusicPerformance8 *performance, IUnknown *path, IDirectMusicSegmentState **ret_iface);
+ extern HRESULT segment_state_play(IDirectMusicSegmentState *iface, IDirectMusicPerformance8 *performance);
+ extern HRESULT segment_state_tick(IDirectMusicSegmentState *iface, IDirectMusicPerformance8 *performance);
+ extern HRESULT segment_state_stop(IDirectMusicSegmentState *iface, IDirectMusicPerformance8 *performance);
+diff --git a/dlls/dmime/performance.c b/dlls/dmime/performance.c
+--- a/dlls/dmime/performance.c
++++ b/dlls/dmime/performance.c
+@@ -90,6 +90,7 @@
+ struct message
+ {
+     struct list entry;
++    IDirectMusicAudioPath *wave_path;
+     DMUS_PMSG msg;
+ };
+
+@@ -993,6 +994,7 @@
+         if (msg->pTool) IDirectMusicTool_Release(msg->pTool);
+         if (msg->pGraph) IDirectMusicGraph_Release(msg->pGraph);
+         if (msg->punkUser) IUnknown_Release(msg->punkUser);
++        if (message->wave_path) IDirectMusicAudioPath_Release(message->wave_path);
+         free(message);
+     }
+
+@@ -1620,7 +1622,8 @@
+     if (control) performance_set_control_segment(This, segment);
+
+     if ((!(music_time = start_time) && FAILED(hr = IDirectMusicPerformance8_GetTime(iface, NULL, &music_time)))
+-            || FAILED(hr = segment_state_create(segment, music_time, iface, &state)))
++            || FAILED(hr = segment_state_create(segment, music_time, iface,
++                    audio_path ? audio_path : (IUnknown *)This->pDefaultPath, &state)))
+     {
+         if (primary) performance_set_primary_segment(This, NULL);
+         if (control) performance_set_control_segment(This, NULL);
+@@ -2252,7 +2255,9 @@
+     }
+
+     case DMUS_PMSGT_WAVE:
+-        if (FAILED(hr = IDirectSoundBuffer_Play((IDirectSoundBuffer *)msg->punkUser, 0, 0, 0)))
++        hr = audiopath_play_wave(message->wave_path, This->dsound, (IDirectSoundBuffer *)msg->punkUser,
++                ((DMUS_WAVE_PMSG *)msg)->lVolume);
++        if (FAILED(hr))
+             WARN("Failed to play wave buffer, hr %#lx\n", hr);
+         break;
+
+@@ -2344,6 +2349,17 @@
+     return CONTAINING_RECORD(iface, struct performance, IDirectMusicPerformance8_iface);
+ }
+
++/* Only Wine-allocated messages have the private prefix. Keep the path alive
++ * until dispatch, as playback can be queued ahead of a volume change. */
++void performance_set_wave_path(IDirectMusicPerformance *performance, DMUS_PMSG *msg, IDirectMusicSegmentState *state)
++{
++    IDirectMusicAudioPath *path;
++    if (!unsafe_impl_from_IDirectMusicPerformance8((IDirectMusicPerformance8 *)performance)) return;
++    if (!(path = segment_state_get_path(state))) return;
++    IDirectMusicAudioPath_AddRef(path);
++    message_from_DMUS_PMSG(msg)->wave_path = path;
++}
++
+ HRESULT performance_get_dsound(IDirectMusicPerformance8 *iface, IDirectSound **dsound)
+ {
+     struct performance *This = unsafe_impl_from_IDirectMusicPerformance8(iface);
+diff --git a/dlls/dmime/segmentstate.c b/dlls/dmime/segmentstate.c
+--- a/dlls/dmime/segmentstate.c
++++ b/dlls/dmime/segmentstate.c
+@@ -49,6 +49,7 @@
+     LONG ref;
+
+     IDirectMusicGraph *parent_graph;
++    IDirectMusicAudioPath *path;
+     IDirectMusicSegment *segment;
+     MUSIC_TIME start_time;
+     MUSIC_TIME start_point;
+@@ -120,6 +121,7 @@
+     {
+         segment_state_end_play((IDirectMusicSegmentState *)iface, NULL);
+         if (This->segment) IDirectMusicSegment_Release(This->segment);
++        if (This->path) IDirectMusicAudioPath_Release(This->path);
+         if (This->parent_graph) IDirectMusicGraph_Release(This->parent_graph);
+         free(This);
+     }
+@@ -309,8 +311,15 @@
+     return hr;
+ }
+
++IDirectMusicAudioPath *segment_state_get_path(IDirectMusicSegmentState *state)
++{
++    IDirectMusicSegmentState8 *iface = (IDirectMusicSegmentState8 *)state;
++    if (!iface || iface->lpVtbl != &segment_state_vtbl) return NULL;
++    return impl_from_IDirectMusicSegmentState8(iface)->path;
++}
++
+ HRESULT segment_state_create(IDirectMusicSegment *segment, MUSIC_TIME start_time,
+-        IDirectMusicPerformance8 *performance, IDirectMusicSegmentState **ret_iface)
++        IDirectMusicPerformance8 *performance, IUnknown *path, IDirectMusicSegmentState **ret_iface)
+ {
+     IDirectMusicSegmentState *iface;
+     struct segment_state *This;
+@@ -324,6 +333,7 @@
+     if (FAILED(hr = create_dmsegmentstate(&IID_IDirectMusicSegmentState, (void **)&iface))) return hr;
+     This = impl_from_IDirectMusicSegmentState8((IDirectMusicSegmentState8 *)iface);
+
++    if (path) IUnknown_QueryInterface(path, &IID_IDirectMusicAudioPath, (void **)&This->path);
+     This->segment = segment;
+     IDirectMusicSegment_AddRef(This->segment);
+
+diff --git a/dlls/dmime/wavetrack.c b/dlls/dmime/wavetrack.c
+--- a/dlls/dmime/wavetrack.c
++++ b/dlls/dmime/wavetrack.c
+@@ -189,6 +189,7 @@
+             msg->dwPChannel = part->header.dwPChannel;
+             msg->dwVirtualTrackID = track_id;
+             msg->dwType = DMUS_PMSGT_WAVE;
++            performance_set_wave_path(performance, (DMUS_PMSG *)msg, segment_state);
+             msg->punkUser = (IUnknown *)item->buffer;
+             IDirectSoundBuffer_AddRef(item->buffer);
+
+diff --git a/dlls/dmusic/wave.c b/dlls/dmusic/wave.c
+--- a/dlls/dmusic/wave.c
++++ b/dlls/dmusic/wave.c
+@@ -489,7 +489,7 @@
+     const ADPCMWAVEFORMAT *adpcm = (const ADPCMWAVEFORMAT *)wave->format;
+     WAVEFORMATEX *src = wave->format, pcm = {0};
+     ACMSTREAMHEADER header = { .cbStruct = sizeof(header) };
+-    DSBUFFERDESC desc = { .dwSize = sizeof(desc), .lpwfxFormat = &pcm };
++    DSBUFFERDESC desc = { .dwSize = sizeof(desc), .dwFlags = DSBCAPS_CTRLVOLUME, .lpwfxFormat = &pcm };
+     IDirectSoundBuffer *buffer;
+     HACMSTREAM stream;
+     DWORD size, read;
+@@ -573,6 +573,7 @@
+     DSBUFFERDESC desc =
+     {
+         .dwSize = sizeof(desc),
++        .dwFlags = DSBCAPS_CTRLVOLUME,
+         .dwBufferBytes = This->data_size,
+         .lpwfxFormat = This->format,
+     };

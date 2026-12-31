@@ -287,6 +287,17 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(1, sum(call['phase'] == 'upload' for call in calls))
         self.assertNotIn('--delete', next(call['args'] for call in calls if call['phase'] == 'upload'))
         build = self.remote / 'demos/build/test__branch/7'
+        player = (build / 'demo-player.js').read_text(encoding='utf-8')
+        settings = json.loads(re.search(r'^const config = (.*);$', player, re.M)[1])
+        self.assertEqual({'installed.zip', 'game.zip'}, set(settings['apps']))
+        for name, app in settings['apps'].items():
+            self.assertEqual((shared / name).stat().st_size, app['bytes'])
+            self.assertEqual('/builds/demos/apps/', app['base'])
+            self.assertRegex(app['revision'], '^[0-9a-f]{64}$')
+        root = settings['roots'][profile['filename']]
+        self.assertEqual(profile['filesystem_version'], root['version'])
+        self.assertEqual(profile['sha256'], root['sha256'])
+        self.assertEqual(profile['size'], root['bytes'])
         self.assertFalse(list(build.rglob('*.zip')))
         self.assertFalse(list(build.rglob('*.png')))
         self.assertEqual(4, len(list(build.rglob('boxedwine.wasm'))))

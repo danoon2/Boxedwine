@@ -1,8 +1,9 @@
 /* Copyright (C) 2026 The BoxedWine Team. GPL-2.0-or-later. */
 // Run with: make -C project/linux test-native-input
 #include "boxedwine.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "knativesystem.h"
+#include "sdlEvents.h"
 #define private public
 #include "knativeinputSDL.h"
 #include "knativescreenSDL.h"
@@ -21,12 +22,12 @@
 static SDL_Window* focused;
 static SDL_Window* grabbed;
 static std::string titles[4] = {"", "Alice", "OpenGL Window", "Alice Gameplay"};
-static int cursorShown = SDL_ENABLE;
+static bool cursorShown = true;
 static SDL_Cursor* currentCursor;
 static std::vector<U32> cursorPixels;
 static int cursorHotX, cursorHotY, colorCursorCount;
-extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hotX, int hotY) {
-    assert(surface && surface->format->format == SDL_PIXELFORMAT_ARGB8888);
+extern "C" SDL_Cursor* __wrap_SDL_CreateColorCursor(SDL_Surface* surface, int hotX, int hotY) {
+    assert(surface && surface->format == SDL_PIXELFORMAT_ARGB8888);
     cursorPixels.clear();
     for (int y = 0; y < surface->h; ++y) {
         const U32* row = reinterpret_cast<const U32*>(static_cast<const U8*>(surface->pixels) + y * surface->pitch);
@@ -35,51 +36,111 @@ extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hotX, int
     cursorHotX = hotX; cursorHotY = hotY; ++colorCursorCount;
     return reinterpret_cast<SDL_Cursor*>(900);
 }
-static SDL_bool relativeMode = SDL_FALSE;
+static bool relativeMode = false;
 static U32 physicalButtons;
 static int warpCount;
 static int rendererCreates;
-extern "C" SDL_Renderer* SDL_CreateRenderer(SDL_Window*, int, Uint32) { ++rendererCreates; return nullptr; }
+extern "C" SDL_Renderer* __wrap_SDL_CreateRenderer(SDL_Window*, const char*) { ++rendererCreates; return nullptr; }
 static int physicalX = 400, physicalY = 300, warpX, warpY;
-extern "C" void SDL_WarpMouseInWindow(SDL_Window*, int x, int y) { ++warpCount; warpX = x; warpY = y; }
-extern "C" const char* SDL_GetWindowTitle(SDL_Window* w) { return titles[uintptr_t(w)].c_str(); }
-extern "C" void SDL_SetWindowTitle(SDL_Window* w, const char* title) { titles[uintptr_t(w)] = title; }
-extern "C" int SDL_ShowCursor(int toggle) { if (toggle >= 0) cursorShown = toggle; return cursorShown; }
-extern "C" void SDL_SetCursor(SDL_Cursor* cursor) { currentCursor = cursor; }
-extern "C" SDL_Cursor* SDL_GetDefaultCursor() { return reinterpret_cast<SDL_Cursor*>(1); }
-extern "C" SDL_Cursor* SDL_CreateSystemCursor(SDL_SystemCursor) { return SDL_GetDefaultCursor(); }
-extern "C" void SDL_FreeCursor(SDL_Cursor*) {}
-extern "C" int SDL_SetRelativeMouseMode(SDL_bool enabled) { relativeMode = enabled; return 0; }
-extern "C" SDL_bool SDL_GetRelativeMouseMode() { return relativeMode; }
-extern "C" Uint32 SDL_GetMouseState(int* x, int* y) { if (x) *x = physicalX; if (y) *y = physicalY; return physicalButtons; }
+extern "C" void __wrap_SDL_WarpMouseInWindow(SDL_Window*, float x, float y) { ++warpCount; warpX = x; warpY = y; }
+extern "C" const char* __wrap_SDL_GetWindowTitle(SDL_Window* w) { return titles[uintptr_t(w)].c_str(); }
+extern "C" bool __wrap_SDL_SetWindowTitle(SDL_Window* w, const char* title) { titles[uintptr_t(w)] = title; return true; }
+extern "C" bool __wrap_SDL_ShowCursor() { cursorShown = true; return true; }
+extern "C" bool __wrap_SDL_HideCursor() { cursorShown = false; return true; }
+extern "C" bool __wrap_SDL_SetCursor(SDL_Cursor* cursor) { currentCursor = cursor; return true; }
+extern "C" SDL_Cursor* __wrap_SDL_GetDefaultCursor() { return reinterpret_cast<SDL_Cursor*>(1); }
+extern "C" SDL_Cursor* __wrap_SDL_CreateSystemCursor(SDL_SystemCursor) { return SDL_GetDefaultCursor(); }
+extern "C" void __wrap_SDL_DestroyCursor(SDL_Cursor*) {}
+extern "C" bool __wrap_SDL_SetWindowRelativeMouseMode(SDL_Window*, bool enabled) { relativeMode = enabled; return true; }
+extern "C" bool __wrap_SDL_GetWindowRelativeMouseMode(SDL_Window*) { return relativeMode; }
+extern "C" Uint32 __wrap_SDL_GetMouseState(float* x, float* y) { if (x) *x = physicalX; if (y) *y = physicalY; return physicalButtons; }
 static bool alive[4] = {false, true, true, true};
 static SDL_Window* window(U32 id) { return reinterpret_cast<SDL_Window*>(uintptr_t(id)); }
-extern "C" SDL_Window* SDL_GetKeyboardFocus() { return focused; }
-extern "C" SDL_Window* SDL_GetWindowFromID(Uint32 id) { return id < 4 && alive[id] ? window(id) : nullptr; }
-extern "C" Uint32 SDL_GetWindowID(SDL_Window* w) { return Uint32(reinterpret_cast<uintptr_t>(w)); }
-extern "C" void SDL_GetWindowSize(SDL_Window*, int* w, int* h) { if (w) *w = 800; if (h) *h = 600; }
+extern "C" SDL_Window* __wrap_SDL_GetKeyboardFocus() { return focused; }
+extern "C" SDL_Window* __wrap_SDL_GetWindowFromID(Uint32 id) { return id < 4 && alive[id] ? window(id) : nullptr; }
+extern "C" Uint32 __wrap_SDL_GetWindowID(SDL_Window* w) { return Uint32(reinterpret_cast<uintptr_t>(w)); }
+extern "C" bool __wrap_SDL_GetWindowSize(SDL_Window*, int* w, int* h) { if (w) *w = 800; if (h) *h = 600; return true; }
 #if SDL_VERSION_ATLEAST(2, 0, 18)
 static SDL_Rect mouseRects[4]{};
-extern "C" const SDL_Rect* SDL_GetWindowMouseRect(SDL_Window* w) {
+extern "C" const SDL_Rect* __wrap_SDL_GetWindowMouseRect(SDL_Window* w) {
     auto& rect = mouseRects[uintptr_t(w)];
     return SDL_RectEmpty(&rect) ? nullptr : &rect;
 }
-extern "C" int SDL_SetWindowMouseRect(SDL_Window* w, const SDL_Rect* rect) {
+extern "C" bool __wrap_SDL_SetWindowMouseRect(SDL_Window* w, const SDL_Rect* rect) {
     mouseRects[uintptr_t(w)] = rect ? *rect : SDL_Rect{};
-    return 0;
+    return true;
 }
 #endif
-extern "C" SDL_bool SDL_GetWindowGrab(SDL_Window* w) { return grabbed == w ? SDL_TRUE : SDL_FALSE; }
-extern "C" void SDL_SetWindowGrab(SDL_Window* w, SDL_bool enabled) {
+extern "C" bool __wrap_SDL_GetWindowMouseGrab(SDL_Window* w) { return grabbed == w ? true : false; }
+extern "C" bool __wrap_SDL_SetWindowMouseGrab(SDL_Window* w, bool enabled) {
     if (enabled) grabbed = w;
     else if (grabbed == w) grabbed = nullptr;
+    return true;
 }
 static void focus(KNativeInputSDL& input, U32 id, bool gained) {
     SDL_Event e = {};
-    e.type = SDL_WINDOWEVENT;
+
     e.window.windowID = id;
-    e.window.event = gained ? SDL_WINDOWEVENT_FOCUS_GAINED : SDL_WINDOWEVENT_FOCUS_LOST;
+    e.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
     assert(input.handlSdlEvent(&e));
+}
+
+static void testBrowserMouseEvents() {
+    SDL_Event e = {};
+    for (auto id : {SDL_MouseID(1), SDL_TOUCH_MOUSEID, SDL_PEN_MOUSEID}) {
+        e.motion.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.which = id;
+        assert(handledByBrowserMouse(e) == (id == 1));
+        e.button.which = id;
+        for (auto type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
+            e.button.type = type;
+            assert(handledByBrowserMouse(e) == (id == 1));
+        }
+    }
+    e.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.which = 1;
+    assert(!handledByBrowserMouse(e));
+}
+
+static void testClippedRecording(KNativeScreenSDL& screen) {
+    const auto folder = std::filesystem::temp_directory_path() /
+        ("boxedwine-recorder-clip-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(!Recorder::instance && std::filesystem::create_directory(folder));
+    // This harness doesn't initialize a guest filesystem.
+    const BString separator = Fs::nativePathSeperator;
+    Fs::nativePathSeperator = (char)std::filesystem::path::preferred_separator;
+    Recorder::start(BString::copy(folder.string().c_str()));
+    screen.clear();
+    screen.present();
+
+    SDL_Event e = {};
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = -3;
+    e.button.y = -2;
+    assert(SDL_PushEvent(&e));
+    e.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.x = 4;
+    e.button.y = 5;
+    assert(SDL_PushEvent(&e));
+    e.key.type = SDL_EVENT_KEY_UP;
+    e.key.key = SDLK_F11;
+    assert(SDL_PushEvent(&e));
+    Recorder::instance->takeScreenShot();
+    Recorder::instance->close();
+    delete Recorder::instance;
+    Recorder::instance = nullptr;
+    Fs::nativePathSeperator = separator;
+
+    std::ifstream script(folder / RECORDER_SCRIPT);
+    std::string line;
+    assert(std::getline(script, line) && std::getline(script, line));
+    assert(line.starts_with("SCREENSHOT=0,0,4,5,screenshot1.bmp"));
+    script.close();
+    SDL_Surface* saved = SDL_LoadBMP((folder / "screenshot1.bmp").string().c_str());
+    assert(saved && saved->w == 4 && saved->h == 5);
+    SDL_DestroySurface(saved);
+    std::filesystem::remove_all(folder);
 }
 
 static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
@@ -90,8 +151,8 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     assert(!screen.renderer);
     // A real SDL renderer already exists in production. Leave its offscreen
     // surface untouched while guest pixels continue to reach capture consumers.
-    SDL_Surface* host = SDL_CreateRGBSurfaceWithFormat(0, 32, 32, 32, SDL_PIXELFORMAT_ARGB8888);
-    assert(host && SDL_FillRect(host, nullptr, 0xff765432) == 0);
+    SDL_Surface* host = SDL_CreateSurface(32, 32, SDL_PIXELFORMAT_ARGB8888);
+    assert(host && SDL_FillSurfaceRect(host, nullptr, 0xff765432));
     screen.renderer = SDL_CreateSoftwareRenderer(host);
     assert(screen.renderer);
     const int createsBefore = rendererCreates;
@@ -115,10 +176,42 @@ static void testHiddenDesktopCapture(KNativeScreenSDL& screen) {
     for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
         assert((result[(9 + y) * frame.width + 7 + x] & 0xffffff) == pixels[y * 2 + x]);
     }
+    // Check the actual SDL destination, not just the recorder's source buffer.
+    // RGB565 conversion and guest XRGB both leave the high byte zero.
+    KSystem::videoOption = VIDEO_NORMAL;
+    U16 rgb565[] = {0xf800, 0x07e0, 0x001f, 0xffff};
+    screen.clear();
+    screen.putBitsOnWnd(900, (U8*)pixels, 32, 8, 7, 9, 2, 2, nullptr, true);
+    screen.putBitsOnWnd(901, (U8*)rgb565, 16, 4, 10, 9, 4, 1, nullptr, true);
+    // Wine positions maximized window borders outside the desktop.
+    screen.putBitsOnWnd(902, (U8*)pixels, 32, 8, -1, -1, 2, 2, nullptr, true);
+    screen.present();
+    auto rgb = [&](int x, int y) {
+        return ((const U32*)((const U8*)host->pixels + y * host->pitch))[x] & 0xffffff;
+    };
+    assert(rgb(0, 0) == pixels[3]);
+    assert(rgb(7, 9) == pixels[0] && rgb(8, 10) == pixels[3]);
+    assert(rgb(10, 9) == 0xff0000 && rgb(11, 9) == 0x00ff00 && rgb(12, 9) == 0x0000ff);
+
+    // Moving the recorder selection must restore the previous rectangle,
+    // even when the saved frame has zero alpha in the guest image.
+    screen.startRecorderScreenShot();
+    assert(screen.screenCopyTexture);
+    // A captured drag can start outside the window. Only (0,0) overlaps.
+    screen.drawRectOnPushedSurfaceAndDisplay(-1, -1, 2, 2, 255, 255, 255, 255);
+    assert(rgb(0, 0) == 0xffffff && rgb(1, 0) != 0xffffff && rgb(0, 1) != 0xffffff);
+    screen.drawRectOnPushedSurfaceAndDisplay(7, 9, 2, 2, 255, 255, 255, 128);
+    assert(rgb(0, 0) == pixels[3]);
+    assert(rgb(7, 9) != pixels[0]);
+    screen.drawRectOnPushedSurfaceAndDisplay(10, 9, 4, 1, 255, 255, 255, 128);
+    assert(rgb(7, 9) == pixels[0] && rgb(10, 9) != 0xff0000);
+    screen.finishRecorderScreenShot();
+    assert(rgb(10, 9) == 0xff0000);
+    testClippedRecording(screen);
     screen.destroyTextureCache();
     SDL_DestroyRenderer(screen.renderer);
     screen.renderer = nullptr;
-    SDL_FreeSurface(host);
+    SDL_DestroySurface(host);
     ScreenCapture::enabled = false;
     ScreenCapture::reset();
     KSystem::videoOption = video;
@@ -143,6 +236,29 @@ static void testMouseLookScaling(KNativeInputSDL& input) {
     server->setFakeFullScreenWindow(game);
     server->setMouseFocused(true);
     server->setMouseCursorVisible(false);
+    auto wheel = [&](float dy, int ticks) {
+        SDL_Event event = {};
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.windowID = 3;
+        event.wheel.x = 1.0f; // Horizontal motion alone must never click button 5.
+        event.wheel.y = dy;
+        display->eventQueue.clear();
+        assert(input.handlSdlEvent(&event));
+        assert(display->eventQueue.size() == 2u * std::abs(ticks));
+        bool press = true;
+        for (const auto& click : display->eventQueue) {
+            assert(click.type == (press ? ButtonPress : ButtonRelease));
+            assert(click.xbutton.button == (ticks > 0 ? 4 : 5));
+            press = !press;
+        }
+    };
+    wheel(0, 0);
+    wheel(0.25f, 0);
+    wheel(0.75f, 1);
+    wheel(-0.5f, 0);
+    wheel(-1.75f, -2);
+    wheel(0.25f, 0);
+    wheel(2.0f, 2);
     const U32 sensitivity = KSystem::relativeMouseSensitivity;
     const bool forceRelative = KSystem::forceRelativeMouse;
     for (int mode = 0; mode < 5; ++mode) {
@@ -301,7 +417,7 @@ static void testNativeRelativeMotion(KNativeInputSDL& input) {
     server->setMouseCursorVisible(false);
     focused = window(3);
     input.updateRelativeMouseMode();
-    assert(input.ownsRelativeMouseMode && relativeMode == SDL_TRUE);
+    assert(input.relativeMouseWindowId && relativeMode == true);
 
     // The host pointer is already at an edge. SDL still supplies deltas after
     // the game changes resolution, allowing its software cursor to continue.
@@ -311,11 +427,11 @@ static void testNativeRelativeMotion(KNativeInputSDL& input) {
         game->moveResize(0, 0, size, size * 3 / 4);
         server->resetCapturedMouse();
         input.updateRelativeMouseMode();
-        assert(input.ownsRelativeMouseMode);
+        assert(input.relativeMouseWindowId);
         for (int delta : {400, 400, 400, -400, -400, -400, 1, -1}) {
             display->eventQueue.clear();
             SDL_Event motion = {};
-            motion.type = SDL_MOUSEMOTION;
+            motion.type = SDL_EVENT_MOUSE_MOTION;
             motion.motion.windowID = 3;
             motion.motion.x = size - 1;
             motion.motion.y = size * 3 / 4 - 1;
@@ -328,11 +444,24 @@ static void testNativeRelativeMotion(KNativeInputSDL& input) {
             assert((S32)event.pad[8 + 12] == delta && (S32)event.pad[8 + 13] == -delta);
         }
     }
+    // Slow movement on high DPI devices can arrive in subpixel steps.
+    SDL_Event fractional = {};
+    fractional.type = SDL_EVENT_MOUSE_MOTION;
+    fractional.motion.windowID = 3;
+    fractional.motion.xrel = 0.5f;
+    fractional.motion.yrel = -0.5f;
+    display->eventQueue.clear();
+    assert(input.handlSdlEvent(&fractional));
+    assert(display->eventQueue.empty());
+    assert(input.handlSdlEvent(&fractional));
+    assert(display->eventQueue.size() == 1);
+    assert((S32)display->eventQueue.back().pad[8 + 12] == 1);
+    assert((S32)display->eventQueue.back().pad[8 + 13] == -1);
     input.setScreenSize(width, height);
     input.setMouseCaptureReleased(true);
-    assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+    assert(!input.relativeMouseWindowId && relativeMode == false);
     input.setMouseCaptureReleased(false);
-    assert(input.ownsRelativeMouseMode && relativeMode == SDL_TRUE);
+    assert(input.relativeMouseWindowId && relativeMode == true);
 
     // Every transition away from hidden, focused raw confinement must stop
     // relative mode and discard queued deltas, rather than move a menu cursor.
@@ -343,7 +472,7 @@ static void testNativeRelativeMotion(KNativeInputSDL& input) {
         if (reason == 3) display->setInput2Mask(root->id, 0);
         if (reason == 4) server->isGrabbed = false;
         input.updateRelativeMouseMode();
-        assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+        assert(!input.relativeMouseWindowId && relativeMode == false);
         display->eventQueue.clear();
         input.mouseMove(50, -50, true);
         assert(display->eventQueue.empty());
@@ -353,16 +482,16 @@ static void testNativeRelativeMotion(KNativeInputSDL& input) {
         display->setInput2Mask(root->id, XI_RawMotionMask);
         server->isGrabbed = true;
         input.updateRelativeMouseMode();
-        assert(input.ownsRelativeMouseMode);
+        assert(input.relativeMouseWindowId);
     }
     // Explicit forced-relative mode retains its existing visible-cursor use.
     server->setMouseCursorVisible(true);
     KSystem::forceRelativeMouse = true;
     input.updateRelativeMouseMode();
-    assert(input.ownsRelativeMouseMode);
+    assert(input.relativeMouseWindowId);
     server->displays.remove(48);
     input.updateRelativeMouseMode();
-    assert(!input.ownsRelativeMouseMode && relativeMode == SDL_FALSE);
+    assert(!input.relativeMouseWindowId && relativeMode == false);
     display->eventQueue.clear();
     input.mouseMove(50, -50, true);
     assert(display->eventQueue.empty());
@@ -411,24 +540,24 @@ static void testUngrabbedMouseLook(KNativeInputSDL& input) {
     warp();
     assert(!grabbed);
     warp();
-    assert(grabbed == focused && !server->isGrabbed && relativeMode == SDL_FALSE);
+    assert(grabbed == focused && !server->isGrabbed && relativeMode == false);
     // Preserve the existing release shortcut even while the game recenters.
     SDL_Event shortcut = {};
-    shortcut.type = SDL_KEYDOWN;
-    shortcut.key.keysym.sym = SDLK_g;
-    shortcut.key.keysym.mod = KMOD_LCTRL | KMOD_LALT;
+    shortcut.type = SDL_EVENT_KEY_DOWN;
+    shortcut.key.key = SDLK_G;
+    shortcut.key.mod = SDL_KMOD_LCTRL | SDL_KMOD_LALT;
     assert(input.handleMouseCaptureEvent(&shortcut));
-    shortcut.type = SDL_KEYUP;
+    shortcut.type = SDL_EVENT_KEY_UP;
     assert(input.handleMouseCaptureEvent(&shortcut));
     warp(); warp();
     assert(!grabbed && input.isMouseCaptureReleased());
     SDL_Event click = {};
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     click.button.windowID = SDL_GetWindowID(focused);
     click.button.button = SDL_BUTTON_LEFT;
     assert(input.handleMouseCaptureEvent(&click));
     assert(grabbed == focused && !input.isMouseCaptureReleased());
-    click.type = SDL_MOUSEBUTTONUP;
+    click.type = SDL_EVENT_MOUSE_BUTTON_UP;
     assert(input.handleMouseCaptureEvent(&click));
     // Menus release immediately, and a new gameplay interval needs new evidence.
     server->setMouseCursorVisible(true);
@@ -443,15 +572,22 @@ static void testUngrabbedMouseLook(KNativeInputSDL& input) {
     assert(server->setInputFocus(nullptr, game->id, RevertToParent, 0) == Success);
     warp(); assert(!grabbed);
     warp(); assert(grabbed == focused);
-    // Background warps cannot acquire capture, nor survive loss of host focus.
+    // A background game can keep recentering even though there is no SDL
+    // grab. It must not pull the host pointer back while the bar says free.
     SDL_Window* previousFocus = focused;
     focused = nullptr;
     focus(input, SDL_GetWindowID(previousFocus), false);
+    const int beforeBackground = warpCount;
     warp(); warp(); assert(!grabbed);
+    assert(warpCount == beforeBackground);
+    focused = window(2); // A different drawable now owns focus.
+    input.setMousePos(400, 300);
+    assert(warpCount == beforeBackground);
     focused = previousFocus;
     focus(input, SDL_GetWindowID(focused), true);
     assert(!grabbed);
     warp(); assert(!grabbed);
+    assert(warpCount == beforeBackground + 1);
     warp(); assert(grabbed == focused);
     server->resetCapturedMouse(); // Resize or replacement of the presented window.
     input.processEvents(); assert(!grabbed);
@@ -527,7 +663,7 @@ static void testInheritedCursorVisibility(KNativeInputSDL& input) {
     auto checkVisibility = [&](bool shown) {
         assert(server->mouseCursorVisible == shown);
         assert(input.guestCursorVisible == shown);
-        assert(cursorShown == (shown ? SDL_ENABLE : SDL_DISABLE));
+        assert(cursorShown == (shown ? true : false));
     };
     auto capture = [&]() {
         server->noteMouseWarp(47, 400, 300);
@@ -866,13 +1002,9 @@ static void testScreenshotRecovery(KNativeScreenSDL& screen) {
 }
 
 int main() {
-    assert(SDL_Init(SDL_INIT_EVENTS) == 0);
+    assert(SDL_Init(SDL_INIT_EVENTS));
 #if defined(__linux__) && defined(BOXEDWINE_NATIVE_RUNTIME)
-    // SDL's default text-input state must not activate host IMEs for guest keys.
-    SDL_StartTextInput();
-    assert(SDL_IsTextInputActive() == SDL_TRUE);
     assert(KNativeSystem::init(VIDEO_NO_WINDOW, false));
-    assert(SDL_IsTextInputActive() == SDL_FALSE);
 #endif
     KSystem::videoOption = VIDEO_NO_WINDOW;
     KNativeSystem::initWindow(800, 600, 32, 100, 100, B("nearest"), 0, 0);
@@ -947,7 +1079,7 @@ int main() {
     assert(!grabbed);
     server->isGrabbed = false;
     // SDL relative mode must grab even without any guest confinement request.
-    input.ownsRelativeMouseMode = true;
+    input.relativeMouseWindowId = true;
     input.updateMouseConfinement(focused);
     assert(grabbed == window(3));
     focused = nullptr;
@@ -956,7 +1088,7 @@ int main() {
     focused = window(3);
     focus(input, 3, true);
     assert(grabbed == window(3));
-    input.ownsRelativeMouseMode = false;
+    input.relativeMouseWindowId = false;
     input.updateMouseConfinement(focused);
     assert(!grabbed);
     auto& screen = *std::static_pointer_cast<KNativeScreenSDL>(KNativeSystem::getScreen());
@@ -968,24 +1100,24 @@ int main() {
     input.setCursor(nullptr);
     input.updateMouseConfinement(focused);
     assert(titles[3] == "Alice Gameplay");
-    input.ownsRelativeMouseMode = true;
-    relativeMode = SDL_TRUE;
+    input.relativeMouseWindowId = true;
+    relativeMode = true;
     SDL_Event shortcut = {};
-    shortcut.type = SDL_KEYDOWN;
-    shortcut.key.keysym.sym = SDLK_g;
+    shortcut.type = SDL_EVENT_KEY_DOWN;
+    shortcut.key.key = SDLK_G;
     // Ordinary game keys and other shortcuts must still reach the guest.
-    const int otherModifiers[] = {KMOD_NONE, KMOD_LCTRL, KMOD_LALT,
-        KMOD_LCTRL | KMOD_LALT | KMOD_LSHIFT, KMOD_LCTRL | KMOD_LALT | KMOD_LGUI};
+    const int otherModifiers[] = {SDL_KMOD_NONE, SDL_KMOD_LCTRL, SDL_KMOD_LALT,
+        SDL_KMOD_LCTRL | SDL_KMOD_LALT | SDL_KMOD_LSHIFT, SDL_KMOD_LCTRL | SDL_KMOD_LALT | SDL_KMOD_LGUI};
     for (int modifiers : otherModifiers) {
-        shortcut.key.keysym.mod = modifiers;
+        shortcut.key.mod = modifiers;
         assert(!input.handleMouseCaptureEvent(&shortcut));
         assert(!input.isMouseCaptureReleased() && grabbed == window(3));
     }
-    shortcut.key.keysym.sym = SDLK_F10;
-    shortcut.key.keysym.mod = KMOD_LCTRL;
+    shortcut.key.key = SDLK_F10;
+    shortcut.key.mod = SDL_KMOD_LCTRL;
     assert(!input.handleMouseCaptureEvent(&shortcut));
-    shortcut.key.keysym.sym = SDLK_g;
-    shortcut.key.keysym.mod = KMOD_LCTRL | KMOD_LALT;
+    shortcut.key.key = SDLK_G;
+    shortcut.key.mod = SDL_KMOD_LCTRL | SDL_KMOD_LALT;
     // Queue a guest warp before releasing; it must be suppressed even if its
     // SDL callback runs after the shortcut. The caller waits for completion.
     std::thread pendingWarp([&] { input.setMousePos(100, 200); });
@@ -996,16 +1128,16 @@ int main() {
     input.processEvents();
     pendingWarp.join();
     assert(warpCount == 0);
-    assert(SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, SDL_FALSE));
-    assert(input.isMouseCaptureReleased() && !grabbed && relativeMode == SDL_FALSE);
-    assert(cursorShown == SDL_ENABLE);
+    assert(SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, false));
+    assert(input.isMouseCaptureReleased() && !grabbed && relativeMode == false);
+    assert(cursorShown == true);
     assert(titles[3] == "Alice Gameplay");
     shortcut.key.repeat = 1;
-    shortcut.key.keysym.mod = KMOD_NONE; // Modifiers may be released before G.
+    shortcut.key.mod = SDL_KMOD_NONE; // Modifiers may be released before G.
     assert(input.handleMouseCaptureEvent(&shortcut));
     assert(input.isMouseCaptureReleased());
-    shortcut.type = SDL_KEYUP;
-    shortcut.key.keysym.mod = KMOD_NONE;
+    shortcut.type = SDL_EVENT_KEY_UP;
+    shortcut.key.mod = SDL_KMOD_NONE;
     assert(input.handleMouseCaptureEvent(&shortcut));
     // Repeated game grabs/warps and focus changes cannot undo a manual release.
     input.setMouseConfinement(true);
@@ -1025,25 +1157,25 @@ int main() {
     input.processEvents();
     assert(!grabbed && titles[3] == "Alice Gameplay");
     input.setCursor(nullptr); // The guest cannot hide the released desktop cursor.
-    assert(cursorShown == SDL_ENABLE);
+    assert(cursorShown == true);
     SDL_Event motion = {};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     assert(input.handleMouseCaptureEvent(&motion));
-    motion.type = SDL_MOUSEWHEEL;
+    motion.type = SDL_EVENT_MOUSE_WHEEL;
     assert(input.handleMouseCaptureEvent(&motion));
     // Consume both halves of the recapture click, including polled button state.
     SDL_Event click = {};
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     click.button.windowID = 3;
     click.button.button = SDL_BUTTON_LEFT;
     physicalButtons = SDL_BUTTON_LMASK;
     assert(input.handleMouseCaptureEvent(&click));
     assert(!input.isMouseCaptureReleased() && grabbed == window(3));
     assert(warpCount == 1);
-    assert(!SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, SDL_FALSE));
-    assert(cursorShown == SDL_DISABLE);
+    assert(!SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, false));
+    assert(cursorShown == false);
     assert(!(input.getInputModifiers() & NATIVE_LEFT_BUTTON_MASK));
-    click.type = SDL_MOUSEBUTTONUP;
+    click.type = SDL_EVENT_MOUSE_BUTTON_UP;
     physicalButtons = 0;
     assert(input.handleMouseCaptureEvent(&click));
     assert(input.swallowedMouseButtons == 0);
@@ -1053,22 +1185,22 @@ int main() {
     input.processEvents();
     assert(titles[3] == "Alice - 60 FPS");
     // Shortcut works with either side's modifiers and does not leak its G key-up.
-    shortcut.type = SDL_KEYDOWN;
+    shortcut.type = SDL_EVENT_KEY_DOWN;
     shortcut.key.repeat = 0;
-    shortcut.key.keysym.mod = KMOD_RCTRL | KMOD_RALT | KMOD_CAPS | KMOD_NUM;
+    shortcut.key.mod = SDL_KMOD_RCTRL | SDL_KMOD_RALT | SDL_KMOD_CAPS | SDL_KMOD_NUM;
     assert(input.handleMouseCaptureEvent(&shortcut));
-    shortcut.type = SDL_KEYUP;
+    shortcut.type = SDL_EVENT_KEY_UP;
     assert(input.handleMouseCaptureEvent(&shortcut));
-    shortcut.type = SDL_KEYDOWN;
+    shortcut.type = SDL_EVENT_KEY_DOWN;
     assert(input.handleMouseCaptureEvent(&shortcut));
     assert(!input.isMouseCaptureReleased() && grabbed);
-    shortcut.type = SDL_KEYUP;
+    shortcut.type = SDL_EVENT_KEY_UP;
     assert(input.handleMouseCaptureEvent(&shortcut));
     server->isGrabbed = false;
     input.setMouseConfinement(false);
     input.processEvents();
     assert(!grabbed && titles[3] == "Alice - 60 FPS");
-    shortcut.type = SDL_KEYDOWN;
+    shortcut.type = SDL_EVENT_KEY_DOWN;
     assert(!input.handleMouseCaptureEvent(&shortcut)); // No capture to toggle.
     // Entering the status bar releases capture with SDL's position below the
     // guest. Recapture must warp inside the guest, or the bar immediately
@@ -1077,10 +1209,10 @@ int main() {
     input.setMouseCaptureReleased(true);
     input.getMousePos(&x, &y);
     assert(x == 400 && y == 599);
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     assert(input.handleMouseCaptureEvent(&click));
     assert(!input.isMouseCaptureReleased() && warpX == 400 && warpY == 599);
-    click.type = SDL_MOUSEBUTTONUP;
+    click.type = SDL_EVENT_MOUSE_BUTTON_UP;
     assert(input.handleMouseCaptureEvent(&click));
     assert(!input.isMouseCaptureReleased() && input.swallowedMouseButtons == 0);
     physicalY = 300;
@@ -1088,7 +1220,7 @@ int main() {
     // at the actual pointer position: no capture hint, extra click, or warp.
     input.setCursor(reinterpret_cast<SDL_Cursor*>(2));
     int previousWarps = warpCount;
-    for (U32 eventType : {SDL_MOUSEMOTION, SDL_MOUSEBUTTONDOWN}) {
+    for (U32 eventType : {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_DOWN}) {
         input.releaseMouseForHostUi();
         assert(input.isMouseCaptureReleased() && input.hostUiMouseReleased && !grabbed);
         assert(titles[3] == "Alice - 60 FPS" && currentCursor == SDL_GetDefaultCursor());
@@ -1098,21 +1230,21 @@ int main() {
         assert(input.isMouseCaptureReleased() && input.hostUiMouseReleased && !input.captureShortcutDown);
         focused = nullptr;
         SDL_Event enter = {};
-        enter.type = SDL_MOUSEMOTION;
+        enter.type = SDL_EVENT_MOUSE_MOTION;
         enter.window.windowID = 3;
         assert(input.handleMouseCaptureEvent(&enter)); // A popup still owns focus.
         assert(input.isMouseCaptureReleased());
         focused = window(3);
         physicalX = 210; physicalY = 180;
         enter.type = eventType;
-        if (eventType == SDL_MOUSEBUTTONDOWN) enter.button.button = SDL_BUTTON_LEFT;
+        if (eventType == SDL_EVENT_MOUSE_BUTTON_DOWN) enter.button.button = SDL_BUTTON_LEFT;
         assert(!input.handleMouseCaptureEvent(&enter));
         assert(!input.isMouseCaptureReleased() && !input.hostUiMouseReleased && !grabbed);
         assert(warpCount == previousWarps && currentCursor == reinterpret_cast<SDL_Cursor*>(2));
         input.getMousePos(&x, &y);
         assert(x == 210 && y == 180 && titles[3] == "Alice - 60 FPS");
-        if (eventType == SDL_MOUSEBUTTONDOWN) {
-            enter.type = SDL_MOUSEBUTTONUP;
+        if (eventType == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            enter.type = SDL_EVENT_MOUSE_BUTTON_UP;
             assert(!input.handleMouseCaptureEvent(&enter));
         }
     }
@@ -1120,15 +1252,15 @@ int main() {
     input.setMouseConfinement(true);
     input.releaseMouseForHostUi();
     assert(input.isMouseCaptureReleased() && !input.hostUiMouseReleased && !grabbed);
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.windowID = 3;
     assert(input.handleMouseCaptureEvent(&motion));
     assert(input.isMouseCaptureReleased() && titles[3] == "Alice - 60 FPS");
     input.releaseMouseForHostUi(); // Repeated host events cannot change that policy.
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     assert(input.handleMouseCaptureEvent(&click));
     assert(!input.isMouseCaptureReleased() && grabbed == window(3) && warpCount == previousWarps + 1);
-    click.type = SDL_MOUSEBUTTONUP;
+    click.type = SDL_EVENT_MOUSE_BUTTON_UP;
     assert(input.handleMouseCaptureEvent(&click));
     input.setMouseConfinement(false);
     physicalX = 400; physicalY = 300;
@@ -1139,6 +1271,7 @@ int main() {
     testUngrabbedMouseLook(input);
     testInheritedCursorVisibility(input);
     testPixmapCursors(screen);
+    testBrowserMouseEvents();
     testHiddenDesktopCapture(screen);
     testFreshPlaybackFrame(screen);
     testScreenshotRecovery(screen);

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#293c56">
+  <meta name="theme-color" content="#a5dbd8">
+  <title>Play a demo — Boxedwine</title>
+  <link rel="stylesheet" href="../demo-player.css">
+  <script src="../demo-player.js" defer></script>
+</head>
+<body class="play-page">
+  <main>
+    <div class="play-sky">
+      @@NIGHT@@
+      <div class="clouds" aria-hidden="true">
+        <svg viewBox="0 0 88 25" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 25V22H7V18H15V14H22V16H28V11H32V5H38V2H51V5H56V10H60V13H66V10H74V14H78V19H83V22H88V25Z"/></svg>
+        <svg viewBox="0 0 88 25" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 25V22H7V18H15V14H22V16H28V11H32V5H38V2H51V5H56V10H60V13H66V10H74V14H78V19H83V22H88V25Z"/></svg>
+        <svg viewBox="0 0 88 25" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 25V22H7V18H15V14H22V16H28V11H32V5H38V2H51V5H56V10H60V13H66V10H74V14H78V19H83V22H88V25Z"/></svg>
+        <svg viewBox="0 0 88 25" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 25V22H7V18H15V14H22V16H28V11H32V5H38V2H51V5H56V10H60V13H66V10H74V14H78V19H83V22H88V25Z"/></svg>
+      </div>
+      <div class="play-width">
+        <header class="play-header">
+          <div class="play-heading">
+            <nav aria-label="Breadcrumb">
+              <a class="home" href="https://boxedwine.org/"><span aria-hidden="true"><svg viewBox="0 0 17 17" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 0H14V2H15V8H14V10H12V11H10V15H13V16H14V17H3V16H4V15H7V11H5V10H3V8H2V2H3Z" fill="#212344"/><rect x="4" y="1" width="9" height="7" fill="#fffcea"/><rect x="3" y="3" width="11" height="4" fill="#fffcea"/><rect x="4" y="5" width="9" height="4" fill="#cb425c"/><rect x="5" y="8" width="7" height="2" fill="#902854"/><rect x="5" y="5" width="5" height="1" fill="#fa8391"/><rect x="5" y="3" width="1" height="5" fill="#fff"/><rect x="8" y="11" width="1" height="5" fill="#fffcea"/><rect x="5" y="16" width="6" height="1" fill="#fffcea"/></svg></span>Home</a>
+              <span aria-hidden="true">/</span>
+              <a class="catalog-link" href="../">Demos</a>
+              <span aria-hidden="true">/</span>
+              <span id="build-label"></span>
+            </nav>
+            <h1 id="player-title">Loading demo…</h1>
+          </div>
+          <div class="player-buttons">
+            <label class="player-capture"><input type="checkbox" id="capture-mouse" aria-describedby="capture-status" disabled> Capture mouse</label>
+            <button type="button" id="restart-demo" disabled>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6 1h7v2h2v2h2v8h-2v2h-2v2H5v-2H3v-2H1v-2h3v2h2v1h6v-1h2V6h-2V4H7v1H5v1h3v3H1V2h2v2h1V3h2Z"/></svg>Restart
+            </button>
+            <button type="button" id="fullscreen-demo" disabled>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M0 0h7v3H3v4H0zm11 0h7v7h-3V3h-4zM0 11h3v4h4v3H0zm15 0h3v7h-7v-3h4z"/></svg>Fullscreen
+            </button>
+          </div>
+          <div id="controller-bar" hidden>
+            <div class="controller-indicator">
+              <svg id="controller-icon" viewBox="0 0 26 16" aria-hidden="true" shape-rendering="crispEdges">
+                <path fill="#232a49" d="M4 0h18v2h2v4h2v8h-2v2h-5v-2h-2v-2H9v2H7v2H2v-2H0V6h2V2h2Z"/>
+                <path class="controller-case" fill="#fff8db" d="M5 2h16v2h1v3h2v7h-4v-2h-2v-2H8v2H6v2H2V7h2V4h1Z"/>
+                <path fill="#232a49" d="M6 3h2v2h2v2H8v2H6V7H4V5h2Z"/>
+                <path fill="#c42656" d="M16 6h3v3h-3zM19 3h3v3h-3z"/>
+              </svg>
+              <span id="controller-status" role="status">No controller detected</span>
+            </div>
+            <span id="controller-hint"></span>
+            <a id="controller-setup-link" href="#controller-setup" hidden>Controller setup</a>
+            <label class="player-capture"><input type="checkbox" id="wait-controller" aria-describedby="controller-hint"> Wait for controller</label>
+          </div>
+        </header>
+        <div class="play-frame">
+          <div class="desk-object mug" aria-hidden="true">
+            <svg viewBox="6 132 76 96" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="10" y="218" width="67" height="7" fill="#65a9b0"/>
+          <rect x="8" y="220" width="71" height="3" fill="#65a9b0"/>
+          <rect x="13" y="211" width="61" height="10" fill="#20223e"/>
+          <rect x="11" y="213" width="65" height="6" fill="#20223e"/>
+          <rect x="14" y="213" width="56" height="5" fill="#777289"/>
+          <rect x="15" y="215" width="55" height="2" fill="#f6f0d7"/>
+          <rect x="22" y="217" width="14" height="1" fill="#383751"/>
+          <rect x="19" y="203" width="56" height="10" fill="#20223e"/>
+          <rect x="17" y="205" width="60" height="6" fill="#20223e"/>
+          <rect x="19" y="205" width="55" height="5" fill="#de7356"/>
+          <rect x="22" y="206" width="49" height="2" fill="#ffba86"/>
+          <rect x="35" y="206" width="23" height="2" fill="#f6f0d7"/>
+          <rect x="12" y="197" width="60" height="8" fill="#20223e"/>
+          <rect x="10" y="199" width="64" height="4" fill="#20223e"/>
+          <rect x="13" y="199" width="59" height="4" fill="#383751"/>
+          <rect x="27" y="199" width="28" height="3" fill="#c4bfb7"/>
+          <rect x="34" y="200" width="14" height="1" fill="#fff9df"/>
+          <rect x="17" y="166" width="21" height="24" fill="#20223e"/>
+          <rect x="13" y="170" width="29" height="16" fill="#20223e"/>
+          <rect x="19" y="169" width="15" height="18" fill="#f6f0d7"/>
+          <rect x="16" y="172" width="21" height="12" fill="#f6f0d7"/>
+          <rect x="21" y="173" width="16" height="11" fill="#20223e"/>
+          <rect x="19" y="175" width="20" height="7" fill="#20223e"/>
+          <rect x="23" y="175" width="14" height="7" fill="#a5dbd8"/>
+          <rect x="21" y="177" width="18" height="3" fill="#a5dbd8"/>
+          <rect x="29" y="160" width="32" height="39" fill="#20223e"/>
+          <rect x="26" y="163" width="38" height="33" fill="#20223e"/>
+          <rect x="31" y="162" width="28" height="35" fill="#c4bfb7"/>
+          <rect x="28" y="165" width="34" height="29" fill="#c4bfb7"/>
+          <rect x="28" y="164" width="29" height="30" fill="#f6f0d7"/>
+          <rect x="31" y="164" width="3" height="30" fill="#fff9df"/>
+          <rect x="28" y="166" width="34" height="3" fill="#aaa6ac"/>
+          <rect x="30" y="163" width="30" height="4" fill="#383751"/>
+          <rect x="32" y="163" width="25" height="2" fill="#874e42"/>
+          <rect x="60" y="171" width="2" height="22" fill="#aaa6ac"/>
+          <path d="M39 178H41V176H45V178H47V176H51V178H53V183H51V185H49V187H47V189H45V187H43V185H41V183H39Z" fill="#c44650"/>
+          <path d="M37 153V149H34V143H37V136H40V142H38V148H40V153ZM49 155V149H52V144H49V139H47V135H50V139H52V143H55V150H52V155Z" fill="#ebfbeb"/>
+          </svg>
+          </div>
+          <div class="desk-object plant" aria-hidden="true">
+            <svg viewBox="282 132 76 96" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="294" y="218" width="52" height="7" fill="#65a9b0"/>
+          <rect x="292" y="220" width="56" height="3" fill="#65a9b0"/>
+          <rect x="297" y="186" width="46" height="7" fill="#20223e"/>
+          <rect x="295" y="188" width="50" height="3" fill="#20223e"/>
+          <rect x="299" y="193" width="42" height="12" fill="#20223e"/>
+          <rect x="301" y="205" width="38" height="9" fill="#20223e"/>
+          <rect x="303" y="214" width="34" height="7" fill="#20223e"/>
+          <rect x="298" y="188" width="44" height="3" fill="#ffaf74"/>
+          <rect x="301" y="193" width="38" height="9" fill="#a45053"/>
+          <rect x="303" y="196" width="35" height="10" fill="#dc6c4c"/>
+          <rect x="305" y="205" width="30" height="13" fill="#e27753"/>
+          <rect x="309" y="199" width="7" height="18" fill="#ff965f"/>
+          <rect x="307" y="196" width="7" height="10" fill="#ff965f"/>
+          <rect x="331" y="200" width="4" height="16" fill="#a45053"/>
+          <path d="M315 187V173H311V165H306V161H303V151H300V145H305V147H311V151H316V156H320V165H324V159H327V148H331V137H336V132H342V148H339V154H335V163H332V170H329V177H325V187Z" fill="#245253"/>
+          <path d="M320 186V178H316V171H312V163H308V159H305V150H309V154H314V159H317V167H320V177H323V167H327V159H330V149H334V140H338V137H340V145H337V151H333V162H330V171H326V180H323V186Z" fill="#549052"/>
+          <path d="M315 186H308V182H300V178H294V172H289V163H298V166H305V169H312V174H316V179H326V173H330V166H336V162H342V159H351V166H349V170H345V174H341V177H335V180H330V186Z" fill="#245253"/>
+          <path d="M316 184H310V180H301V176H296V171H293V166H298V169H305V172H311V176H315V180H317ZM328 182V176H332V169H338V165H343V162H349V166H346V169H341V174H335V176H332V182Z" fill="#64a452"/>
+          <path d="M294 166H299V169H305V172H308V174H302V172H297V169H294ZM333 170V167H338V164H344V162H349V164H345V166H340V169H336V170ZM325 166V160H328V151H331V144H334V139H336V149H333V157H330V165H327V171H325Z" fill="#b6cc69"/>
+          </svg>
+          </div>
+          <div class="player-stage" id="player-stage" data-runtime="@@RUNTIME@@">
+            <div class="player-loading" id="player-loading">
+              <span class="loading-art" aria-hidden="true"><svg viewBox="0 0 17 17" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 1H11V2H13V3H14V4H15V6H16V11H15V13H14V14H13V15H11V16H6V15H4V14H3V13H2V11H1V6H2V4H3V3H4V2H6Z" fill="#212344"/><path d="M6 2H11V3H13V4H14V6H15V11H14V13H13V14H11V15H6V14H4V13H3V11H2V6H3V4H4V3H6Z" fill="#c3d1df"/><path d="M6 2H10L8 8L3 5V4H4V3H6Z" fill="#fffcea"/><path d="M9 8L15 9V11H14V13H13V14H11Z" fill="#fce690"/><path d="M2 9L8 8L6 14H4V13H3V11H2Z" fill="#81bad3"/><rect x="7" y="6" width="3" height="5" fill="#212344"/><rect x="6" y="7" width="5" height="3" fill="#212344"/><rect x="7" y="7" width="3" height="3" fill="#fffcea"/><rect x="8" y="8" width="1" height="1" fill="#212344"/><rect x="12" y="5" width="2" height="1" fill="#fffcea"/><rect x="11" y="4" width="2" height="1" fill="#fffcea"/></svg></span>
+              <svg class="controller-art" viewBox="0 0 26 16" aria-hidden="true"><use href="#controller-icon"/></svg>
+              <strong id="player-status" role="status">Preparing your demo…</strong>
+              <div id="downloads" hidden>
+                <div class="download-row" id="demo-download">
+                  <label for="demo-progress">Demo files</label><span class="download-size"></span>
+                  <progress id="demo-progress" max="100" value="0"></progress><span class="download-percent" aria-hidden="true"></span>
+                </div>
+                <div class="download-row" id="system-download">
+                  <label for="system-progress">Boxedwine system files</label><span class="download-size"></span>
+                  <progress id="system-progress" max="100" value="0"></progress><span class="download-percent" aria-hidden="true"></span>
+                </div>
+              </div>
+              <div class="activity" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+              <p id="player-status-detail">The first launch may take a little while.</p>
+              <button type="button" id="skip-controller" hidden>Start anyway</button>
+            </div>
+          </div>
+        </div>
+        <noscript>Enable JavaScript to run this demo. <a href="../">Back to demos</a></noscript>
+      </div>
+    </div>
+    <div class="play-info">
+      <div class="play-width">
+        <div class="player-help">
+          <svg class="mouse" viewBox="0 0 18 23" aria-hidden="true" shape-rendering="crispEdges"><path fill="#232a49" d="M8 0h2v4h3v2h2v2h2v10h-2v3h-3v2H6v-2H3v-3H1V8h2V6h2V4h3z"/><path fill="#efe9d9" d="M3 13h12v4h-2v2h-2v2H7v-2H5v-2H3zM10 6h2v2h2v3h-4z"/><path fill="#f7bf48" d="M8 6H6v2H4v3h4z"/></svg>
+          <div>
+            <p class="control-hint">Click inside to play. Press <kbd>Esc</kbd> to release the mouse or leave fullscreen.</p>
+            <p id="capture-status" role="status"></p>
+          </div>
+        </div>
+        <section id="controller-setup" hidden>
+          <svg viewBox="0 0 26 16" aria-hidden="true"><use href="#controller-icon"/></svg>
+          <div>
+            <h2>Controller setup</h2>
+            <p id="controller-instructions"></p>
+          </div>
+        </section>
+        <details class="player-troubleshooting" id="player-troubleshooting">
+          <summary>Troubleshooting</summary>
+          <section>
+            <p>If the demo doesn’t start, try Restart. You can include the log below when <a href="https://github.com/danoon2/Boxedwine/issues" target="_blank" rel="noopener">reporting a problem</a>.</p>
+            <div class="console-heading">
+              <label for="player-console">Console</label>
+              <span id="copy-status" role="status"></span>
+              <button type="button" id="copy-console">Copy log</button>
+            </div>
+            <textarea id="player-console" readonly spellcheck="false" placeholder="Messages from the demo will appear here."></textarea>
+          </section>
+        </details>
+        <section class="play-details" aria-label="About the demo">
+          <span aria-hidden="true"><svg viewBox="0 0 17 17" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 1H11V2H13V3H14V4H15V6H16V11H15V13H14V14H13V15H11V16H6V15H4V14H3V13H2V11H1V6H2V4H3V3H4V2H6Z" fill="#212344"/><path d="M6 2H11V3H13V4H14V6H15V11H14V13H13V14H11V15H6V14H4V13H3V11H2V6H3V4H4V3H6Z" fill="#c3d1df"/><path d="M6 2H10L8 8L3 5V4H4V3H6Z" fill="#fffcea"/><path d="M9 8L15 9V11H14V13H13V14H11Z" fill="#fce690"/><path d="M2 9L8 8L6 14H4V13H3V11H2Z" fill="#81bad3"/><rect x="7" y="6" width="3" height="5" fill="#212344"/><rect x="6" y="7" width="5" height="3" fill="#212344"/><rect x="7" y="7" width="3" height="3" fill="#fffcea"/><rect x="8" y="8" width="1" height="1" fill="#212344"/><rect x="12" y="5" width="2" height="1" fill="#fffcea"/><rect x="11" y="4" width="2" height="1" fill="#fffcea"/></svg></span>
+          <div>
+            <h2 id="player-category"></h2>
+            <p id="player-description"></p>
+            <details id="launch-settings" hidden>
+              <summary>Launch settings</summary>
+              <pre><code id="launch-config"></code></pre>
+              <a id="original-runner" target="_blank" rel="noopener">Open original runner</a>
+            </details>
+          </div>
+        </section>
+        <footer>
+          <a class="home" href="https://boxedwine.org/"><span aria-hidden="true"><svg viewBox="0 0 17 17" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 0H14V2H15V8H14V10H12V11H10V15H13V16H14V17H3V16H4V15H7V11H5V10H3V8H2V2H3Z" fill="#212344"/><rect x="4" y="1" width="9" height="7" fill="#fffcea"/><rect x="3" y="3" width="11" height="4" fill="#fffcea"/><rect x="4" y="5" width="9" height="4" fill="#cb425c"/><rect x="5" y="8" width="7" height="2" fill="#902854"/><rect x="5" y="5" width="5" height="1" fill="#fa8391"/><rect x="5" y="3" width="1" height="5" fill="#fff"/><rect x="8" y="11" width="1" height="5" fill="#fffcea"/><rect x="5" y="16" width="6" height="1" fill="#fffcea"/></svg></span>boxedwine.org</a>
+          <nav aria-label="Project links">
+            <a href="https://github.com/danoon2/Boxedwine/issues">Issues</a>
+            <a href="https://github.com/danoon2/Boxedwine/discussions">Discussions</a>
+            <a href="https://github.com/danoon2/Boxedwine">Source code</a>
+          </nav>
+        </footer>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

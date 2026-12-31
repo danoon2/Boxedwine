@@ -1,8 +1,8 @@
 /* Copyright (C) 2026 The BoxedWine Team
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "waylandStatusSurface.h"
-#if defined(__linux__) && defined(SDL_VIDEO_DRIVER_WAYLAND) && !defined(__TEST)
-#include <wayland-client.h>
+#if defined(__linux__) && !defined(__EMSCRIPTEN__) && !defined(__TEST)
+#include "waylandWindow.h"
 #include <sys/mman.h>
 #include <unistd.h>
 #include <cstring>
@@ -11,23 +11,6 @@
 #include <vector>
 
 namespace {
-bool windowInfo(SDL_Window* window, SDL_SysWMinfo& info) {
-    SDL_VERSION(&info.version);
-    return window && SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_WAYLAND;
-}
-
-struct CompatScaling {
-    // sdl2-compat can expose pixel coordinates even though Wayland surfaces
-    // use logical coordinates. SDL2 has no query for that emulation scale.
-    // Use SDL3's public API only after verifying it owns the same window.
-    void* library = SDL_LoadObject("libSDL3.so.0");
-    SDL_Window* (*windowFromId)(Uint32) = library ?
-        reinterpret_cast<decltype(windowFromId)>(SDL_LoadFunction(library, "SDL_GetWindowFromID")) : nullptr;
-    float (*displayScale)(SDL_Window*) = library ?
-        reinterpret_cast<decltype(displayScale)>(SDL_LoadFunction(library, "SDL_GetWindowDisplayScale")) : nullptr;
-    ~CompatScaling() { if (library) SDL_UnloadObject(library); }
-};
-
 struct Connection {
     wl_display* display = nullptr; // Owned by SDL.
     wl_registry* registry = nullptr;
@@ -115,15 +98,13 @@ WaylandStatusSurface::WaylandStatusSurface() = default;
 WaylandStatusSurface::~WaylandStatusSurface() = default;
 
 bool WaylandStatusSurface::supported(SDL_Window* window) {
-    SDL_SysWMinfo info = {};
-    return windowInfo(window, info);
+    WaylandWindow info = {};
+    return waylandWindow(window, info);
 }
 
 void WaylandStatusSurface::toSurfaceCoordinates(SDL_Window* window, int& x, int& y) {
-    if (!SDL_GetHintBoolean("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", SDL_FALSE)) return;
-    static CompatScaling compat;
-    if (!compat.windowFromId || !compat.displayScale || compat.windowFromId(SDL_GetWindowID(window)) != window) return;
-    float scale = compat.displayScale(window);
+    if (!SDL_GetHintBoolean("SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY", false)) return;
+    float scale = SDL_GetWindowDisplayScale(window);
     if (scale > 0) {
         x = static_cast<int>(std::lround(x / scale));
         y = static_cast<int>(std::lround(y / scale));
@@ -131,20 +112,20 @@ void WaylandStatusSurface::toSurfaceCoordinates(SDL_Window* window, int& x, int&
 }
 
 bool WaylandStatusSurface::attach(SDL_Window* window, SDL_Window* parent) {
-    SDL_SysWMinfo childInfo = {}, parentInfo = {};
-    if (!windowInfo(window, childInfo) || !windowInfo(parent, parentInfo) ||
-        childInfo.info.wl.display != parentInfo.info.wl.display || childInfo.info.wl.xdg_surface) return false;
+    WaylandWindow childInfo = {}, parentInfo = {};
+    if (!waylandWindow(window, childInfo) || !waylandWindow(parent, parentInfo) ||
+        childInfo.display != parentInfo.display || childInfo.xdgSurface) return false;
     impl.reset();
     auto shared = connection.lock();
-    if (!shared || shared->display != childInfo.info.wl.display) {
+    if (!shared || shared->display != childInfo.display) {
         shared = std::make_shared<Connection>();
-        if (!shared->init(childInfo.info.wl.display)) return false;
+        if (!shared->init(childInfo.display)) return false;
         connection = shared;
     }
     impl = std::make_unique<Impl>();
     impl->connection = shared;
-    impl->surface = childInfo.info.wl.surface;
-    impl->parent = parentInfo.info.wl.surface;
+    impl->surface = childInfo.surface;
+    impl->parent = parentInfo.surface;
     impl->subsurface = wl_subcompositor_get_subsurface(shared->compositor, impl->surface, impl->parent);
     wl_subsurface_set_desync(impl->subsurface);
     return true;
@@ -167,7 +148,7 @@ void WaylandStatusSurface::setInputTransparent() {
 }
 
 bool WaylandStatusSurface::present(SDL_Surface* pixels) {
-    if (!impl || !pixels || pixels->format->format != SDL_PIXELFORMAT_ARGB8888) return false;
+    if (!impl || !pixels || pixels->format != SDL_PIXELFORMAT_ARGB8888) return false;
     Buffer* next = nullptr;
     for (auto it = impl->buffers.begin(); it != impl->buffers.end();) {
         Buffer& buffer = **it;

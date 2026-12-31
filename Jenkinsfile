@@ -122,7 +122,7 @@ void runEmscriptenUnitTest(String testName, String buildDir, String port, String
             }
             trap cleanup_firefox_profile EXIT
 
-            # emrun 5.0.7 falls back to pkill firefox if Firefox exits before
+            # Some emrun versions fall back to pkill firefox if Firefox exits before
             # loading the page. An exec wrapper preserves the launched PID,
             # without enabling that browser-name fallback on a desktop Mac.
             browser_launcher="$(mktemp /tmp/boxedwine-browser.XXXXXX)"
@@ -161,6 +161,7 @@ void buildEmscriptenUnitTest(String target) {
             node --test testBrowserTestRunner.mjs
             if [ "$BOXEDWINE_UNIT_TEST_TARGET" = test ]; then
                 python3 test_test_runner.py -v
+                python3 test_multithreaded_helper.py -v
             fi
             make clean
             make "$BOXEDWINE_UNIT_TEST_TARGET"
@@ -189,7 +190,13 @@ void buildAndRunShardedEmscriptenUnitTest(String testName, String target, String
         ws("${env.WORKSPACE}@${buildDir}") {
             stage("Compile Emscripten ${testName} tests") {
                 buildEmscriptenUnitTest(target)
-                stash includes: "project/emscripten/Build/${buildDir}/boxedwine.*,tools/jenkins/emscripten-unit-test-env.sh", name: stashName
+                stash name: stashName, includes: [
+                    "project/emscripten/Build/${buildDir}/boxedwine.*",
+                    'project/emscripten/emsdk-version',
+                    'tools/jenkins/ensure-emsdk.py',
+                    'tools/jenkins/emscripten-env.sh',
+                    'tools/jenkins/emscripten-unit-test-env.sh'
+                ].join(',')
             }
         }
     }
@@ -247,8 +254,8 @@ void runWindowsAutomation(String target) {
         try {
             powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
             bat '''
-                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                tar -xf automation104.zip
+                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                tar -xf automation105.zip
             '''
             dir('automation') {
                 prepareNativeAutomationFilesystem()
@@ -322,7 +329,7 @@ void runDistributedEmscriptenAutomation() {
                 gitCheckout()
                 sh '''#!/bin/bash
                     set -euo pipefail
-                    source ~/emsdk/emsdk_env.sh
+                    source tools/jenkins/emscripten-env.sh
                     python3 -m unittest discover -s tools/jenkins -p test_emscripten_automation.py -v
                     python3 -m unittest discover -s tools/jenkins -p test_emscripten_worker_resources.py -v
                     node --test tools/jenkins/test_emscripten_automation_client.mjs
@@ -720,9 +727,9 @@ pipeline {
                         }
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                make clean
-                                make test || exit
-                                ./Build/Test/boxedwine || exit
+                                set -euo pipefail
+                                # The Asahi host has the SDL runtime only. Use the release build image for its development libraries.
+                                python3 build_deb_container.py --architecture arm64 --test-only --jobs 8
                             '''
                         }
                     }
@@ -771,8 +778,8 @@ pipeline {
                         }
                         dir("project/emscripten") {
                             sh '''#!/bin/bash
-                                source ~/emsdk/emsdk_env.sh
-                                set -e
+                                set -euo pipefail
+                                source ../../tools/jenkins/emscripten-env.sh
                                 set -x
                                 rm -rf Deploy
                                 make clean
@@ -933,9 +940,9 @@ pipeline {
                     steps {
                         dir("project/linux") {                                                        
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -977,9 +984,9 @@ pipeline {
                         }
                         dir("project/mac-xcode") {
                             sh '''#!/bin/bash
-                                curl -z automation104.zip http://192.168.48.93/automation/automation104.zip --output automation104.zip
+                                curl -z automation105.zip http://192.168.48.93/automation/automation105.zip --output automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
 
                                 rm -rf bin/BoxedwineAutomation.app
                                 /bin/bash buildAutomation.sh
@@ -1018,9 +1025,9 @@ pipeline {
                     steps {
                         dir("project/linux") {
                             sh '''#!/bin/bash
-                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
+                                wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
                                 rm -rf automation
-                                unzip automation104.zip
+                                unzip automation105.zip
                             '''
                         }
                         dir("project/linux/automation") {
@@ -1073,8 +1080,8 @@ pipeline {
                         script { gitCheckout() }
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                            tar -xf automation104.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }
@@ -1112,8 +1119,8 @@ pipeline {
                     steps {
                         powershell '& tools/jenkins/stop-windows-automation.ps1 -RemoveAutomation'
                         bat '''
-                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation104.zip
-                            tar -xf automation104.zip
+                            wget -N --no-if-modified-since -np http://192.168.48.93/automation/automation105.zip
+                            tar -xf automation105.zip
                         '''
                         dir("automation") {
                             script { prepareNativeAutomationFilesystem() }

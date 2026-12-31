@@ -106,6 +106,15 @@ public static class Packages
         }
         finally { if (File.Exists(partial)) File.Delete(partial); }
     }
+    public static bool IsUpgrade(WineReference current, WineReference offered) =>
+        current.WineVersion == offered.WineVersion && current.Sha256 != offered.Sha256 &&
+        int.TryParse(current.FilesystemVersion, out int installed) &&
+        int.TryParse(offered.FilesystemVersion, out int available) && available > installed;
+
+    public static CatalogWine? UpdateFor(WineReference? current, IEnumerable<CatalogWine> catalog) =>
+        current == null ? null : catalog.Where(wine => IsUpgrade(current, wine.Reference))
+            .OrderByDescending(wine => int.Parse(wine.FilesystemVersion)).FirstOrDefault();
+
     public static async Task<WineReference> Ensure(LibraryRepository repository, CatalogWine wine, CancellationToken cancellation, IProgress<OperationProgress>? progress)
     {
         string path = repository.PackagePath(wine.Reference);

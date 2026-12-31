@@ -94,12 +94,14 @@ void testX11WindowAttributes();
 void testX11QueryTree();
 void testX11ConfigureStacking();
 void testX11PointerGrabOwnership();
+void testX11CursorLifetime();
 void testXInputValuatorLayout();
 void testCapturedMouseSensitivity();
 void testX11RelativeMouseCoordinates();
 void testX11RaisedTransientWindow();
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
 void testSDLGlWindowRemovalLockOrder();
+void testSDLGlWindowCreationFailure();
 void testSDLGlConcurrentInitialization();
 void testSDLGlThreadExitReleasesBinding();
 #endif
@@ -161,6 +163,7 @@ void testFinalMappedRetirementSerializesNewRetain();
 void testMmapRejectsFileOffsetOverflowBeforeReplacement();
 void testMlockValidatesMappedAccessibleRange();
 void testEventWriteAcceptsReadOnlySource();
+void testJoystickReportReads();
 void testEventReadPreservesPrivateClone();
 void testMemoryCompareAcceptsReadOnlyPages();
 void testMmapHintPastGuestEnd();
@@ -377,6 +380,7 @@ const TestEntry TEST_ENTRIES[] = {
     // Exercise the first initialization before another X11 test initializes it.
     {testX11ConcurrentInitialization, "Test concurrent X11 initialization", TEST_ENTRY_SERIAL},
     {testDspAudioWriteMath, "Test DSP Audio Write Math"},
+    {testDSoundMixer, "Test DirectSound host mixer"},
     {testFastModeSelectionHelpers, "Test fast mode selection helpers"},
 #ifdef __EMSCRIPTEN__
     {testBrowserPerformanceCounter, "Test browser performance counter precision", TEST_ENTRY_SERIAL},
@@ -1289,8 +1293,10 @@ const TestEntry TEST_ENTRIES[] = {
     {testX11QueryTree, "Test X11 query tree across clients and reparenting"},
     {testX11ConfigureStacking, "Test X11 sibling and conditional stacking"},
     {testX11PointerGrabOwnership, "Test X11 pointer grab ownership across clients"},
+    {testX11CursorLifetime, "Test X11 cursor lifetime after XFreeCursor"},
 #if defined(BOXEDWINE_OPENGL_SDL) && defined(BOXEDWINE_MULTI_THREADED) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
     {testSDLGlWindowRemovalLockOrder, "Test SDL GL window removal lock order", TEST_ENTRY_SERIAL},
+    {testSDLGlWindowCreationFailure, "Test SDL GL temporary window creation failure", TEST_ENTRY_SERIAL},
     {testSDLGlConcurrentInitialization, "Test SDL GL concurrent initialization", TEST_ENTRY_SERIAL},
     {testSDLGlThreadExitReleasesBinding, "Test SDL GL thread exit releases binding", TEST_ENTRY_SERIAL},
 #endif
@@ -1343,6 +1349,7 @@ const TestEntry TEST_ENTRIES[] = {
     {testMmapRejectsFileOffsetOverflowBeforeReplacement, "Test mmap rejects file offset overflow before replacement", TEST_ENTRY_SERIAL},
     {testMlockValidatesMappedAccessibleRange, "Test mlock validates mapped accessible ranges", TEST_ENTRY_SERIAL},
     {testEventWriteAcceptsReadOnlySource, "Test eventfd write accepts read-only source", TEST_ENTRY_SERIAL},
+    {testJoystickReportReads, "Test winebus joystick snapshots, partial reads and disconnect", TEST_ENTRY_SERIAL},
     {testEventReadPreservesPrivateClone, "Test eventfd read preserves private clone", TEST_ENTRY_SERIAL},
     {testMemoryCompareAcceptsReadOnlyPages, "Test memory comparison accepts read-only pages", TEST_ENTRY_SERIAL},
     {testMmapHintPastGuestEnd, "Test mmap hint past guest end", TEST_ENTRY_SERIAL},

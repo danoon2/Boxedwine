@@ -77,6 +77,8 @@ def write_documentation(destination, version):
 
 def write_licenses(licenses):
     licenses.mkdir(parents=True)
+    for notice in (REPO / "project/mac-xcode/Boxedwine/BoxedwineUI/Licensing/Notices").glob("SDL*.txt"):
+        shutil.copy2(notice, licenses / notice.name)
     for component, filename in (
             ('asmjit', 'LICENSE.md'), ('softfloat', 'COPYING.txt'), ('glew', 'LICENSE.txt'),
             ('imgui', 'LICENSE.txt'), ('pugixml', 'LICENSE.md'), ('simde', 'COPYING'),

@@ -505,6 +505,7 @@ public:
 #ifdef BOXEDWINE_64
     void regToFpuReg64(FPURegPtr dst, RegPtr src) override;
 #endif
+    bool useFpuRounding = false;
     void updateFPURounding() override;
     void restoreFPURounding() override;
     void roundFPUToInt64(FPURegPtr src) override;
@@ -7273,9 +7274,11 @@ Vec toVec32(FPURegPtr reg) {
 }
 
 void JitArmV8CodeGen::updateFPURounding() {
+    useFpuRounding = true;
 }
 
 void JitArmV8CodeGen::restoreFPURounding() {
+    useFpuRounding = false;
 }
 
 void JitArmV8CodeGen::storeCpuFpuReg(FPURegPtr reg, RegPtr index) {
@@ -7380,8 +7383,21 @@ void JitArmV8CodeGen::fpuRegExtend32To64(FPURegPtr dst, FPURegPtr src) {
 }
 
 void JitArmV8CodeGen::fpuReg64To32(FPURegPtr dst, FPURegPtr src) {
+    if (!useFpuRounding) {
+        compiler.fcvt(toVec32(dst), toVec(src));
+        return;
+    }
+    // FCVT uses FPCR. x87 RC and Arm RMode encode up and down in opposite order.
+    RegPtr round = readCPU(JitWidth::b32, offsetof(CPU, fpu.round));
+    RegPtr saved = getTmpReg();
+    compiler.mrs(R64(saved), asmjit::a64::Predicate::SysReg::kFPCR);
+    compiler.rbit(R32(round), R32(round));
+    compiler.lsr(R32(round), R32(round), 30);
+    compiler.mov(xScratch, R64(saved));
+    compiler.bfi(xScratch, R64(round), 22, 2);
+    compiler.msr(asmjit::a64::Predicate::SysReg::kFPCR, xScratch);
     compiler.fcvt(toVec32(dst), toVec(src));
-    //compiler.fcvtn(Vec::make_v64_with_element_type(VecElementType::kS, dst->hardwareReg()), Vec::make_v128_with_element_type(VecElementType::kD, src->hardwareReg()));
+    compiler.msr(asmjit::a64::Predicate::SysReg::kFPCR, R64(saved));
 }
 
 void JitArmV8CodeGen::loadFpuRegFromInt(FPURegPtr reg, MemPtr address) {

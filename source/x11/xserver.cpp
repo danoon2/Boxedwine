@@ -505,7 +505,7 @@ void XServer::initClipboard() {
 			XWindowPtr owner = server->getWindow(server->selectionOwner);
 
 			if (owner && server->selectionOwner != server->selectionWindow->id) {
-				XEvent event;
+				GuestXEvent event;
 				DisplayDataPtr data = server->getDisplayDataById(owner->displayId);
 				event.type = SelectionClear;
 				event.xselectionclear.display = data->displayAddress;
@@ -523,7 +523,7 @@ void XServer::initClipboard() {
 	KNativeSystem::getCurrentInput()->onFocusLost.push_back([] {
 		if (server->selectionOwner && server->selectionOwner != server->selectionWindow->id) {
 			XWindowPtr owner = server->getWindow(server->selectionOwner);
-			XEvent event;
+			GuestXEvent event;
 			DisplayDataPtr data = server->getDisplayDataById(owner->displayId);
 			event.type = SelectionRequest;
 			event.xselectionrequest.display = data->displayAddress;
@@ -623,7 +623,7 @@ bool XServer::requestCloseWindow(const XWindowPtr& wnd) {
             !property->contains32(deleteWindow)) continue;
         auto display = getDisplayDataById(window->displayId);
         if (!display) return false;
-        XEvent event = {};
+        GuestXEvent event = {};
         event.xclient.type = ClientMessage;
         event.xclient.serial = display->getNextEventSerial();
         event.xclient.send_event = True;
@@ -653,7 +653,7 @@ void XServer::requestFocusWindow(const XWindowPtr& wnd) {
     }
     auto display = getDisplayDataById(wnd->displayId);
     if (!display) return;
-    XEvent event = {};
+    GuestXEvent event = {};
     event.xclient.type = ClientMessage;
     event.xclient.serial = display->getNextEventSerial();
     event.xclient.send_event = True;
@@ -769,6 +769,14 @@ XCursorPtr XServer::getCursor(U32 id) {
 	return cursors.get(id);
 }
 
+int XServer::removeCursor(U32 id) {
+	BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(cursorsMutex);
+	if (!cursors.contains(id)) return BadCursor;
+	// Free the XID immediately. Windows that selected it retain their own references.
+	cursors.remove(id);
+	return Success;
+}
+
 void XServer::updateCursor(const XWindowPtr& wnd) {
 	XWindowPtr pointer = pointerWindow;
 	// Cursor=None inherits from the nearest ancestor with a cursor. Wine can
@@ -779,7 +787,7 @@ void XServer::updateCursor(const XWindowPtr& wnd) {
 			KNativeSystem::getScreen()->setCursor(pointer->getCursor());
 			return;
 		}
-		if (current->cursor) return; // This descendant overrides the changed ancestor.
+		if (std::atomic_load(&current->cursor)) return; // This descendant overrides the changed ancestor.
 	}
 }
 
