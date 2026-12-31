@@ -329,6 +329,130 @@ EM_JS(int, test_merged_wasm_names, (const void* bytes, int size, const char* fir
     return pos === data.length ? 1 : 0;
 });
 
+EM_JS(int, test_run_execute_wasm, (const void* bytes, int size, U32 output), {
+    try {
+        var module = new WebAssembly.Module(new Uint8Array(HEAPU8.buffer, bytes, size));
+        var instance = new WebAssembly.Instance(module, {env: {memory: wasmMemory}});
+        instance.exports.execute(output, 0);
+        return 1;
+    } catch (e) {
+        console.error('test_run_execute_wasm failed:', e);
+        return 0;
+    }
+});
+
+static U32 readTestUleb(const std::vector<U8>& bytes, size_t& pos) {
+    U32 value = 0;
+    for (U32 shift = 0; pos < bytes.size(); shift += 7) {
+        U8 byte = bytes[pos++];
+        value |= (U32)(byte & 0x7f) << shift;
+        if (!(byte & 0x80)) break;
+    }
+    return value;
+}
+
+struct CompactLocalsModule {
+    std::vector<U8> bytes;
+    std::vector<std::pair<U32, U8>> decl; // (count, type) runs of the one function
+    std::vector<U8> body;                 // the function body after its size
+    std::vector<U32> hintOffsets;
+};
+
+// Declares 3 i32, 2 f64, 140 i32 and 2 v128 locals after the two i32 params,
+// and uses only the first i32 (local 2), the second f64 (local 6) and an i32
+// past index 127 (local 137, a two-byte operand), with a hinted `if` after
+// them. It stores 7 + 5 = 12 at the first param's address.
+static CompactLocalsModule makeCompactLocalsModule(bool compact) {
+    WasmEmitter emitter;
+    emitter.setCompactLocals(compact);
+    U32 type = emitter.addFuncType({WasmType::I32, WasmType::I32}, {});
+    emitter.addMemoryImport("env", "memory");
+    U32 function = emitter.addFunction(type);
+    emitter.addExport("execute", function);
+    emitter.beginFunction({
+        {3, WasmType::I32},
+        {2, WasmType::F64},
+        {140, WasmType::I32},
+        {2, WasmType::V128},
+    });
+    const U32 first = 2, secondF64 = 6, late = 137;
+    emitter.emitI32Const(7);
+    emitter.emitLocalSet(late);
+    emitter.emitI32Const(5);
+    emitter.emitLocalSet(first);
+    emitter.emitF64ConstBits(0x4000000000000000ull); // 2.0
+    emitter.emitLocalSet(secondF64);
+    emitter.emitLocalGet(1); // 0: never taken
+    emitter.setNextBranchHint(WasmBranchHint::Unlikely);
+    emitter.emitIf();
+    emitter.emitOp(WASM_UNREACHABLE);
+    emitter.emitEnd();
+    emitter.emitLocalGet(0);
+    emitter.emitLocalGet(late);
+    emitter.emitLocalGet(first);
+    emitter.emitOp(WASM_I32_ADD);
+    emitter.emitI32Store(0);
+    emitter.endFunction();
+
+    CompactLocalsModule result;
+    result.bytes = emitter.finalize();
+    const std::vector<U8>& bytes = result.bytes;
+    size_t pos = 8;
+    while (pos < bytes.size()) {
+        U8 id = bytes[pos++];
+        U32 size = readTestUleb(bytes, pos);
+        size_t end = pos + size;
+        if (id == 10) {
+            size_t q = pos;
+            readTestUleb(bytes, q); // one body
+            U32 bodySize = readTestUleb(bytes, q);
+            result.body.assign(bytes.begin() + q, bytes.begin() + q + bodySize);
+            U32 runs = readTestUleb(bytes, q);
+            for (U32 i = 0; i < runs; i++) {
+                U32 count = readTestUleb(bytes, q);
+                result.decl.emplace_back(count, bytes[q++]);
+            }
+        }
+        pos = end;
+    }
+    std::vector<U8> hints = wasmCustomSection(bytes, "metadata.code.branch_hint");
+    if (!hints.empty() && hints[0] == 1) {
+        size_t q = 1;
+        readTestUleb(hints, q); // function index
+        U32 count = readTestUleb(hints, q);
+        for (U32 i = 0; i < count; i++) {
+            result.hintOffsets.push_back(readTestUleb(hints, q));
+            readTestUleb(hints, q); // payload size
+            readTestUleb(hints, q); // hint
+        }
+    }
+    return result;
+}
+
+void testWasmEmitterCompactsLocals() {
+    for (bool compact : {false, true}) {
+        CompactLocalsModule module = makeCompactLocalsModule(compact);
+        std::vector<std::pair<U32, U8>> expected;
+        if (compact) {
+            expected = {{1, (U8)WasmType::I32}, {1, (U8)WasmType::F64}, {1, (U8)WasmType::I32}};
+        } else {
+            expected = {{3, (U8)WasmType::I32}, {2, (U8)WasmType::F64}, {140, (U8)WasmType::I32}, {2, (U8)WasmType::V128}};
+        }
+        if (module.decl != expected) {
+            testFail("wasm emitter %s locals declaration", compact ? "compacted" : "uncompacted");
+        }
+        if (module.hintOffsets.size() != 1 || module.hintOffsets[0] >= module.body.size() ||
+                module.body[module.hintOffsets[0]] != WASM_IF) {
+            testFail("wasm emitter %s branch hint points at its if", compact ? "compacted" : "uncompacted");
+        }
+        U32 output = 0;
+        if (!test_run_execute_wasm(module.bytes.data(), (int)module.bytes.size(), (U32)(uintptr_t)&output) ||
+                output != 12) {
+            testFail("wasm emitter %s locals module runs", compact ? "compacted" : "uncompacted");
+        }
+    }
+}
+
 void testWasmJitModuleMerger() {
     std::vector<U8> first = makeMergeInput(0x11223344);
     std::vector<U8> second = makeMergeInput(0x55667788);

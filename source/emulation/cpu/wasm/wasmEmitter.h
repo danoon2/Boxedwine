@@ -407,7 +407,16 @@ public:
     // --- Code section -------------------------------------------------------
     // Begin writing the body for a local function.
     // locals: list of (count, type) pairs for WASM local declarations.
+    // Callers may declare every local the code generator could use: unless
+    // compaction is turned off, endFunction() declares only the locals the
+    // body references and renumbers them (see setCompactLocals).
     void beginFunction(const std::vector<std::pair<U32, WasmType>>& locals);
+
+    // V8's baseline compiler (Liftoff) zero-fills every declared local on
+    // each call once a function has more than 12 locals or any f64/v128
+    // local, so unused declarations cost every call until the function tiers
+    // up. Compaction is on by default; turning it off is for A/B measurement.
+    void setCompactLocals(bool compact) { m_compactLocals = compact; }
 
     // Core instruction emitters. These append bytes to m_currentBody.
     void emitByte(U8 b);
@@ -517,6 +526,22 @@ private:
 
     std::vector<U8>  m_currentBody;      // being built by begin/endFunction
     bool             m_inFunction = false;
+
+    // Local compaction (see setCompactLocals). m_currentBody starts with the
+    // locals declaration, m_currentDeclSize bytes long; each local.get/set/tee
+    // operand is recorded by its offset in m_currentBody and its index.
+    struct LocalRef {
+        U32 offset;
+        U32 index;
+    };
+    void compactCurrentLocals();
+    bool                  m_compactLocals = true;
+    U32                   m_currentParamCount = 0;
+    std::vector<WasmType> m_currentLocalTypes; // declared locals after the params
+    U32                   m_currentDeclSize = 0;
+    std::vector<LocalRef> m_localRefs;
+    size_t                m_currentFirstHint = 0; // first m_branchHints entry of this function
+    void recordLocalRef(U8 op, U32 idx);
     U32              m_ctrlDepth = 0;    // open structural blocks (if/block/loop)
 
     struct BranchHintEntry {
