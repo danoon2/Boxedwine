@@ -19,6 +19,7 @@
 #ifndef __KMEMORY_SOFT_H__
 #define __KMEMORY_SOFT_H__
 
+class AttachedSHM;
 class CodePage;
 class DecodedOp;
 
@@ -67,7 +68,7 @@ public:
     void allocPages(KThread* thread, U32 page, U32 pageCount, U8 permissions, FD fd, U64 offset, const std::shared_ptr<MappedFile>& mappedFile, const RamPage* ramPages = nullptr);
     bool reserveAddress(U32 startingPage, U32 pageCount, U32* result, bool canBeReMapped, bool alignNative, U32 reservedFlag, U32 alignmentPhase = 0);
     void protectPage(KThread* thread, U32 i, U32 permissions);
-    void setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyPrepared = false);
+    void setPagesInvalid(U32 page, U32 pageCount, bool codeAlreadyRemoved = false);
     bool isPageAllocated(U32 page);
     bool isPageNative(U32 page);
     void execvReset();    
@@ -76,6 +77,7 @@ public:
     void removeDebugExecutionBreakpoints(U32 threadId);
     bool allocLinearMemoryBlock(U32 page);
     bool materializeLinearMemoryCopyOnWriteBlock(U32 page);
+    void rebuildMovedLinearMemory(U32 page, U32 pageCount);
     bool getLinearMemoryGuestAddress(U64 hostAddress, U32& guestAddress);
     bool useLinearMemoryJit() const;
 
@@ -112,6 +114,10 @@ public:
 
     DecodedOpCache opCache;
     BNativeHeap codeMemory;
+
+    // Protected by the address space's memory mutex. A reused base can have
+    // several partially unmapped attachments, oldest first.
+    BHashTable<U32, std::vector<std::shared_ptr<AttachedSHM>>> attachedShm;
 
 private:
     // Lives with the shared address space, including CLONE_VM wrappers.

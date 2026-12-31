@@ -1,13 +1,14 @@
 ### In Progress
 
+* [Joystick/Gamepad through Wine 11 winebus](../tools/buildWine/probes/joystick.md)
+
 ### Sometime in the distant future
 
-1. Joystick/Gamepad
-2. Win64
-3. Wine 12.0
-4. Android
-5. Surround sound
-6. SDL3
+1. Win64
+2. Wine 12.0
+3. Android
+4. Surround sound
+5. SDL3
 
 ### Done
 * Reduce memory usage (26R1 - Reduced by 20%)

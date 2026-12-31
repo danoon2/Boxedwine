@@ -8665,12 +8665,59 @@ void JitWasmCodeGen::fpuRegExtend32To64(FPURegPtr dst, FPURegPtr src) {
 }
 
 void JitWasmCodeGen::fpuReg64To32(FPURegPtr dst, FPURegPtr src) {
-    if (dst->hardwareReg() == src->hardwareReg()) {
+    if (!useFpuRounding && dst->hardwareReg() == src->hardwareReg()) {
         return;
     }
     m_emitter.emitLocalGet(src->hardwareReg());
     m_emitter.emitOp(WASM_F32_DEMOTE_F64);
     m_emitter.emitOp(WASM_F64_PROMOTE_F32);
+    if (useFpuRounding) {
+        // Wasm demote rounds to nearest. For directed x87 rounding, move one
+        // float toward or away from zero only if nearest landed on the wrong side.
+        U32 nearest = allocF64Scratch();
+        m_emitter.emitLocalSet(nearest);
+        RegPtr mode = readCPU(JitWidth::b32, offsetof(CPU, fpu.round));
+        pushRegValue(mode);
+        m_emitter.emitIf(WasmType::F64);
+        m_emitter.emitLocalGet(nearest);
+        m_emitter.emitOp(WASM_F32_DEMOTE_F64);
+        m_emitter.emitOp(WASM_I32_REINTERPRET_F32);
+
+        // Down reduces positive magnitudes, up reduces negative magnitudes.
+        pushRegValue(mode);
+        m_emitter.emitI32Const(ROUND_Chop);
+        m_emitter.emitOp(WASM_I32_EQ);
+        pushRegValue(mode);
+        m_emitter.emitI32Const(ROUND_Up);
+        m_emitter.emitI32Const(ROUND_Down);
+        m_emitter.emitLocalGet(src->hardwareReg());
+        m_emitter.emitF64ConstBits(0);
+        m_emitter.emitOp(WASM_F64_LT);
+        m_emitter.emitOp(WASM_SELECT);
+        m_emitter.emitOp(WASM_I32_EQ);
+        m_emitter.emitOp(WASM_I32_OR);
+        auto compareMagnitude = [&](U8 op) {
+            m_emitter.emitLocalGet(nearest);
+            m_emitter.emitOp(WASM_F64_ABS);
+            m_emitter.emitLocalGet(src->hardwareReg());
+            m_emitter.emitOp(WASM_F64_ABS);
+            m_emitter.emitOp(op);
+        };
+        m_emitter.emitIf(WasmType::I32);
+        m_emitter.emitI32Const(0);
+        compareMagnitude(WASM_F64_GT);
+        m_emitter.emitOp(WASM_I32_SUB);
+        m_emitter.emitElse();
+        compareMagnitude(WASM_F64_LT);
+        m_emitter.emitEnd();
+        m_emitter.emitOp(WASM_I32_ADD);
+        m_emitter.emitOp(WASM_F32_REINTERPRET_I32);
+        m_emitter.emitOp(WASM_F64_PROMOTE_F32);
+        m_emitter.emitElse();
+        m_emitter.emitLocalGet(nearest);
+        m_emitter.emitEnd();
+        freeF64Scratch(nearest);
+    }
     m_emitter.emitLocalSet(dst->hardwareReg());
 }
 
@@ -8728,9 +8775,11 @@ void JitWasmCodeGen::regToFpuReg64(FPURegPtr dst, RegPtr src) {
 #endif
 
 void JitWasmCodeGen::updateFPURounding() {
+    useFpuRounding = true;
 }
 
 void JitWasmCodeGen::restoreFPURounding() {
+    useFpuRounding = false;
 }
 
 void JitWasmCodeGen::roundFPUToInt64(FPURegPtr src) {

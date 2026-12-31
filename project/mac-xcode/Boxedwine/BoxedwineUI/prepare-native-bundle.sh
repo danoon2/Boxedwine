@@ -1,8 +1,6 @@
 #!/bin/sh
 set -eu
 
-# SDL 2.32.10 includes hidapi in its main binary. Remove the former nested
-# framework if Xcode's incremental copy left it behind, then sign SDL again.
 framework_dir="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 /bin/sh "$SRCROOT/../remove-mesa-libraries.sh"
 # Former helper names must not survive in an incremental application bundle.
@@ -11,9 +9,9 @@ rm -rf "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/BoxedwineRuntime.app" \
 # Older builds used Boxedwine.app for the emulator. The launcher now occupies
 # that output path, with a distinct executable so debugger attachment still works.
 rm -f "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/Boxedwine"
-sdl_framework="$framework_dir/SDL2.framework"
-hidapi_framework="$sdl_framework/Versions/A/Frameworks/hidapi.framework"
-rm -rf "$hidapi_framework"
+# Xcode can retain the previous dependency during incremental builds.
+rm -rf "$framework_dir/SDL2.framework"
+sdl_framework="$framework_dir/SDL3.framework"
 if [ "${CODE_SIGNING_ALLOWED:-YES}" != NO ]; then
     /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime "$sdl_framework"
 fi

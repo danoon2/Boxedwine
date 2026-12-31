@@ -104,7 +104,7 @@ public:
 #ifdef BOXEDWINE_RECORDER
     void startRecorderScreenShot() override;
     void finishRecorderScreenShot() override;
-    void drawRectOnPushedSurfaceAndDisplay(U32 x, U32 y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
+    void drawRectOnPushedSurfaceAndDisplay(int x, int y, U32 w, U32 h, U8 r, U8 g, U8 b, U8 a) override;
 #endif
 
     bool partialScreenShot(const BString& filepath, U32 x, U32 y, U32 w, U32 h, U8* buffer, U32 bufferlen) override;
@@ -113,7 +113,6 @@ public:
     bool internalScreenShot(const BString& filepath, SDL_Rect* r, U8* buffer, U32 bufferlen);
 
     void setCursor(const std::shared_ptr<XCursor>& cursor) override;
-    void buildCursor(KThread* thread, const std::shared_ptr<XCursor>& cursor, U32 pixelsAddress, U32 width, U32 height, S32 xHot, S32 yHot) override;
 
     KNativeInputSDLPtr input;
 
@@ -161,8 +160,9 @@ private:
     BOXEDWINE_MUTEX wndCacheMutex;
     BHashTable<U32, WndCachePtr> wndCache;
 
-    BOXEDWINE_MUTEX cursorsMutex;
-    BHashTable<U32, SDL_Cursor*> cursors;
+    // Only the selected cursor needs a native resource, including during capture release.
+    U32 activeCursorId = 0;
+    SDL_Cursor* activeCursor = nullptr;
 
 #ifdef BOXEDWINE_RECORDER
     SDL_Texture* screenCopyTexture = nullptr;

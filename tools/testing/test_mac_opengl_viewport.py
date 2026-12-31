@@ -26,9 +26,9 @@ class OpenGLViewportTests(unittest.TestCase):
             subprocess.run([
                 "xcrun", "clang++", "-std=c++17", "-fobjc-arc",
                 "-I", str(ROOT / "include"), "-I", str(ROOT / "platform/mac"),
-                "-I", str(ROOT / "lib/mac/SDL2.framework/Headers"),
+                "-F", str(ROOT / "lib/mac"),
                 "-F", str(ROOT / "lib/mac"), "-Wl,-rpath," + str(ROOT / "lib/mac"),
-                "-framework", "SDL2", "-framework", "Cocoa", "-framework", "OpenGL",
+                "-framework", "SDL3", "-framework", "Cocoa", "-framework", "OpenGL",
                 str(ROOT / "platform/mac/macOpenGL.mm"),
                 str(ROOT / "tools/testing/test_mac_opengl_framebuffer.cpp"), "-o", str(executable),
             ], check=True)
@@ -41,9 +41,9 @@ class OpenGLViewportTests(unittest.TestCase):
             subprocess.run([
                 "xcrun", "clang++", "-std=c++17", "-fobjc-arc",
                 "-I", str(ROOT / "include"), "-I", str(ROOT / "platform/mac"),
-                "-I", str(ROOT / "lib/mac/SDL2.framework/Headers"),
+                "-F", str(ROOT / "lib/mac"),
                 "-F", str(ROOT / "lib/mac"), "-Wl,-rpath," + str(ROOT / "lib/mac"),
-                "-framework", "SDL2", "-framework", "Cocoa", "-framework", "OpenGL",
+                "-framework", "SDL3", "-framework", "Cocoa", "-framework", "OpenGL",
                 str(ROOT / "platform/mac/macOpenGL.mm"),
                 str(ROOT / "tools/testing/test_mac_opengl_fullscreen.mm"), "-o", str(executable),
             ], check=True)

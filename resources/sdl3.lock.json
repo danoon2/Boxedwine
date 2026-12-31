@@ -1,0 +1,14 @@
+{
+  "version": "3.4.22",
+  "source": {
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+    "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+  },
+  "mac": {
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg",
+    "bytes": 28602568,
+    "sha256": "9f5e89a9280b25ed82fc74f647d56fc75e5aac10da3e79851db43c9725365231",
+    "frameworkSHA256": "e044f364e4ad7b607fdbf8c020fbdc086ad5208e195f34b9c0c5cf6cc2795385",
+    "frameworkTreeSHA256": "75170c7afcaa70e2bb866b401ff6965ada27ee74e2018da131035d0bc41a961b"
+  }
+}

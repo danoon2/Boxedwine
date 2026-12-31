@@ -18,6 +18,8 @@
 
 #include "boxedwine.h"
 #include "soft_ram.h"
+#include <cstdlib>
+#include <stdexcept>
 
 #if defined(_WIN32) && (defined(BOXEDWINE_JIT_X64) || defined(BOXEDWINE_JIT_ARMV8))
 #define BOXEDWINE_WINDOWS_LINEAR_MEMORY
@@ -391,6 +393,15 @@ void ramPageConfigureLinearMemory(bool disabled) {
         kwarn_fmt("Unsupported Windows %uK permission/%uK allocation granularity; using legacy guarded MMU cache", pageCount * 4, allocationPageCount * 4);
     }
 #else
+#ifdef __TEST
+    // Exercise grouped backing on 4 KiB development hosts without changing OS page permissions.
+    if (pageCount == 1) {
+        const char* group = std::getenv("BOXEDWINE_TEST_LINEAR_MEMORY_PAGES");
+        if (group && (!strcmp(group, "4") || !strcmp(group, "16"))) {
+            pageCount = group[0] == '4' ? 4 : 16;
+        }
+    }
+#endif
     if (pageCount == 1) {
         if (initializeLinearRam()) {
             linearMemoryMode = LinearMemoryMode::SingleOffset4K;
@@ -693,6 +704,80 @@ U32 ramPageUpdateLinearMemory(U8* address, U32 guestPage, const RamPage* pages, 
 #endif
 }
 
+#ifdef __TEST
+static thread_local int testFailGroupPage = -1;
+
+void ramPageFailGroupAllocationForTest(int pageIndex) {
+    testFailGroupPage = pageIndex;
+}
+
+LinearRamTestState ramPageGetLinearStateForTest() {
+    BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(ramMutex);
+    LinearRamTestState state = {allocatedRamPages, refCounts.size(), freeIndexes.size(), 0, 0};
+#if (defined(__linux__) || defined(__APPLE__)) && (defined(BOXEDWINE_JIT_X64) || defined(BOXEDWINE_JIT_ARMV8))
+    state.poolPages = linearRamPageCount;
+    state.freeBlocks = freeLinearRamBlocks.size();
+#endif
+    return state;
+}
+
+#endif
+
+#if (defined(__linux__) || defined(__APPLE__)) && (defined(BOXEDWINE_JIT_X64) || defined(BOXEDWINE_JIT_ARMV8))
+// Caller holds ramMutex. Prepare all potentially allocating operations before
+// publishing any page, including space for alignment gaps in the global pool.
+static bool claimLinearRamGroupLocked(RAM_TYPE first, RamPage* pages, U32 pageCount,
+    const std::shared_ptr<LinearMemoryBacking>& backing, U32 gapPages = 0) {
+    if (pageCount > 16) {
+        return false;
+    }
+    RamInfo* entries[16];
+    RAM_TYPE inserted[16];
+    U32 insertedCount = 0;
+    auto rollback = [&]() {
+        // Reused blocks already have zero-count entries. Only erase new ones.
+        while (insertedCount) {
+            refCounts.erase(inserted[--insertedCount]);
+        }
+        return false;
+    };
+    try {
+        if (gapPages) {
+            freeIndexes.reserve(freeIndexes.size() + gapPages);
+        }
+        for (U32 i = 0; i < pageCount; ++i) {
+#ifdef __TEST
+            if (testFailGroupPage == (int)i) {
+                testFailGroupPage = -1;
+                throw std::bad_alloc();
+            }
+#endif
+            auto [it, added] = refCounts.try_emplace(first + i);
+            if (added) {
+                inserted[insertedCount++] = first + i;
+            }
+            // A later insertion can rehash the table, but pointers stay valid.
+            entries[i] = &it->second;
+        }
+    } catch (const std::bad_alloc&) {
+        return rollback();
+    } catch (const std::length_error&) {
+        return rollback();
+    }
+
+    for (U32 i = 0; i < pageCount; ++i) {
+        RamInfo& info = *entries[i];
+        info.refCount = 1;
+        info.isNative = 0;
+        info.isSystem = 0;
+        info.linearMemoryBacking = backing;
+        pages[i].value = first + i;
+    }
+    allocatedRamPages += pageCount;
+    return true;
+}
+#endif
+
 bool ramPageAllocLinearMemoryBlock(RamPage* pages, U32 pageCount) {
 #if (defined(__linux__) || defined(__APPLE__)) && (defined(BOXEDWINE_JIT_X64) || defined(BOXEDWINE_JIT_ARMV8))
     if (!pages || pageCount <= 1 || pageCount != ramPageLinearMemoryPageCount()) {
@@ -702,29 +787,28 @@ bool ramPageAllocLinearMemoryBlock(RamPage* pages, U32 pageCount) {
     if (!initializeLinearRam()) {
         return false;
     }
-    U32 firstPage;
-    if (freeLinearRamBlocks.empty()) {
-        U32 oldPageCount = linearRamPageCount;
-        firstPage = (linearRamPageCount + pageCount - 1) & ~(pageCount - 1);
-        if (firstPage > K_NUMBER_OF_PAGES - pageCount) {
-            return false;
+    auto block = freeLinearRamBlocks.begin();
+    const bool grow = block == freeLinearRamBlocks.end();
+    const U32 firstPage = grow ? (linearRamPageCount + pageCount - 1) & ~(pageCount - 1) : *block;
+    if (firstPage > K_NUMBER_OF_PAGES - pageCount) {
+        return false;
+    }
+    const RAM_TYPE poolBase = (RAM_TYPE)linearRam >> K_PAGE_SHIFT;
+    if (!claimLinearRamGroupLocked(poolBase + firstPage, pages, pageCount, nullptr,
+            grow ? firstPage - linearRamPageCount : 0)) {
+        return false;
+    }
+    if (grow) {
+        for (U32 i = linearRamPageCount; i < firstPage; ++i) {
+            freeLinearRamPages[i] = true;
+            freeIndexes.push_back(poolBase + i);
         }
         linearRamPageCount = firstPage + pageCount;
-        for (U32 i = oldPageCount; i < firstPage; i++) {
-            freeLinearRamPages[i] = true;
-            freeIndexes.push_back((RAM_TYPE)(linearRam + ((U64)i << K_PAGE_SHIFT)) >> K_PAGE_SHIFT);
-        }
     } else {
-        auto it = freeLinearRamBlocks.begin();
-        firstPage = *it;
-        freeLinearRamBlocks.erase(it);
+        freeLinearRamBlocks.erase(block);
     }
-    for (U32 i = 0; i < pageCount; i++) {
-        U8* result = linearRam + ((U64)(firstPage + i) << K_PAGE_SHIFT);
-        pages[i].value = (RAM_TYPE)result >> K_PAGE_SHIFT;
+    for (U32 i = 0; i < pageCount; ++i) {
         freeLinearRamPages[firstPage + i] = false;
-        refCounts[pages[i].value].refCount = 1;
-        allocatedRamPages++;
     }
     return true;
 #else
@@ -738,47 +822,33 @@ bool ramPageAllocLinearMemoryBackingBlock(std::shared_ptr<LinearMemoryBacking>& 
     if (!ramPageUseLinearMemoryBacking() || !pages || pageCount <= 1 || pageCount != ramPageLinearMemoryPageCount() || (guestPage & (pageCount - 1))) {
         return false;
     }
-    while (true) {
-        if (!backing) {
-            backing = ramPageCreateLinearMemoryBacking();
-        }
-        std::shared_ptr<LinearMemoryBacking> candidate = backing;
-        if (!candidate) {
-            return false;
-        }
+    auto candidate = backing ? backing : ramPageCreateLinearMemoryBacking();
+    while (candidate) {
+        const RAM_TYPE first = ((RAM_TYPE)candidate->address >> K_PAGE_SHIFT) + guestPage;
         bool available = true;
         {
             BOXEDWINE_CRITICAL_SECTION_WITH_MUTEX(ramMutex);
-            for (U32 i = 0; i < pageCount; i++) {
-                RAM_TYPE value = (RAM_TYPE)(candidate->address + ((U64)(guestPage + i) << K_PAGE_SHIFT)) >> K_PAGE_SHIFT;
-                auto it = refCounts.find(value);
+            for (U32 i = 0; i < pageCount; ++i) {
+                auto it = refCounts.find(first + i);
                 if (it != refCounts.end() && it->second.refCount) {
                     available = false;
                     break;
                 }
             }
-            if (available) {
-                for (U32 i = 0; i < pageCount; i++) {
-                    U8* address = candidate->address + ((U64)(guestPage + i) << K_PAGE_SHIFT);
-                    pages[i].value = (RAM_TYPE)address >> K_PAGE_SHIFT;
-                    RamInfo& info = refCounts[pages[i].value];
-                    info.refCount = 1;
-                    info.isNative = 0;
-                    info.isSystem = 0;
-                    info.linearMemoryBacking = candidate;
-                    allocatedRamPages++;
-                }
+            if (available && !claimLinearRamGroupLocked(first, pages, pageCount, candidate)) {
+                return false;
             }
         }
         if (available) {
+            backing = candidate;
             memset(ramPageGet(pages[0]), 0, (size_t)pageCount << K_PAGE_SHIFT);
             return true;
         }
         // A fork can keep an old page alive after this KMemory unmaps the same
-        // guest address. Start a new sparse backing generation rather than
-        // overwriting the child's page at that fixed file offset.
-        backing = ramPageCreateLinearMemoryBacking();
+        // guest address. Publish a new generation only once the whole group fits.
+        candidate = ramPageCreateLinearMemoryBacking();
     }
+    return false;
 #else
     (void)backing;
     (void)guestPage;

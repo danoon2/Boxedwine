@@ -34,6 +34,41 @@ struct SharedWineTests {
         return Fixture(base: base, wine: wine, installer: installer, repository: repository)
     }
 
+    @Test func appUpdateKeepsOneVerifiedOfflineRollbackAcrossCleanup() async throws {
+        let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
+        let original = try f.add("Game")
+        let save = f.repository.root(for: original).appendingPathComponent("save.dat")
+        try Data("progress".utf8).write(to: save)
+        var files = ZipFixture.files
+        files[1].data = Data("8".utf8)
+        let data = ZipFixture.archive(files)
+        try data.write(to: f.wine)
+        let update = CatalogWine(name: "Wine", wineVersion: "11.0", fileVersion: "8", filesystemVersion: "8",
+                                 url: f.wine, bytes: Int64(data.count), sha256: try LibraryRepository.wineFingerprint(f.wine, control: ImportControl()))
+        #expect(original.wineUpdate(in: [update]) == update)
+        let updated = try await f.repository.changingWine(for: original, update: update, candidates: [f.wine],
+                                                           allowDownload: false, control: ImportControl())
+        #expect(updated.winePackage == update.packageReference)
+        #expect(updated.previousWinePackage == original.winePackage)
+        #expect(updated.wineUpdate(in: [update]) == nil)
+        try f.repository.save([updated])
+        #expect(try f.repository.loadDocument().version == 15)
+        _ = try f.repository.remove(original.id)
+        #expect(try f.repository.pruneUnusedWine() == 0)
+        let restored = try #require(f.repository.restore(original.id).apps.first)
+        let previous = try f.repository.savedRuntimeURL(for: original)
+        let reverted = try await f.repository.changingWine(for: restored, update: nil, candidates: [],
+                                                            allowDownload: false, control: ImportControl())
+        #expect(reverted == original)
+        #expect(try Data(contentsOf: save) == Data("progress".utf8))
+        try FileManager.default.removeItem(at: previous)
+        await #expect(throws: (any Error).self) {
+            try await f.repository.changingWine(for: restored, update: nil, candidates: [],
+                                                 allowDownload: false, control: ImportControl())
+        }
+        #expect(try f.repository.loadDocument().apps == [updated])
+    }
+
     @Test func identicalPackagesShareStorageWhileRootsAndLifetimesStayIndependent() throws {
         let f = try fixture(); defer { try? FileManager.default.removeItem(at: f.base) }
         let first = try f.add("First"), second = try f.add("Second")

@@ -10,13 +10,20 @@ or you can download a zip of the source from github
 
 https://github.com/danoon2/Boxedwine/archive/refs/heads/master.zip
 
+Boxedwine uses SDL3 on Windows, macOS, Linux and Emscripten. Windows and
+macOS use the [pinned release](resources/sdl3.lock.json). Linux prefers
+a system SDL3 and can build the pinned version. The branch's Emscripten
+SDK supplies its own SDL3 port. See [Building and testing SDL3](project/shared/sdl3/README.md).
+
 ## Windows
 
 Install Visual Studio 2022.  There is a free Community version that works which is what I use to do most of my development
 
 https://visualstudio.microsoft.com/vs/community/
 
-Once installed, you can open open project\msvc\BoxedWine\BoxedWine.sln
+Install the C++ CMake tools component. MSBuild downloads and verifies SDL3 on the first build and caches the static library under `project/msvc/BoxedWine/Build/sdl3` for each platform and runtime configuration.
+
+Once installed, you can open project\msvc\BoxedWine\BoxedWine.sln
 
 There are no dependencies.
 
@@ -54,10 +61,10 @@ build the `BoxedwineUI` scheme. Its engine target automatically prepares the
 pinned SDL and MoltenVK dependencies, downloading them if no verified copy is
 available. Alternatively, run `project/mac-xcode/buildNative.sh` from a
 terminal; it uses the same Xcode build phase. An uncached first build requires
-network access. Other Mac packaging scripts may prepare additional legacy
-dependencies themselves.
+network access. The test and automation targets also prepare their own pinned
+dependencies, so they can build independently in a fresh checkout.
 
-See the [native macOS build instructions](docs/How-To-Build-Boxedwine.md#macos) for a local build and engine overrides. The `BoxedwineUI` scheme and build script build the native UI and the `Boxedwine` emulator with the old Mac UI disabled, targeting Apple Silicon and macOS 15+. All Mac targets use native OpenGL and omit software Mesa and its dependency libraries; the downloaded dependency archive may still contain these unused build inputs. Debug enables unsandboxed debugging; the `Boxedwine` scheme waits to attach to a launched emulator, and `BoxedwineUI-Sandbox` tests sandbox behavior. Debug, Sandbox, and Release builds run the [native bundle audit](project/mac-xcode/Boxedwine/BoxedwineUI/Tools/audit-native-bundle.py).
+See the [native macOS build instructions](docs/How-To-Build-Boxedwine.md#macos) for a local build and engine overrides. The `BoxedwineUI` scheme and build script build the native UI and the `Boxedwine` emulator with the old Mac UI disabled, targeting Apple Silicon and macOS 15+. All Mac targets use native OpenGL and omit software Mesa and its dependency libraries. Debug enables unsandboxed debugging; the `Boxedwine` scheme waits to attach to a launched emulator, and `BoxedwineUI-Sandbox` tests sandbox behavior. Debug, Sandbox, and Release builds run the [native bundle audit](project/mac-xcode/Boxedwine/BoxedwineUI/Tools/audit-native-bundle.py).
 
 The native macOS engine launches through `NSWorkspace` with its own sandbox and file-picker permissions. See [the engine launch protocol](project/mac-xcode/ENGINE-LAUNCH.md) for third-party frontends and launch regression tests.
 
@@ -67,7 +74,7 @@ The native demo catalog and icons are downloaded at build time using the shared 
 
 The emulator’s Debug configuration uses `CLANG_CXX_STANDARD_LIBRARY_HARDENING=extensive`. Xcode 26.5 otherwise enables debug-mode checks that walk the whole JIT address map on each insertion or removal, making Wine startup appear stuck. Extensive mode retains standard-library safety checks without those internal invariant scans; emulator assertions, debug symbols, and unoptimized source-level debugging remain enabled.
 
-The native `Boxedwine` target also prepares checksum-pinned SDL 2.32.10 and public-API MoltenVK builds before linking. It downloads only when the required dependency/cache is absent. SDL 2.32.10 fixes the hidden-window Metal renderer shutdown crash encountered during background Wine configuration with Xcode Metal validation enabled.
+The native target prepares the pinned universal SDL3 framework and public-API MoltenVK before linking. It uses cached downloads when available.
 
 ## Linux
 
@@ -77,22 +84,44 @@ package you might need to install:
 
 zlib1g-dev
 libminizip-dev
-libsdl2-dev
+pkg-config
+libx11-dev
 libwayland-dev
 libssl-dev
 libcurl4-openssl-dev
 
-To build, in the terminal go to the source directory and in, project/linux, you need to type
+Install `libsdl3-dev` if available. Otherwise install the development packages listed in [the Ubuntu build image](project/linux/packaging/Dockerfile). The makefile builds a private static SDL3 under `Build/SDL3` using CMake 3.24+. On x86_64 and ARM64 hosts without CMake it uses curl to download a checksum-verified copy there. For offline builds, install CMake and pass `SDL3_ARCHIVE=/absolute/path/to/SDL3.tar.gz` matching the pinned checksum.
+
+In project/linux, run
 
 make
 
 ## Emscripten
 
-Follow instructions for installing Emscripten on: https://emscripten.org/docs/getting_started/downloads.html
+From the checkout root in Bash on Linux or macOS, run
 
-To build, in the terminal go to the source directory and in, project/emscripten, you need to type
+```bash
+source tools/jenkins/emscripten-env.sh
+make -C project/emscripten release
+```
 
-make release
+The same helper runs in Jenkins for web builds, app automation builds and
+browser unit tests. Change [emsdk-version](project/emscripten/emsdk-version)
+to select a different release on a branch. Use an exact numeric SDK tag.
+The first build per account downloads that tag and installs the tools in
+`~/boxedwine-emsdk/<version>`. Concurrent jobs share a per-version install lock.
+Later builds reuse the installation without switching the active SDK in
+`~/emsdk` or the Mac's shared SDK. Each managed installation uses its own
+prepopulated compiler cache under `upstream/emscripten/cache`.
+
+Provisioning requires Git, network access and Python 3.10+ for emsdk 7.
+On Apple Silicon the helper uses Homebrew Python when available.
+Set `BOXEDWINE_EMSDK_HOME` to change the installation parent, or
+`BOXEDWINE_EMSDK_ROOT` to use a specific, already activated SDK directory
+without provisioning. This last option uses a per-user cache under
+`${XDG_CACHE_HOME:-$HOME/.cache}/boxedwine/emscripten/<version>` so the
+provided SDK can be read-only. The helper checks `emcc -dumpversion` against
+the pin in either case.
 
 ### Jenkins unit tests
 
@@ -107,19 +136,12 @@ The two Linux workers and Mac M4 should each have the `emscripten` label and kee
 one Jenkins executor. Concurrent MT JIT browser runs caused memory pressure and
 timeouts during Mac validation.
 
-Unit-test workers require Emscripten **5.0.7**. The environment helper rejects a
-different active version rather than silently using a newer SDK. On Linux, it
-uses `~/emsdk` and `/usr/bin/firefox`. The Mac M4 uses the shared installation at
-`/Users/Shared/BoxedwineCI/emsdk` and the normal Firefox installation at
-`/Applications/Firefox.app` (verified with **157.0**; Linux uses **156.0.1**).
-Its SDK uses Node **22.16.0** and bundled Python **3.13.3**.
-Each Mac account keeps its writable SDK cache in
-`~/Library/Caches/Boxedwine/emscripten-5.0.7`, so Jenkins can use the shared tools
-without write access to the SSH account's home. `BOXEDWINE_EMSDK_ROOT`,
-`BOXEDWINE_FIREFOX`, and `EM_CACHE` can override the paths.
+Unit-test workers use `/usr/bin/firefox` on Linux and
+`/Applications/Firefox.app/Contents/MacOS/firefox` on macOS.
+Set `BOXEDWINE_FIREFOX` to override the executable.
 
 From the repository root, use `source tools/jenkins/emscripten-unit-test-env.sh`
-to load the same environment as Jenkins. The helper is included in both JIT
+to load the same environment as Jenkins. The pin and helpers are included in both JIT
 stashes so batches can move between Linux and macOS without checking out or
 rebuilding the source. Web packaging and AbiWord browser automation use
 `emscripten && linux64`; the packaging assets in `/var/www/buildfiles` are only

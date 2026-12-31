@@ -36,6 +36,21 @@ message time zero, finish without application errors, and have X focus on the
 replacement window. Failure or timeout returns a nonzero exit status. Logs,
 `results.json`, and the isolated prefix remain in the output directory.
 
+## Activation before mapping
+
+Repeat the command with `--before-map` and a separate output directory to
+exercise the Halo Trial case. The worker activates and focuses its hidden
+top-level window, checks Win32 foreground and keyboard focus, then shows it
+with `SW_SHOWNOACTIVATE`. The initial X focus request cannot succeed until
+the window is viewable. This leaves Wine's `MapNotify` handler responsible
+for retrying without a second activation. A top-level window is never its
+own child, so a check limited to `NtUserIsChild` misses this case.
+
+On Wine 11 under Xvfb, the worker passed its Win32 checks in all three
+control runs while actual X focus stayed on the root. With
+`wine11_x11_map_focus.patch`, X focus reached the worker in all three
+before-map runs and all three original startup runs.
+
 ## Validation
 
 On 2026-11-23, native Wine 11 with the existing input-thread patch failed the

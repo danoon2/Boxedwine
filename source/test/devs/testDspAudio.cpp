@@ -14,6 +14,7 @@
 #include "testDspAudio.h"
 #include "kdspaudio_math.h"
 #include "../cpu/testCPU.h"
+#include "../../kernel/dsound_mixer.h"
 
 namespace {
 	constexpr U32 DSP_TEST_BUFFER_SIZE = 1024 * 32;
@@ -23,6 +24,95 @@ namespace {
 			testFail("%s expected %u, got %u", label, expected, actual);
 		}
 	}
+}
+
+void testDSoundMixer() {
+    using namespace DSoundMixer;
+    auto& context = testContext();
+    KMemory* memory = context.memory;
+    constexpr U32 base = 0x22400000;
+    constexpr U32 length = 12 * K_PAGE_SIZE;
+    if (memory->mmap(context.thread, base, length, K_PROT_READ | K_PROT_WRITE,
+        K_MAP_PRIVATE | K_MAP_ANONYMOUS | K_MAP_FIXED, -1, 0) != base) {
+        testFail("DSound test mapping failed");
+        return;
+    }
+
+    Request r = {};
+    r.operation = mix;
+    r.frames = 4;
+    r.channels = 1;
+    r.sampleBytes = 1;
+    r.source = base + 128;
+    r.length = 3;
+    r.offset = 2;
+    r.looping = 1;
+    r.committed = base + 192;
+    r.committedFrames = 1;
+    r.numerator = r.denominator = 44100;
+    r.destination = base + K_PAGE_SIZE - 8;
+    r.left = 0.5f;
+    r.right = 0.25f;
+    const U8 pcm[] = {0, 192, 128};
+    memory->memcpy(r.source, pcm, sizeof(pcm));
+    memory->writeb(r.committed, 160);
+    auto run = [&]() {
+        memory->memcpy(base, &r, sizeof(r));
+        return context.thread->process->prctl(option, base);
+    };
+    auto check = [&](const float (&expected)[8]) {
+        float samples[8];
+        memory->memcpy(samples, r.destination, sizeof(samples));
+        for (U32 i = 0; i < 8; ++i) {
+            if (samples[i] != expected[i]) {
+                testFail("DSound sample %u expected %g, got %g", i, expected[i], samples[i]);
+            }
+        }
+    };
+    const float initial[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    memory->memcpy(r.destination, initial, sizeof(initial));
+    expectEqual(context.thread->process->prctl(option, 0), 0, "DSound probe");
+    expectEqual(run(), 0, "DSound mixed committed prefix and wrapped mono voice");
+    check({1.125f, 1.0625f, 0.5f, 0.75f, 1.25f, 1.125f, 1, 1});
+
+    r.operation = convert;
+    r.offset = 1;
+    r.looping = r.committedFrames = 0;
+    expectEqual(run(), 0, "DSound non-looping voice");
+    check({0.5f, 0.5f, 0, 0, 0, 0, 0, 0});
+
+    // An impulse in every phase makes the expected input positions exact.
+    r.coefficients = base + 2 * K_PAGE_SIZE;
+    std::vector<float> fir((phases + 1) * taps);
+    for (U32 i = 0; i <= phases; ++i) {
+        fir[i * taps] = 1;
+    }
+    memory->memcpy(r.coefficients, fir.data(), (U32)fir.size() * sizeof(float));
+    r.numerator = 22050;
+    r.offset = 0;
+    expectEqual(run(), 0, "DSound 2x upsample");
+    check({-1, -1, -1, -1, 0.5f, 0.5f, 0.5f, 0.5f});
+
+    for (U32 i = 0; i <= phases; ++i) {
+        fir[i * taps] = 0;
+        fir[i * taps + taps - 1] = 1;
+    }
+    memory->memcpy(r.coefficients, fir.data(), (U32)fir.size() * sizeof(float));
+    r.numerator = 88200;
+    expectEqual(run(), 0, "DSound 2x downsample with zero-padded tail");
+    check({-0.25f, -0.25f, 0, 0, 0, 0, 0, 0});
+
+    // Reject an invalid call without partially accumulating into the device.
+    r.coefficients = 0xfffffff0;
+    expectEqual(run(), -K_EFAULT, "DSound coefficient address overflow");
+    r.frames = maxFrames + 1;
+    expectEqual(run(), -K_EINVAL, "DSound oversized request");
+    r.frames = 4;
+    r.numerator = r.denominator;
+    r.source = 0xffffffff;
+    expectEqual(run(), -K_EFAULT, "DSound source address overflow");
+    check({-0.25f, -0.25f, 0, 0, 0, 0, 0, 0});
+    memory->unmap(base, length);
 }
 
 void testDspAudioWriteMath() {

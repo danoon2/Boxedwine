@@ -36,7 +36,12 @@ internal static partial class Program
             if (args.Contains("--storage")) { CheckStorage(destination); return 0; }
             CheckRuntimeIcons(destination, args);
             var catalog = Packages.Catalog(Path.Combine(AppContext.BaseDirectory, "Resources"));
-            if (catalog.Count != 1 || catalog[0].WineVersion != "11.0" || catalog[0].FilesystemVersion != "42") throw new Exception("This release must offer only Wine 11 V42.");
+            var xml = System.Xml.Linq.XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Resources", "WindowsSupport", "filesV2.xml"));
+            var entry = xml.Root!.Elements("Wine").Single();
+            if (catalog.Count != 1 || catalog[0].WineVersion != "11.0" ||
+                catalog[0].FilesystemVersion != entry.Element("FileVersion")?.Value ||
+                catalog[0].Url != entry.Element("FileURL")?.Value)
+                throw new Exception("The Windows support catalogs must agree on the Wine 11 package and filesystem revision.");
             foreach (string theme in new[] { "Light", "Dark" })
             {
                 string library = Path.Combine(destination, "library-" + theme);

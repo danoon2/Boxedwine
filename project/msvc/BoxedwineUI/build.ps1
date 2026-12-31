@@ -64,7 +64,7 @@ try {
         }
         if (-not $MSBuildPath) { throw 'Install Visual Studio with the C++ desktop workload to build the emulator.' }
         $solution = Join-Path $repositoryRoot 'project\msvc\BoxedWine\BoxedWine.sln'
-        & $MSBuildPath $solution '/t:zlib;SDL2;SDL2main' "/p:Configuration=$Configuration" "/p:Platform=$Platform" /m /nologo /v:minimal
+        & $MSBuildPath $solution '/t:zlib' "/p:Configuration=$Configuration" "/p:Platform=$Platform" /m /nologo /v:minimal
         if ($LASTEXITCODE -ne 0) { throw 'Emulator dependency build failed.' }
         $runtimeOutput = Join-Path $projectRoot "artifacts\runtime\$Platform\$Configuration\"
         $runtimeObjects = Join-Path $projectRoot "artifacts\runtime-obj\$Platform\$Configuration\"

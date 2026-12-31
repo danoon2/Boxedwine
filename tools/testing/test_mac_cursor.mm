@@ -9,8 +9,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
 #include "macCursor.h"
 #include <cstdio>
 #include <cstdlib>
@@ -42,8 +41,8 @@ static int windowToken;
 static SDL_Window* window = reinterpret_cast<SDL_Window*>(&windowToken);
 static SDL_Window* mouseFocus = window;
 static SDL_Window* keyboardFocus = window;
-static int cursorVisible = SDL_DISABLE;
-static SDL_bool relativeMode = SDL_FALSE;
+static bool cursorVisible = false;
+static bool relativeMode = false;
 static bool lookupSucceeds = true;
 static CursorTestWindow* nativeWindow;
 static int hideCount;
@@ -64,16 +63,14 @@ static void unhideCursor(id, SEL) {
 
 SDL_Window* SDL_GetMouseFocus() { return mouseFocus; }
 SDL_Window* SDL_GetKeyboardFocus() { return keyboardFocus; }
-SDL_bool SDL_GetRelativeMouseMode() { return relativeMode; }
-int SDL_ShowCursor(int toggle) {
-    require(toggle == SDL_QUERY, "native hiding must not change SDL's cursor state");
-    return cursorVisible;
-}
-SDL_bool SDL_GetWindowWMInfo(SDL_Window* queriedWindow, SDL_SysWMinfo* info) {
+bool SDL_GetWindowRelativeMouseMode(SDL_Window*) { return relativeMode; }
+bool SDL_CursorVisible() { return cursorVisible; }
+SDL_PropertiesID SDL_GetWindowProperties(SDL_Window* queriedWindow) {
     require(queriedWindow == window, "unexpected window lookup");
-    info->subsystem = SDL_SYSWM_COCOA;
-    info->info.cocoa.window = (NSWindow*)nativeWindow;
-    return lookupSucceeds ? SDL_TRUE : SDL_FALSE;
+    return 1;
+}
+void* SDL_GetPointerProperty(SDL_PropertiesID, const char*, void* fallback) {
+    return lookupSucceeds ? (__bridge void*)nativeWindow : fallback;
 }
 
 int main() {
@@ -131,20 +128,20 @@ int main() {
         require(hideCount == 0, "failed window lookup must restore the cursor");
         lookupSucceeds = true;
         macCursorUpdate();
-        cursorVisible = SDL_ENABLE;
+        cursorVisible = true;
         macCursorUpdate();
         require(hideCount == 0, "a guest requesting a visible cursor must restore it");
 
         // SDL may already own a hide in relative mode; leave that hide intact.
         hideCursor(nil, nullptr);
-        relativeMode = SDL_TRUE;
+        relativeMode = true;
         macCursorUpdate();
         require(hideCount == 2, "relative input must also suppress the native cursor");
         macCursorReset();
         macCursorReset();
         require(hideCount == 1, "shutdown must release only Boxedwine's own hide");
         unhideCursor(nil, nullptr);
-        relativeMode = SDL_FALSE;
+        relativeMode = false;
         macCursorUpdate();
         require(hideCount == 0, "cursor must stay visible after relative mode ends");
 

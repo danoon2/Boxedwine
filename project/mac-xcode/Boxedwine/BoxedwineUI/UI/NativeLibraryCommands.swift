@@ -261,6 +261,7 @@ struct NativeHelpView: View {
                     Text("Select an app, then Run Another Program → Wine Tools to open Wine Configuration, Registry Editor, Command Prompt, Wine Explorer, Add/Remove Programs, Wine Internet Explorer or Notepad using this app’s Windows files and Wine settings. You can also open another installed program. Your usual program stays selected and its saved command-line arguments are not passed to the tool. Choose File runs an .exe or .msi from your Mac. Allow access to its containing folder so the program can use nearby files. That folder is used directly, so changes to it affect the original files.")
                     Text("In App Settings, use Choose Program to make sure you selected the app rather than its setup or uninstaller. You can also try a different window size there.")
                     Text("To change the Windows version an app sees, close it and use App Settings. The change applies when you next open the app or run its installer. This setting is separate from the Wine package version.")
+                    Text("In App Settings → Advanced, use Windows support to update this app’s filesystem or roll back to its previous one. Click Save to apply. This keeps the app’s current files and saves.")
 #if !BOXEDWINE_APP_STORE
                     if store.hasWineChoices {
                         Text("In Troubleshooting, expand Try a different Wine version and choose Try Another Wine Version to make a separate test copy. Your original app is preserved. Changes and saves in the copy do not sync back.")

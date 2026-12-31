@@ -271,8 +271,18 @@ public partial class MainWindow
     }
     private void Edit(LibraryApp app)
     {
-        var result = Dialogs.Edit(this, repository, app, OpenGLArchitecture(), edited => Icons.ForApp(repository, edited, resources, iconDemos, catalogDirectory)); if (result == null) return;
-        repository.Update(result); Refresh(app.Id.ToString());
+        if (!CanChange(app)) return;
+        var result = Dialogs.Edit(this, repository, app, Packages.UpdateFor(app.WinePackage, wines), OpenGLArchitecture(),
+            edited => Icons.ForApp(repository, edited, resources, iconDemos, catalogDirectory));
+        if (result == null || !CanChange(app)) return;
+        if (result.Update != null || result.RollBack)
+        {
+            RunOperation(result.RollBack ? "Rolling back Windows support…" : "Updating Windows support…",
+                (token, progress) => repository.ChangeWine(result.App, result.Update, token, progress),
+                saved => Refresh(saved.Id.ToString()));
+            return;
+        }
+        repository.Update(result.App); Refresh(app.Id.ToString());
     }
     private void Backup(LibraryApp app)
     {

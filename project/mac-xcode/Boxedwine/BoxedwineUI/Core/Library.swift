@@ -36,6 +36,7 @@ struct LibraryApp: Codable, Identifiable, Equatable, Sendable {
     /// Nil uses the library default. Legacy entries without winePackage use a private ZIP.
     var savedWineVersion: String?
     var winePackage: WinePackageReference?
+    var previousWinePackage: WinePackageReference?
     /// Catalog provenance survives updates, backups and removal; no remote catalog lookup.
     var demo: DemoOrigin?
     var demoSettings: DemoSettings?
@@ -76,13 +77,14 @@ struct LibraryDocument: Codable, Sendable {
         if (apps + removedApps.map(\.app)).contains(where: { $0.customIconPNG != nil }) { version = 12 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.builtInProgram != nil }) { version = 13 }
         if (apps + removedApps.map(\.app)).contains(where: { $0.demoSettings?.installWindowsVersion != nil }) { version = 14 }
+        if (apps + removedApps.map(\.app)).contains(where: { $0.previousWinePackage != nil }) { version = 15 }
     }
 
     private enum CodingKeys: String, CodingKey { case version, apps, removedApps }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
-        guard (1...14).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...15).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         apps = try values.decode([LibraryApp].self, forKey: .apps)
         removedApps = version == 1 ? [] : try values.decode([RemovedApp].self, forKey: .removedApps)
     }
@@ -205,6 +207,11 @@ struct LibraryRepository: Sendable {
                 try reference.validate()
                 guard document.version >= 7, reference.wineVersion == app.savedWineVersion else { throw SharedWineError.invalidReference }
             } else if app.savedWineVersion != nil { _ = try savedRuntimeURL(for: app) }
+            if let previous = app.previousWinePackage {
+                try previous.validate()
+                guard document.version >= 15, let current = app.winePackage, current.isUpgrade(from: previous)
+                else { throw SharedWineError.invalidReference }
+            }
             if let demo = app.demo {
                 guard DemoCatalog.validID(demo.id), DemoCatalog.validHash(demo.packageSHA256),
                       !demo.catalogRelease.isEmpty, demo.catalogRelease.utf8.count <= 128,

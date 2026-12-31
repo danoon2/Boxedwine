@@ -11,5 +11,6 @@
 #define __TEST_DSP_AUDIO_H__
 
 void testDspAudioWriteMath();
+void testDSoundMixer();
 
 #endif

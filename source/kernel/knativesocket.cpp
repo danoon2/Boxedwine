@@ -146,7 +146,38 @@ static void appendProcNetDevLine(BString& result, const char* name, const KNetwo
     result += buffer;
 }
 
+#ifdef __MACH__
+// A Mac's hostname may have no IPv4 record even when Wi-Fi or Ethernet is up.
+static U32 macLanAddress() {
+    struct ifaddrs* interfaces = nullptr;
+    if (getifaddrs(&interfaces) != 0) {
+        return 0;
+    }
+    U32 ip = 0;
+    for (const struct ifaddrs* entry = interfaces; entry; entry = entry->ifa_next) {
+        const unsigned int required = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
+        if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET ||
+            (entry->ifa_flags & required) != required || (entry->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) {
+            continue;
+        }
+        const auto* address = reinterpret_cast<const struct sockaddr_in*>(entry->ifa_addr);
+        U32 candidate = address->sin_addr.s_addr;
+        if (candidate && (ntohl(candidate) >> 16) != 0xa9fe) { // Skip self-assigned 169.254.x.x.
+            ip = candidate;
+            break;
+        }
+    }
+    freeifaddrs(interfaces);
+    return ip;
+}
+#endif
+
 static U32 fallbackEth0IpAddress() {
+#ifdef __MACH__
+    if (U32 ip = macLanAddress()) {
+        return ip;
+    }
+#endif
     return 0x0f02000a; // 10.0.2.15 in network byte order on x86.
 }
 
@@ -959,6 +990,11 @@ U32 KNativeSocketObject::getPollEvents(U32 events) {
         return 0;
     }
     updateConnectStatus();
+    // A pending connect can fail between this check and the separate select
+    // in isWriteReady(). Defer readiness until we have captured SO_ERROR.
+    if (this->connectPending) {
+        return 0;
+    }
     if (this->connectFailed) {
         // Winsock puts a failed nonblocking connect in exceptfds, not writefds.
         // Linux reports POLLERR/POLLHUP and requested read/write readiness. Wine

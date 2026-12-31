@@ -43,13 +43,15 @@ class AgeOfEmpiresDemoTests(unittest.TestCase):
             for mode, _, _ in build_site.DEMO_RUNNER_SPECS:
                 for url in (build_site.build_demo_launch_url(mode, demo),
                             build_site.demo_launch_url("branch", "1", mode, demo)):
-                    query = parse_qs(urlsplit(url).query)
+                    query = parse_qs(urlsplit(url).query, keep_blank_values=True)
                     self.assertEqual(["aoe-overlay.zip"], query["overlay"])
                     self.assertNotIn("app", query)
                     self.assertEqual(["c:/aoe.bat"], query["p"])
                     self.assertEqual(["gdi,winxp"], query["registry"])
                     self.assertEqual(["1024x768"], query["resolution"])
-                    self.assertEqual(["32"], query["bpp"])
+                    # The web player defaults to 32 bits per pixel when bpp is omitted.
+                    if "bpp" in query:
+                        self.assertEqual(["32"], query["bpp"])
 
     def test_unrecognized_source_is_rejected_before_creating_overlay(self):
         with tempfile.TemporaryDirectory() as directory:

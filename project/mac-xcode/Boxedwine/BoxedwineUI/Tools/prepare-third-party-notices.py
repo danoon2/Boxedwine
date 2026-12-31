@@ -15,7 +15,7 @@ SOURCES = MANIFEST.with_name("native-dependencies.json")
 def validate_inputs():
     records = json.loads(SOURCES.read_text())
     inputs = {
-        "lib/mac/SDL2.framework/Versions/A/SDL2": records["sdl"]["frameworkSHA256"],
+        "lib/mac/SDL3.framework/Versions/A/SDL3": records["sdl"]["frameworkSHA256"],
         "lib/mac/vulkan/lib/libMoltenVK.dylib": records["moltenvk"]["librarySHA256"],
     }
     for path, expected in inputs.items():

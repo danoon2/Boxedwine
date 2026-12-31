@@ -13,7 +13,7 @@
 #include "boxedwine.h"
 
 #ifdef BOXEDWINE_OPENGL_SDL
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "kopengl.h"
 
 class SDLGlWindow : public std::enable_shared_from_this<SDLGlWindow> {
