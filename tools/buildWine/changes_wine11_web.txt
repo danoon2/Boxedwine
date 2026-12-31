@@ -1,3 +1,5 @@
+v76 Dec 30, 2026 Reduce browser startup work by avoiding repeated checks of /etc/localtime and redundant time zone lookups in each Wine process.
+
 v75 Dec 29, 2026 Include the Wine controller panel fixes and winebus backend. Browser controller input is not yet supported.
 
 v74 Dec 29, 2026 Reduce DirectPlay 8 discovery broadcast size to fit a standard LAN packet. Browser networking still requires a configured gateway.
