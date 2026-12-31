@@ -53,8 +53,13 @@ static BString getSize(int pages)
     return BString::valueOf(pages / 1024 / 1024) + B("GB");
 }
 extern int allocatedRamPages;
+void sdlDispatchSetThread();
+
 void mainloop() {
-    isMainThread = true;
+    if (!isMainThread) {
+        isMainThread = true;
+        sdlDispatchSetThread();
+    }
     checkBrowserSocketEvents();
     if (XServer* server = XServer::getServer(true)) {
         // Direct X11 drawing can dirty a window without an XFlush (for example,
