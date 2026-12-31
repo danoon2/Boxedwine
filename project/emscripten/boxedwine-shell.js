@@ -1922,6 +1922,10 @@
             	params.push("-skipFrameFPS");
             	params.push(Config.frameSkip);
 			}            
+            if (allowParameterOverride() && getParameter("clockSpinPark") == "false") {
+                console.log("clock spin parking disabled");
+                params.push("-noClockSpinPark");
+            }
             
             if(!Config.isSoundEnabled){
                 params.push("-nosound");

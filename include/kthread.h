@@ -134,6 +134,8 @@ public:
     U32 nanoSleep(U64 nano);
     U32 clockNanoSleep(U32 clock, U32 flags, U32 request, U32 remain, bool time64, U32 eipCount);
     bool waitingForClockSleep() const { return waitingCond == sleepCond && clockSleepEipCount != 0; }
+    // Called before every clock read syscall; non-zero means return it (the thread parked).
+    U32 clockSpinGate();
 
     U32 id = 0;
     U64 sigMask = 0;
@@ -262,7 +264,22 @@ public:
 #endif
 
     U32 condStartWaitTime = 0;
+
+    // Clock-spin parking state, see KThread::clockSpinGate
+    struct ClockSpinState {
+        U32 count = 0; // consecutive clock reads that look like a busy-wait
+        U32 esp = 0;
+        U32 eip = 0;
+        U32 sig = 0; // hash of the caller chain, see clockSpinCallerSignature
+        U64 ms = 0;
+        U64 lastWork = 0; // instruction count (single-threaded) or microseconds (multi-threaded) at the last read
+        U64 parkedMs = 0;
+        U64 parkStart = 0;
+        bool parking = false;
+    } clockSpin;
 private:
+    U32 waitForMillies(U32 ms);
+    U32 finishClockSpinPark();
     bool isOnAlternateSignalStack(U32 stackAddress) const;
     void internalCleanup();
     void exitRobustList();

@@ -159,6 +159,11 @@ public:
     static bool forceRelativeMouse;
     static U32 relativeMouseSensitivity;
     static bool cacheReads;
+    static bool clockSpinPark;
+    static U32 clockSpinMinReads;
+    static U32 clockSpinMaxWork;
+    static U32 clockSpinMaxGapUs;
+    static bool clockSpinCheckCallers;
     static bool useF64;
     static U32 pageSize;
     static bool canJitUse4KPage;

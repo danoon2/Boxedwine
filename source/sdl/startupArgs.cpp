@@ -1356,6 +1356,8 @@ bool StartUpArgs::parseStartupArgs(int argc, const char **argv) {
             this->forceRelativeMouse = true;
         }  else if (!strcmp(argv[i], "-cacheReads")) {
             this->cacheReads = true;
+        }  else if (!strcmp(argv[i], "-noClockSpinPark")) {
+            KSystem::clockSpinPark = false;
         }  else if (!strcmp(argv[i], "-safe-memory")) {
             this->safeMemory = true;
         }  else if (!strcmp(argv[i], "-disableLinearMemory")) {

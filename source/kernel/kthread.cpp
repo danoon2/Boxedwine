@@ -32,7 +32,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -2592,6 +2594,12 @@ U32 KThread::sleep(U32 ms) {
     if (ms <= NUMBER_OF_MILLIES_TO_SPIN_FOR_WAIT) {
         return Platform::nanoSleep(((U64)ms) * 1000000l);
     }
+    return waitForMillies(ms);
+}
+
+// Blocks (multi-threaded) or deschedules (single-threaded, returns -K_WAIT and the
+// syscall is run again) until ms have passed. Never spins.
+U32 KThread::waitForMillies(U32 ms) {
     while (true) {
         U32 waitTime = ms;
         if (!this->condStartWaitTime) {
@@ -2620,6 +2628,334 @@ U32 KThread::sleep(U32 ms) {
 #endif
     }
 }
+
+// Clock-spin parking
+//
+// A guest that busy-waits on its own clock, such as a frame limiter polling
+// QueryPerformanceCounter or timeGetTime (both end in clock_gettime under Wine),
+// keeps a core at 100% re-reading a value that cannot reach its deadline for up
+// to a millisecond. In single-threaded builds it also takes scheduler slices from
+// every other guest thread. Blocking inside a clock read is always legal, since a
+// real kernel can preempt a thread there, so after enough back-to-back reads that
+// look like a spin the thread sleeps until the next millisecond.
+//
+// A read continues a run only if, since the previous clock read on this thread:
+//  - no other syscall was made (ksyscall resets the run), so a game loop that
+//    renders or pumps messages between reads never builds one;
+//  - the syscall EIP and ESP are unchanged: one call site at one stack depth;
+//  - the millisecond is unchanged, so a loop that reads once per frame never does;
+//  - little guest work happened: guest instructions in single-threaded builds,
+//    wall-clock microseconds in multi-threaded builds, which have no per-thread
+//    instruction counter. This keeps out code that reads the clock once per object.
+// A thread parks at most once per millisecond, so it cannot ping-pong forever on
+// a clock that is not advancing.
+//
+// GetTickCount is not covered: Wine reads it from KUSER_SHARED_DATA without a syscall.
+
+static std::atomic<U64> clockSpinReads(0);
+static std::atomic<U64> clockSpinParks(0);
+static std::atomic<U64> clockSpinParkedUs(0);
+
+// Park-site tracing (debug): Module._boxedwine_clock_spin_trace(1) starts recording the
+// guest stack at every park, Module._boxedwine_clock_spin_trace(2) logs the top sites
+// and clears them, 0 stops. Return addresses are found by scanning the stack for values
+// that follow a call instruction; the scan follows Wine's syscall frame back onto the
+// PE user stack once.
+static bool clockSpinTraceOn = false;
+static std::mutex clockSpinTraceMutex;
+static std::map<std::vector<U32>, U32> clockSpinTraceSites;
+static std::map<U32, BString> clockSpinTraceNames; // address -> module+offset, filled when first seen
+
+static bool clockSpinLooksLikeReturn(KMemory* mem, U32 v) {
+    if (v < 0x10000 || !mem->canExec(v >> 12) || !mem->canRead(v - 7, 7)) {
+        return false;
+    }
+    if (mem->readb(v - 5) == 0xE8) return true; // call rel32
+    U8 m2 = mem->readb(v - 1);
+    if (mem->readb(v - 2) == 0xFF && m2 >= 0xD0 && m2 <= 0xD7) return true; // call reg
+    U8 m3 = mem->readb(v - 2);
+    if (mem->readb(v - 3) == 0xFF && ((m3 & 0xF8) == 0x50 || m3 == 0x14 || (m3 & 0xF8) == 0x10)) return true; // call [reg+d8], [sib]
+    U8 m6 = mem->readb(v - 5);
+    if (mem->readb(v - 6) == 0xFF && (m6 == 0x15 || (m6 & 0xF8) == 0x90)) return true; // call [abs], [reg+d32]
+    if (mem->readb(v - 7) == 0xFF && mem->readb(v - 6) == 0x94) return true; // call [sib+d32]
+    if (mem->readb(v - 4) == 0xFF && mem->readb(v - 3) == 0x54) return true; // call [sib+d8]
+    return false;
+}
+
+static BString clockSpinDescribe(KThread* thread, U32 v) {
+    KMemory* mem = thread->memory;
+    // PE image: look back for an MZ header on a 64K boundary
+    for (U32 base = v & 0xFFFF0000, i = 0; i < 256 && base; i++, base -= 0x10000) {
+        if (!mem->canRead(base, 0x40) || mem->readw(base) != 0x5A4D) {
+            continue;
+        }
+        U32 pe = base + mem->readd(base + 0x3C);
+        if (!mem->canRead(pe, 0x80) || mem->readd(pe) != 0x4550) {
+            continue;
+        }
+        BString name;
+        U32 exportRva = mem->readd(pe + 0x78);
+        if (exportRva && mem->canRead(base + exportRva, 16)) {
+            U32 nameAddr = base + mem->readd(base + exportRva + 12);
+            for (int c = 0; c < 64 && mem->canRead(nameAddr + c, 1); c++) {
+                U8 ch = mem->readb(nameAddr + c);
+                if (!ch) break;
+                name += (char)ch;
+            }
+        }
+        if (name.isEmpty()) name = "pe";
+        return BString::valueOf(v, 16) + "=" + name + "@" + BString::valueOf(base, 16) + "+" + BString::valueOf(v - base, 16);
+    }
+    MappedFilePtr mf = thread->process->getMappedFileForRange(v, 1);
+    if (mf && mf->file && mf->file->openFile && mf->file->openFile->node) {
+        BString path = mf->file->openFile->node->path;
+        int slash = path.lastIndexOf('/');
+        return BString::valueOf(v, 16) + "=" + path.substr(slash + 1) + "+" + BString::valueOf(v - mf->address + (U32)mf->offset, 16);
+    }
+    return BString::valueOf(v, 16);
+}
+
+static int clockSpinRawDumps = 0;
+
+static void clockSpinRecordSite(CPU* cpu) {
+    KMemory* mem = cpu->memory;
+    if (clockSpinRawDumps > 0) {
+        clockSpinRawDumps--;
+        U32 sp = cpu->reg[4].u32;
+        klog_fmt("clock spin raw: tid=%d eip=%x esp=%x ebp=%x", cpu->thread->id, cpu->eip.u32, sp, cpu->reg[5].u32);
+        for (U32 i = 0; i < 160 && mem->canRead(sp + i * 4, 4); i++) {
+            U32 v = mem->readd(sp + i * 4);
+            if (clockSpinLooksLikeReturn(mem, v)) {
+                klog_fmt("clock spin raw: +%03x %s", i * 4, clockSpinDescribe(cpu->thread, v).c_str());
+            } else {
+                klog_fmt("clock spin raw: +%03x %x", i * 4, v);
+            }
+        }
+        U32 bp = cpu->reg[5].u32;
+        for (int f = 0; f < 16 && bp && mem->canRead(bp, 8); f++) {
+            U32 ret = mem->readd(bp + 4);
+            klog_fmt("clock spin raw: ebp chain %x ret %s", bp, clockSpinDescribe(cpu->thread, ret).c_str());
+            U32 nextBp = mem->readd(bp);
+            if (nextBp <= bp) break;
+            bp = nextBp;
+        }
+    }
+    std::vector<U32> key;
+    key.push_back(cpu->eip.u32);
+    // frame-pointer chain first: it crosses Wine's syscall stack switch, while the scan below does not
+    U32 bp = cpu->reg[5].u32;
+    U32 userBp = 0; // first frame on the other side of the syscall stack switch
+    for (int f = 0; f < 8 && bp && mem->canRead(bp, 8); f++) {
+        if (!userBp && (bp - cpu->reg[4].u32) > 0x10000) {
+            userBp = bp;
+        }
+        key.push_back(mem->readd(bp + 4));
+        U32 nextBp = mem->readd(bp);
+        if (nextBp <= bp) break;
+        bp = nextBp;
+    }
+    key.push_back(0xFFFFFFFF);
+    // frameless callers (MSVC /O2) leave no ebp frames: scan the user stack above the first user frame
+    U32 a = userBp ? userBp + 8 : cpu->reg[4].u32;
+    bool jumped = false;
+    for (U32 i = 0; i < 256 && key.size() < 22; i++, a += 4) {
+        if (!mem->canRead(a, 8)) {
+            break;
+        }
+        U32 v = mem->readd(a);
+        if (!clockSpinLooksLikeReturn(mem, v)) {
+            continue;
+        }
+        key.push_back(v);
+        // Wine's i386 syscall frame holds the user eip followed by the user esp
+        U32 next = mem->readd(a + 4);
+        if (!userBp && !jumped && next > 0x10000 && (next & 3) == 0 && mem->canRead(next, 4) && mem->canWrite(next >> 12) && !mem->canExec(next >> 12) && (next < a || next > a + 0x10000)) {
+            key.push_back(0xFFFFFFFF); // marks the stack switch
+            jumped = true;
+            a = next - 4;
+        }
+    }
+    std::lock_guard<std::mutex> lock(clockSpinTraceMutex);
+    clockSpinTraceSites[key]++;
+    for (U32 v : key) {
+        if (v != 0xFFFFFFFF && !clockSpinTraceNames.count(v)) {
+            clockSpinTraceNames[v] = clockSpinDescribe(cpu->thread, v);
+        }
+    }
+}
+
+static void clockSpinDumpSites() {
+    std::vector<std::pair<U32, std::vector<U32>>> sorted;
+    std::lock_guard<std::mutex> lock(clockSpinTraceMutex);
+    {
+        for (auto& it : clockSpinTraceSites) {
+            sorted.push_back({it.second, it.first});
+        }
+        clockSpinTraceSites.clear();
+    }
+    std::sort(sorted.begin(), sorted.end(), [](auto& x, auto& y) { return x.first > y.first; });
+    for (size_t i = 0; i < sorted.size() && i < 12; i++) {
+        BString line = BString::valueOf(sorted[i].first) + " parks:";
+        for (U32 v : sorted[i].second) {
+            line += " ";
+            if (v == 0xFFFFFFFF) line += "|"; else line += clockSpinTraceNames[v];
+        }
+        klog_fmt("clock spin site %s", line.c_str());
+    }
+}
+
+// Return addresses above the first user-mode frame, hashed. A loop that spins on the clock
+// reads it through the same call chain every time. 3DMark's driver layer reads it twice per
+// vertex buffer lock (a statistics timer before and after Lock) from one stack depth, so
+// EIP and ESP match while the callers differ.
+static U32 clockSpinCallerSignature(CPU* cpu) {
+    KMemory* mem = cpu->memory;
+    U32 esp = cpu->reg[4].u32;
+    U32 start = esp;
+    U32 bp = cpu->reg[5].u32;
+    // Wine runs the unix side of a syscall on its own stack; its ebp chain leads back to the user stack
+    for (int f = 0; f < 6 && bp && mem->canRead(bp, 8); f++) {
+        if (bp - esp > 0x10000) {
+            start = bp + 4;
+            break;
+        }
+        U32 next = mem->readd(bp);
+        if (next <= bp) {
+            break;
+        }
+        bp = next;
+    }
+    U32 sig = 0;
+    for (U32 i = 0, a = start; i < 48 && mem->canRead(a, 4); i++, a += 4) {
+        U32 v = mem->readd(a);
+        if (clockSpinLooksLikeReturn(mem, v)) {
+            sig = sig * 31 + v;
+        }
+    }
+    return sig;
+}
+
+U32 KThread::clockSpinGate() {
+    clockSpinReads.fetch_add(1, std::memory_order_relaxed);
+    ClockSpinState& s = this->clockSpin;
+    if (s.parking) {
+        return finishClockSpinPark();
+    }
+    if (!KSystem::clockSpinPark) {
+        s.count = 0;
+        return 0;
+    }
+    U64 now = KSystem::getMicroCounter();
+    U64 ms = now / 1000;
+#ifdef BOXEDWINE_MULTI_THREADED
+    U64 work = now;
+    bool littleWork = s.count && work - s.lastWork <= KSystem::clockSpinMaxGapUs;
+#else
+    U64 work = cpu->blockInstructionCount;
+    // blockInstructionCount restarts each scheduler slice: a smaller value means the run was interrupted
+    bool littleWork = s.count && work >= s.lastWork && work - s.lastWork <= KSystem::clockSpinMaxWork;
+#endif
+    U32 esp = cpu->reg[4].u32;
+    bool sameSite = littleWork && ms == s.ms && esp == s.esp && cpu->eip.u32 == s.eip;
+    // The caller chain costs a stack scan, so only the last 3 reads before a park compare it
+    U32 firstChecked = KSystem::clockSpinMinReads > 3 ? KSystem::clockSpinMinReads - 2 : 2;
+    if (sameSite && KSystem::clockSpinCheckCallers && s.count + 1 >= firstChecked) {
+        U32 sig = clockSpinCallerSignature(cpu);
+        if (s.count + 1 == firstChecked) {
+            s.sig = sig;
+        } else if (sig != s.sig) {
+            sameSite = false;
+        }
+    }
+    if (sameSite) {
+        s.count++;
+    } else {
+        s.count = 1;
+        s.ms = ms;
+        s.esp = esp;
+        s.eip = cpu->eip.u32;
+    }
+    s.lastWork = work;
+    if (s.count < KSystem::clockSpinMinReads || (s.parkedMs == ms && s.parkStart)) {
+        return 0;
+    }
+    s.count = 0;
+    s.parking = true;
+    s.parkedMs = ms;
+    s.parkStart = now;
+    clockSpinParks.fetch_add(1, std::memory_order_relaxed);
+    if (clockSpinTraceOn) {
+        clockSpinRecordSite(cpu);
+    }
+    return finishClockSpinPark();
+}
+
+U32 KThread::finishClockSpinPark() {
+    U32 result = waitForMillies(1);
+    if (result == (U32)(-K_WAIT)) {
+        return result; // single-threaded: descheduled, this syscall runs again when the timer fires
+    }
+    this->clockSpin.parking = false;
+    this->condStartWaitTime = 0;
+    clockSpinParkedUs.fetch_add(KSystem::getMicroCounter() - this->clockSpin.parkStart, std::memory_order_relaxed);
+    if (result == (U32)(-K_CONTINUE) || result == (U32)(-K_EINTR)) {
+        return result; // a signal or thread exit interrupted the park
+    }
+    return 0;
+}
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+extern "C" {
+// From the browser console, pass -1 to keep a value:
+//   Module._boxedwine_clock_spin_config(enabled, minReads, maxWork, maxGapUs)
+EMSCRIPTEN_KEEPALIVE void boxedwine_clock_spin_config(int enabled, int minReads, int maxWork, int maxGapUs) {
+    if (enabled >= 0) KSystem::clockSpinPark = enabled != 0;
+    if (minReads > 0) KSystem::clockSpinMinReads = (U32)minReads;
+    if (maxWork >= 0) KSystem::clockSpinMaxWork = (U32)maxWork;
+    if (maxGapUs >= 0) KSystem::clockSpinMaxGapUs = (U32)maxGapUs;
+    klog_fmt("clock spin park: enabled=%d minReads=%d maxWork=%d maxGapUs=%d", KSystem::clockSpinPark ? 1 : 0, KSystem::clockSpinMinReads, KSystem::clockSpinMaxWork, KSystem::clockSpinMaxGapUs);
+}
+
+// 0/1 turns the caller check off/on (A/B testing):  Module._boxedwine_clock_spin_callers(on)
+EMSCRIPTEN_KEEPALIVE void boxedwine_clock_spin_callers(int on) {
+    KSystem::clockSpinCheckCallers = on != 0;
+    klog_fmt("clock spin park: caller check=%d", on != 0 ? 1 : 0);
+}
+
+// 1 records the guest stack at each park, 2 logs the top park sites and clears them, 0 stops:
+//   Module._boxedwine_clock_spin_trace(mode)
+EMSCRIPTEN_KEEPALIVE void boxedwine_clock_spin_trace(int mode) {
+    if (mode == 2) {
+        clockSpinDumpSites();
+        return;
+    }
+    if (mode >= 10) {
+        clockSpinRawDumps = mode - 10; // raw stack dumps of the next parks
+        clockSpinTraceOn = true;
+        return;
+    }
+    clockSpinTraceOn = mode != 0;
+}
+
+// Logs clock reads, parks and time parked since the previous call:
+//   Module._boxedwine_clock_spin_stats()
+EMSCRIPTEN_KEEPALIVE void boxedwine_clock_spin_stats() {
+    static U64 lastTime;
+    U64 now = KSystem::getMicroCounter();
+    U64 reads = clockSpinReads.exchange(0);
+    U64 parks = clockSpinParks.exchange(0);
+    U64 parkedUs = clockSpinParkedUs.exchange(0);
+    double seconds = lastTime ? (now - lastTime) / 1000000.0 : 0.0;
+    lastTime = now;
+    if (seconds > 0) {
+        klog_fmt("clock spin park: %.1f s, %.0f clock reads/s, %.0f parks/s, parked %.0f ms/s (enabled=%d)", seconds, reads / seconds, parks / seconds, parkedUs / seconds / 1000.0, KSystem::clockSpinPark ? 1 : 0);
+    } else {
+        klog_fmt("clock spin park: counters reset (enabled=%d)", KSystem::clockSpinPark ? 1 : 0);
+    }
+}
+}
+#endif
 
 U32 KThread::sigprocmask(U32 how, U32 set, U32 oset, U32 sigsetSize) {
     U64& currentMask = this->inSignal ? this->inSigMask : this->sigMask;
