@@ -7,6 +7,8 @@
 #include "ksignal.h"
 #include <limits>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 #if defined(__TEST) && (defined(BOXEDWINE_WASM_JIT) || defined(BOXEDWINE_JIT_X86) || defined(BOXEDWINE_JIT_X64) || defined(BOXEDWINE_JIT_ARMV8))
 namespace {
@@ -4793,4 +4795,423 @@ void testWasmJitFpuFaultState() {
         }
     }
 }
+
+#ifdef BOXEDWINE_WASM_JIT
+namespace {
+// Builds x87 programs with forward branches together with the state they must
+// produce. Conditions test EDI, which each loop iteration changes, so the
+// paths into one join arrive with different TOPs, FXCH mappings and lazily
+// converted extended values. MMX programs share the control flow, and switch
+// to x87 and back on both arms of a branch.
+class FpuJoinProgram {
+public:
+    FpuJoinProgram(U32 seed, U32 top, U32 loopKind, U32 count, bool mmx = false) :
+            m_random(seed * 2654435761u + 12345), m_mmx(mmx) {
+        beginFp(top);
+        auto& ctx = testContext();
+        auto& fpu = ctx.cpu->fpu;
+        m_state.top = top;
+        for (U32 i = 0; i < 8; ++i) {
+            fpu.FLD_I64(i + 2, i); fpu.tags[i] = TAG_Valid;
+            if ((seed >> (i & 3)) & 1) fpu.getF64(i); // mix cached and raw inputs
+            m_state.value[i] = i + 2; m_state.empty[i] = false;
+        }
+        ctx.memory->writeq(TEST_HEAP_ADDRESS + EXTENDED, 0xe000000000000000ull); // 7.0
+        ctx.memory->writew(TEST_HEAP_ADDRESS + EXTENDED + 8, 0x4001);
+        ctx.memory->writed(TEST_HEAP_ADDRESS + SINGLE, 0x40400000); // 3.0f
+        for (U32 i = 0; i < 8; ++i) {
+            ctx.memory->writeq(TEST_HEAP_ADDRESS + STORES + i * 8, 0);
+            m_table[i] = 0x0123456789abcdefull * (2 * i + 1) + seed;
+            ctx.memory->writeq(TEST_HEAP_ADDRESS + TABLE + i * 8, m_table[i]);
+        }
+        ctx.cpu->reg[0].u32 = 0;
+        ctx.cpu->reg[1].u32 = m_count = count;
+        ctx.cpu->reg[7].u32 = m_state.edi = random();
+
+        if (m_mmx) {
+            m_before.push_back({FCHS_OP}); // dirty x87 state precedes MMX
+            for (U32 i = 0; i < 8; ++i) m_before.push_back({MOVQ_LOAD, i | (i << 3)});
+        }
+        segment(m_before); emit(m_before);
+        diamond(m_before); emit(m_before);
+        if (loopKind) {
+            U32 header = ctx.codeIp;
+            if (loopKind == 2) m_body.push_back({FXSAVE}); // not cacheable: joins use CPU state
+            segment(m_body);
+            diamond(m_body);
+            if (random() & 1) m_body.push_back({LEAVE, random() % 32});
+            diamond(m_body);
+            segment(m_body);
+            m_body.push_back({NEXT_EDI, random() | 1});
+            emit(m_body);
+            testPushCode8(0x49); // dec ecx
+            testPushCode8(0x0f); testPushCode8(0x85); testPushCode32(header - ctx.codeIp - 4); // jnz header
+            for (U32 leave : m_leaves) patch(leave, ctx.codeIp);
+            if (!m_leaves.empty()) m_joins.push_back(ctx.codeIp);
+        }
+        segment(m_after);
+        diamond(m_after);
+        segment(m_after);
+        emit(m_after);
+
+        run(m_before);
+        for (; loopKind && m_count; --m_count) {
+            if (!run(m_body)) break;
+        }
+        run(m_after);
+    }
+
+    void check(const char* name, U32 seed) {
+        testRunCPU();
+        requireFpJit();
+        auto& ctx = testContext();
+        auto& fpu = ctx.cpu->fpu;
+        if (fpu.top != m_state.top) testFail("%s seed=%u TOP %u, expected %u", name, seed, fpu.top, m_state.top);
+        if (ctx.cpu->reg[0].u32 != m_state.eax || ctx.cpu->reg[1].u32 != m_count || ctx.cpu->reg[7].u32 != m_state.edi)
+            testFail("%s seed=%u integer state", name, seed);
+        for (U32 i = 0; i < 8; ++i) {
+            if (m_mmx && fpu.getMMX(i)->q != m_state.mmx[i])
+                testFail("%s seed=%u MM%u: %llx, expected %llx", name, seed, i,
+                    (unsigned long long)fpu.getMMX(i)->q, (unsigned long long)m_state.mmx[i]);
+            double value = m_mmx ? m_state.value[i] : fpu.getF64(i);
+            if (value != m_state.value[i] || (fpu.tags[i] == TAG_Empty) != m_state.empty[i])
+                testFail("%s seed=%u physical slot %u: %.17g tag %u, expected %.17g empty %u", name, seed, i,
+                    value, (U32)fpu.tags[i], m_state.value[i], (U32)m_state.empty[i]);
+            if (ctx.memory->readq(TEST_HEAP_ADDRESS + STORES + i * 8) != m_state.store[i])
+                testFail("%s seed=%u stored value %u", name, seed, i);
+        }
+        for (U32 join : m_joins) {
+            DecodedOp* op = ctx.memory->getDecodedOp(join);
+            if (!op || op->pfnJitCode) testFail("%s seed=%u join %x returned to dispatcher", name, seed, join);
+        }
+    }
+
+private:
+    enum Kind { FLD1_OP, FLD_SINGLE, FLD_EXTENDED, FADD_OP, FADDP_OP, FXCH_OP, FCHS_OP, FST_OP, INC_EAX,
+        PADDD, PXOR, MOVQ, MOVQ_LOAD, MOVQ_STORE, MOVD, PADDD_LOAD, MMX_END, EMMS, FSTP_OP,
+        FXSAVE, NEXT_EDI, SKIP_IF_CLEAR, SKIP, JOIN, LEAVE };
+    struct Step { Kind kind; U32 arg = 0; };
+    using Steps = std::vector<Step>;
+    static constexpr U32 EXTENDED = 0x100, SINGLE = 0x110, STORES = 0x140, TABLE = 0x180, SAVE = 0x200;
+
+    U32 random() {
+        m_random = m_random * 1664525u + 1013904223u;
+        return m_random >> 11;
+    }
+    void segment(Steps& steps) {
+        U32 length = 1 + random() % 3;
+        for (U32 i = 0; i < length; ++i) {
+            if (m_mmx) {
+                steps.push_back({(Kind)(PADDD + random() % (MMX_END - PADDD)), random() % 64});
+                continue;
+            }
+            Kind kind = (Kind)(random() % INC_EAX);
+            // Bound growth, so results stay finite and exact comparisons work.
+            if ((kind == FADD_OP || kind == FADDP_OP) && ++m_adds > 6) kind = FCHS_OP;
+            steps.push_back({kind, kind == FST_OP ? random() % 8 : 1 + random() % 7});
+        }
+        steps.push_back({INC_EAX});
+    }
+    // if (edi & bit) { A } else { B }, or without the else part
+    void diamond(Steps& steps) {
+        U32 bit = random() % 32, first = m_labels++;
+        steps.push_back({SKIP_IF_CLEAR, bit | (first << 8)});
+        segment(steps);
+        if (random() & 1) {
+            U32 end = m_labels++;
+            steps.push_back({SKIP, end << 8});
+            steps.push_back({JOIN, first << 8});
+            segment(steps);
+            steps.push_back({JOIN, end << 8});
+        } else {
+            steps.push_back({JOIN, first << 8});
+        }
+        if (!m_mmx) {
+            steps.push_back({FCHS_OP}); // the join uses ST(0) at once
+            return;
+        }
+        steps.push_back({PADDD, random() % 64});
+        // Leave MMX on either path, then store the x87 result after the join.
+        U32 other = m_labels++, end = m_labels++;
+        steps.push_back({SKIP_IF_CLEAR, random() % 32 | (other << 8)});
+        steps.push_back({EMMS}); steps.push_back({FLD1_OP});
+        steps.push_back({SKIP, end << 8});
+        steps.push_back({JOIN, other << 8});
+        steps.push_back({EMMS}); steps.push_back({FLD_SINGLE}); steps.push_back({FCHS_OP});
+        steps.push_back({JOIN, end << 8});
+        steps.push_back({FSTP_OP, random() % 8});
+        steps.push_back({MOVQ_LOAD, 7 | (random() % 8 << 3)}); // MM7 aliases the x87 slot
+    }
+    static void mmx(U8 opcode, U32 arg) {
+        testPushCode8(0x0f); fp(opcode, (U8)(0xc0 | ((arg & 7) << 3) | (arg >> 3)));
+    }
+    static void mmxMem(U8 opcode, U32 arg, U32 base) {
+        testPushCode8(0x0f); fpMem(opcode, arg & 7, base + (arg >> 3) * 8);
+    }
+    static void patch(U32 displacement, U32 target) {
+        testContext().memory->writed(displacement, target - displacement - 4);
+    }
+    U32 jump(U8 condition) {
+        if (condition) { testPushCode8(0x0f); testPushCode8(condition); }
+        else testPushCode8(0xe9);
+        testPushCode32(0);
+        return testContext().codeIp - 4;
+    }
+    void testEdi(U32 bit) {
+        fp(0xf7, 0xc7); testPushCode32(1u << bit);
+    }
+    void emit(const Steps& steps) {
+        std::vector<std::pair<U32, U32>> pending;
+        for (size_t i = m_emitted[&steps]; i < steps.size(); ++i) {
+            const Step& step = steps[i];
+            switch (step.kind) {
+            case FLD1_OP: fp(0xd9, 0xe8); break;
+            case FLD_SINGLE: fpMem(0xd9, 0, SINGLE); break;
+            case FLD_EXTENDED: fpMem(0xdb, 5, EXTENDED); break;
+            case FADD_OP: fp(0xd8, 0xc0 + step.arg); break;
+            case FADDP_OP: fp(0xde, 0xc0 + step.arg); break;
+            case FXCH_OP: fp(0xd9, 0xc8 + step.arg); break;
+            case FCHS_OP: fp(0xd9, 0xe0); break;
+            case FST_OP: fpMem(0xdd, 2, STORES + step.arg * 8); break;
+            case INC_EAX: testPushCode8(0x40); break;
+            case PADDD: mmx(0xfe, step.arg); break;
+            case PXOR: mmx(0xef, step.arg); break;
+            case MOVQ: mmx(0x6f, step.arg); break;
+            case MOVQ_LOAD: mmxMem(0x6f, step.arg, TABLE); break;
+            case MOVQ_STORE: mmxMem(0x7f, step.arg, STORES); break;
+            case MOVD: mmx(0x6e, step.arg & 7); break; // movd mm,eax
+            case PADDD_LOAD: mmxMem(0xfe, step.arg, TABLE); break;
+            case EMMS: fp(0x0f, 0x77); break;
+            case FSTP_OP: fpMem(0xdd, 3, STORES + step.arg * 8); break;
+            case FXSAVE: testPushCode8(0x0f); fpMem(0xae, 0, SAVE); break;
+            case MMX_END: break;
+            case NEXT_EDI: fp(0x81, 0xc7); testPushCode32(step.arg); break;
+            case SKIP_IF_CLEAR: testEdi(step.arg & 31); pending.push_back({step.arg >> 8, jump(0x84)}); break;
+            case SKIP: pending.push_back({step.arg >> 8, jump(0)}); break;
+            case LEAVE: testEdi(step.arg); m_leaves.push_back(jump(0x85)); break;
+            case JOIN:
+                for (const auto& branch : pending)
+                    if (branch.first == step.arg >> 8) patch(branch.second, testContext().codeIp);
+                m_joins.push_back(testContext().codeIp);
+                break;
+            }
+        }
+        m_emitted[&steps] = steps.size();
+    }
+    void push(double value) {
+        m_state.top = (m_state.top - 1) & 7;
+        m_state.value[m_state.top] = value; m_state.empty[m_state.top] = false;
+    }
+    void startMmx() {
+        m_state.top = 0;
+        for (bool& empty : m_state.empty) empty = false;
+    }
+    static U64 add32(U64 a, U64 b) {
+        return ((U64)((U32)(a >> 32) + (U32)(b >> 32)) << 32) | (U32)((U32)a + (U32)b);
+    }
+    // Returns false when a loop body branches out of the loop.
+    bool run(const Steps& steps) {
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const Step& step = steps[i];
+            U32 st0 = m_state.top, sti = (m_state.top + step.arg) & 7;
+            U32 operand = (step.arg >> 3) & 7;
+            U64& reg = m_state.mmx[step.arg & 7];
+            switch (step.kind) {
+            case FLD1_OP: push(1); break;
+            case FLD_SINGLE: push(3); break;
+            case FLD_EXTENDED: push(7); break;
+            case FADD_OP: m_state.value[st0] += m_state.value[sti]; break;
+            case FADDP_OP:
+                m_state.value[sti] += m_state.value[st0];
+                m_state.empty[st0] = true; m_state.top = (st0 + 1) & 7;
+                break;
+            case FXCH_OP:
+                std::swap(m_state.value[st0], m_state.value[sti]);
+                std::swap(m_state.empty[st0], m_state.empty[sti]);
+                break;
+            case FCHS_OP: m_state.value[st0] = -m_state.value[st0]; break;
+            case FST_OP: memcpy(&m_state.store[step.arg], &m_state.value[st0], 8); break;
+            case FSTP_OP:
+                memcpy(&m_state.store[step.arg], &m_state.value[st0], 8);
+                m_state.empty[st0] = true; m_state.top = (st0 + 1) & 7;
+                break;
+            case INC_EAX: ++m_state.eax; break;
+            case PADDD: reg = add32(reg, m_state.mmx[operand]); break;
+            case PXOR: reg ^= m_state.mmx[operand]; break;
+            case MOVQ: reg = m_state.mmx[operand]; break;
+            case MOVQ_LOAD: reg = m_table[operand]; startMmx(); break;
+            case MOVQ_STORE: m_state.store[operand] = reg; break;
+            case MOVD: reg = m_state.eax; startMmx(); break;
+            case PADDD_LOAD: reg = add32(reg, m_table[operand]); break;
+            case MMX_END: break;
+            case EMMS: for (bool& empty : m_state.empty) empty = true; break;
+            case NEXT_EDI: m_state.edi += step.arg; break;
+            case SKIP_IF_CLEAR:
+                if (m_state.edi & (1u << (step.arg & 31))) break;
+                [[fallthrough]];
+            case SKIP:
+                while (steps[i].kind != JOIN || steps[i].arg >> 8 != step.arg >> 8) ++i;
+                break;
+            case LEAVE: if (m_state.edi & (1u << step.arg)) return false; break;
+            case FXSAVE: case JOIN: break;
+            }
+        }
+        return true;
+    }
+
+    struct {
+        U32 top = 0, eax = 0, edi = 0;
+        double value[8] = {};
+        U64 store[8] = {}, mmx[8] = {};
+        bool empty[8] = {};
+    } m_state;
+    U32 m_random, m_count = 0, m_adds = 0, m_labels = 0;
+    bool m_mmx;
+    U64 m_table[8] = {};
+    Steps m_before, m_body, m_after;
+    std::unordered_map<const Steps*, size_t> m_emitted;
+    std::vector<U32> m_leaves, m_joins;
+};
+}
+
+void testWasmJitFpuForwardJoins() {
+    // 1, 5 and 70 iterations: no backedge, several, and more than one budget.
+    for (U32 seed = 0; seed < 96; ++seed) {
+        FpuJoinProgram(seed, seed & 7, 0, 0).check("x87 join", seed);
+        for (U32 count : {1u, 5u, 70u}) {
+            FpuJoinProgram(seed, seed & 7, 1, count).check("x87 cached loop join", seed);
+            FpuJoinProgram(seed, seed & 7, 2, count).check("x87 uncached loop join", seed);
+        }
+    }
+
+    // The arms' stack changes cancel in instruction order, but each path still
+    // rotates TOP. Raw extended values then reach a join in a position whose
+    // value was already a double when the loop was entered.
+    for (U32 top = 0; top < 8; ++top) for (bool up : {false, true}) for (U32 count : {1u, 2u, 6u}) {
+        beginFp(top);
+        auto& ctx = testContext();
+        auto& fpu = ctx.cpu->fpu;
+        for (U32 i = 0; i < 8; ++i) {
+            fpu.regCache[i].d = -1000.0 - i; // stale while isRegCached is false
+            fpu.FLD_I64(i + 2, i); fpu.tags[i] = TAG_Valid;
+        }
+        ctx.cpu->reg[1].u32 = count;
+        ctx.cpu->reg[7].u32 = up;
+        fp(0xd9, 0xe0); // fchs: only this slot enters the loop as a double
+        U32 header = ctx.codeIp;
+        fp(0xf7, 0xc7); testPushCode32(1); // test edi,1
+        testPushCode8(0x74); testPushCode8(4); // jz down
+        fp(0xd9, 0xf7); // fincstp
+        testPushCode8(0xeb); testPushCode8(2); // jmp join
+        fp(0xd9, 0xf6); // down: fdecstp
+        fp(0xd9, 0xe0); // join: fchs
+        testPushCode8(0x49); testPushCode8(0x75); testPushCode8((U8)(header - ctx.codeIp - 1));
+        testRunCPU();
+        requireFpJit();
+        if (fpu.top != ((up ? top + count : top - count) & 7)) testFail("x87 rotating join TOP");
+        for (U32 i = 0; i < 8; ++i) {
+            U32 distance = (up ? i - top : top - i) & 7;
+            double expected = distance <= count ? -(double)(i + 2) : i + 2;
+            if (fpu.getF64(i) != expected) testFail("x87 rotating join slot %u: %.17g, expected %.17g", i, fpu.getF64(i), expected);
+        }
+    }
+}
+
+void testWasmJitMmxForwardJoins() {
+    for (U32 seed = 0; seed < 96; ++seed) {
+        FpuJoinProgram(seed, seed & 7, 0, 0, true).check("MMX join", seed);
+        for (U32 count : {1u, 5u, 70u})
+            FpuJoinProgram(seed, seed & 7, 1, count, true).check("MMX loop join", seed);
+    }
+
+    // A load that faults after the join must leave the MMX and integer state
+    // of the path that ran, and must not change its destination.
+    for (bool taken : {false, true}) {
+        beginFp(3);
+        auto& ctx = testContext();
+        auto& fpu = ctx.cpu->fpu;
+        for (U32 i = 0; i < 8; ++i) fpu.getMMX(i)->q = 0x100000001ull * (i + 1);
+        ctx.cpu->reg[3].u32 = 0;
+        ctx.cpu->reg[7].u32 = taken;
+        fp(0xf7, 0xc7); testPushCode32(1); // test edi,1
+        testPushCode8(0x74); testPushCode8(6); // jz other
+        testPushCode8(0x0f); fp(0xfe, 0xc1); // paddd mm0,mm1
+        testPushCode8(0x43); // inc ebx
+        testPushCode8(0xeb); testPushCode8(3); // jmp join
+        testPushCode8(0x0f); fp(0xfe, 0xc2); // other: paddd mm0,mm2
+        U32 join = ctx.codeIp;
+        testPushCode8(0x0f); fpMem(0x6f, 3, 0x2000); // join: movq mm3,[protected]
+        testPushCode8(0x0f); fp(0xfe, 0xc0); // must not run
+        auto oldAction = ctx.process->sigActions[K_SIGSEGV];
+        auto& action = ctx.process->sigActions[K_SIGSEGV];
+        action.reset(); action.handlerAndSigAction = ctx.codeIp;
+        ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
+        testRunCPU();
+        ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
+        if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("MMX join did not fault");
+        ctx.process->sigActions[K_SIGSEGV] = oldAction;
+        if (fpu.getMMX(0)->q != 0x100000001ull * (taken ? 3 : 4) || fpu.getMMX(3)->q != 0x400000004ull ||
+                ctx.cpu->reg[3].u32 != (U32)taken) testFail("MMX join fault state taken=%u", taken);
+        DecodedOp* op = ctx.memory->getDecodedOp(join);
+        if (!op || op->pfnJitCode) testFail("MMX fault join returned to dispatcher");
+    }
+}
+
+void testWasmJitFpuForwardJoinFaults() {
+    // A fault after a join must expose the x87 state of the path that ran,
+    // whether that state was written before the join or after it.
+    for (U32 top = 0; top < 8; ++top) for (bool push : {false, true})
+    for (bool loop : {false, true}) for (bool changeAfterJoin : {false, true}) {
+        beginFp(top);
+        auto& ctx = testContext();
+        auto& fpu = ctx.cpu->fpu;
+        for (U32 i = 0; i < 8; ++i) { fpu.FLD_I64(i + 2, fpu.STV(i)); fpu.tags[fpu.STV(i)] = TAG_Valid; }
+        // The loop's first iteration reads a valid page and takes the other path.
+        ctx.cpu->reg[1].u32 = 3;
+        ctx.cpu->reg[6].u32 = loop ? 0x1000 : 0x2000;
+        ctx.cpu->reg[7].u32 = (push ? 1 : 0) ^ (loop ? 1 : 0);
+        ctx.cpu->reg[3].u32 = 0;
+        fp(0xd8, 0xc0); // 4,3,4,...
+        U32 header = ctx.codeIp;
+        fp(0xf7, 0xc7); testPushCode32(1); // test edi,1
+        testPushCode8(0x74); testPushCode8(5); // jz other
+        fp(0xd9, 0xe8); testPushCode8(0x43); // fld1; inc ebx (signals replace EAX)
+        testPushCode8(0xeb); testPushCode8(2); // jmp join
+        fp(0xd9, 0xc9); // other: fxch st1
+        U32 join = ctx.codeIp;
+        if (changeAfterJoin) fp(0xd9, 0xe0); // fchs
+        fp(0x8b, 0x16); // mov edx,[esi]
+        fp(0xd9, 0xe8); fp(0xd8, 0xc0); // must not run on the faulting pass
+        fp(0xde, 0xc1); // faddp: add 2 to the previous ST(0)
+        if (loop) {
+            fp(0x81, 0xc6); testPushCode32(0x1000); // add esi,0x1000
+            fp(0x83, 0xf7); testPushCode8(1); // xor edi,1
+            testPushCode8(0x49); testPushCode8(0x75); testPushCode8((U8)(header - ctx.codeIp - 1));
+        }
+        U32 depth = 0;
+        std::vector<double> stack = {4, 3, 4, 5, 6, 7, 8, 9}; // front is ST(0)
+        auto path = [&](bool pushes) {
+            if (pushes) { stack.insert(stack.begin(), 1); stack.pop_back(); ++depth; }
+            else std::swap(stack[0], stack[1]);
+            if (changeAfterJoin) stack[0] = -stack[0];
+        };
+        if (loop) { path(!push); stack[0] += 2; stack[7] = 2; }
+        path(push);
+        auto oldAction = ctx.process->sigActions[K_SIGSEGV];
+        auto& action = ctx.process->sigActions[K_SIGSEGV];
+        action.reset(); action.handlerAndSigAction = ctx.codeIp;
+        ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, 0);
+        testRunCPU();
+        ctx.memory->mprotect(ctx.thread, TEST_HEAP_ADDRESS + 0x2000, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
+        if (testSignalInfo(action, 0) != K_SIGSEGV) testFail("x87 join did not fault");
+        ctx.process->sigActions[K_SIGSEGV] = oldAction;
+        if (fpu.top != ((top - depth) & 7) || ctx.cpu->reg[3].u32 != depth)
+            testFail("x87 join fault TOP top=%u push=%u loop=%u", top, push, loop);
+        // The first loop pass overwrites and pops one slot below its ST(0).
+        for (U32 i = 0; i < 7; ++i) expectFp(i, stack[i]);
+        DecodedOp* op = ctx.memory->getDecodedOp(join);
+        if (!op || op->pfnJitCode) testFail("x87 fault join returned to dispatcher");
+    }
+}
+#endif
 #endif
