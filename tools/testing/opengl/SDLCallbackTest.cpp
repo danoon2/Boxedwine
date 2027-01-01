@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
 
 thread_local KThread* KThread::runningThread = nullptr;
 // Only synchronization state is used here; this fixture deliberately has no
@@ -166,6 +169,110 @@ static void testQueueRejection() {
     testUnrelatedWakeupAndReuse();
 }
 
+#ifdef __EMSCRIPTEN__
+// Drive the real private queue without a frame pump. Inspect the remaining
+// SDL events on the next JS turn, before anything else can consume them.
+enum class WakeCase { Ordered, SlowCallback, SlowInput, Quit };
+static std::thread firstWorker, secondWorker;
+static WakeCase wakeCase;
+static int inputCount;
+static bool secondRan;
+static std::atomic<bool> postSecond;
+static void startBrowserWakeTest(WakeCase which);
+
+// Stand in for the input backend, which is not linked in this fixture.
+bool sdlDispatchInputEvent(SDL_Event* event) {
+    require(isMainthread() && !secondRan, "input dispatched out of order");
+    require(event->type == (inputCount ? SDL_EVENT_MOUSE_WHEEL : SDL_EVENT_WINDOW_MOUSE_LEAVE),
+        "unexpected input event");
+    ++inputCount;
+    if (wakeCase == WakeCase::SlowInput) SDL_Delay(10);
+    return true;
+}
+
+static void waitForCallbacks(int count) {
+    const Uint64 start = SDL_GetTicks();
+    while (SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, sdlCustomEvent, sdlCustomEvent) < count) {
+        require(SDL_GetTicks() - start < 5000, "worker did not queue browser callback");
+        SDL_Delay(1);
+    }
+}
+
+static void checkBrowserWake(void*) {
+    SDL_Event event{};
+    auto takeNext = [&] {
+        return SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1;
+    };
+    if (wakeCase == WakeCase::Ordered) {
+        require(inputCount == 2 && secondRan, "wake stopped at input ahead of callback");
+        require(takeNext() && event.type == SDL_EVENT_KEY_UP, "wake consumed trailing input");
+    } else {
+        if (wakeCase == WakeCase::Quit) {
+            require(takeNext() && event.type == SDL_EVENT_QUIT, "wake consumed quit");
+        }
+        require(inputCount == (wakeCase == WakeCase::SlowInput ? 1 : 0), "unexpected input count");
+        require(!secondRan && takeNext() && event.type == sdlCustomEvent,
+            "wake ran past quit or its shared frame budget");
+        static_cast<SdlCallback*>(event.user.data1)->run();
+    }
+    firstWorker.join();
+    secondWorker.join();
+    switch (wakeCase) {
+    case WakeCase::Ordered: startBrowserWakeTest(WakeCase::SlowCallback); break;
+    case WakeCase::SlowCallback: startBrowserWakeTest(WakeCase::SlowInput); break;
+    case WakeCase::SlowInput: startBrowserWakeTest(WakeCase::Quit); break;
+    case WakeCase::Quit:
+        puts("PASS: browser wake runs ordered input and callbacks within budget, leaving quit and trailing input queued");
+        SDL_Quit();
+        emscripten_force_exit(0);
+    }
+}
+
+static void pushInput(Uint32 type) {
+    SDL_Event event{};
+    event.type = type;
+    require(SDL_PushEvent(&event), "could not queue input");
+}
+
+static void startBrowserWakeTest(WakeCase which) {
+    wakeCase = which;
+    inputCount = 0;
+    secondRan = false;
+    postSecond = false;
+    sdlDispatchBeginFrame();
+    firstWorker = std::thread([] {
+        require(sdlDispatch([]() -> U32 {
+            require(isMainthread(), "browser wake ran on the wrong thread");
+            if (wakeCase == WakeCase::SlowCallback) {
+                // Post during the drain so a second wake can run in the
+                // same turn. It must share the first wake's spent budget.
+                postSecond = true;
+                waitForCallbacks(1);
+                SDL_Delay(10);
+            }
+            emscripten_async_call(checkBrowserWake, nullptr, 0);
+            return 31;
+        }) == 31, "first browser dispatch result");
+    });
+    waitForCallbacks(1);
+    if (which != WakeCase::SlowCallback) {
+        pushInput(which == WakeCase::Quit ? SDL_EVENT_QUIT : SDL_EVENT_WINDOW_MOUSE_LEAVE);
+        if (which == WakeCase::Ordered) pushInput(SDL_EVENT_MOUSE_WHEEL);
+        postSecond = true;
+    }
+    secondWorker = std::thread([] {
+        while (!postSecond) SDL_Delay(1);
+        require(sdlDispatch([]() -> U32 {
+            if (wakeCase == WakeCase::Ordered) require(inputCount == 2, "callback overtook input");
+            secondRan = true;
+            return 32;
+        }) == 32, "second browser dispatch result");
+    });
+    if (which != WakeCase::SlowCallback) waitForCallbacks(2);
+    if (which == WakeCase::Ordered) pushInput(SDL_EVENT_KEY_UP);
+}
+#endif
+
 int main() {
     mainThread = std::this_thread::get_id();
     require(initBoxedwineEvents(), "SDL event initialization failed");
@@ -181,6 +288,11 @@ int main() {
     testTermination(false);
     testTermination(true);
     testQueueRejection();
-    SDL_Quit();
     puts("PASS: inline execution, queued and executing wakeups, termination, callback reuse, queue rejection");
+#ifdef __EMSCRIPTEN__
+    startBrowserWakeTest(WakeCase::Ordered);
+    emscripten_exit_with_live_runtime();
+#else
+    SDL_Quit();
+#endif
 }

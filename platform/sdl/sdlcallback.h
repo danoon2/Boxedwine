@@ -35,6 +35,9 @@ public:
 };
 
 U32 sdlDispatch(std::function<U32()> p);
+#ifdef __EMSCRIPTEN__
+void sdlDispatchBeginFrame();
+#endif
 #define COMMA ,
 #define DISPATCH_MAIN_THREAD_BLOCK_BEGIN sdlDispatch([=]() -> U32 { 
 #define DISPATCH_MAIN_THREAD_BLOCK_THIS_BEGIN sdlDispatch([=, this]() -> U32 {

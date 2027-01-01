@@ -10,6 +10,10 @@ extern Uint32 sdlCustomEvent;
 
 bool registerBoxedwineEvents();
 
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+bool sdlDispatchInputEvent(SDL_Event* event);
+#endif
+
 inline Uint32 mouseConfinementEvent() {
     return sdlCustomEvent + 1;
 }

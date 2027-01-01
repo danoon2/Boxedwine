@@ -1015,6 +1015,13 @@ bool KNativeInputSDL::waitForEvent(U32 ms) {
     return false;
 }
 
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+bool sdlDispatchInputEvent(SDL_Event* event) {
+    auto input = std::static_pointer_cast<KNativeInputSDL>(KNativeSystem::getCurrentInput());
+    return input->handlSdlEvent(event);
+}
+#endif
+
 bool KNativeInputSDL::processEvents() {
     sdlStatusBarTick();
     updateRelativeMouseMode();

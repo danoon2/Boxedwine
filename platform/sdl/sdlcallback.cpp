@@ -60,13 +60,38 @@ static std::atomic<pthread_t> sdlThread{0};
 static std::atomic<bool> sdlWakePending{false};
 static std::atomic<bool> sdlWakeEnabled{true};
 
-void sdlDispatchSetThread() {
+// Only the SDL thread accesses this budget. Emscripten can execute several
+// successive wakes without returning to the browser, so share it across all
+// wakes until the next frame. Charge work time only, excluding idle gaps.
+static constexpr double sdlWakeBudgetMs = 4.0;
+static double sdlWakeRemainingMs;
+
+void sdlDispatchBeginFrame() {
+    sdlWakeRemainingMs = sdlWakeBudgetMs;
     sdlThread.store(pthread_self());
 }
 
 static void sdlWake(void*) {
     sdlWakePending.store(false);
-    KNativeSystem::processMainThreadCallbacks();
+    if (sdlWakeRemainingMs <= 0) return;
+
+    const double deadline = emscripten_get_now() + sdlWakeRemainingMs;
+    SDL_Event event;
+    // Process the queued prefix through the last callback in FIFO order.
+    // Do not pump new events here. The frame loop owns quit and cleanup.
+    while (SDL_PeepEvents(&event, 1, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
+        if (event.type == SDL_EVENT_QUIT) break;
+        if (event.type != sdlCustomEvent && !SDL_HasEvent(sdlCustomEvent)) break;
+        if (SDL_PeepEvents(&event, 1, SDL_GETEVENT, event.type, event.type) != 1) break;
+        if (event.type == sdlCustomEvent) {
+            static_cast<SdlCallback*>(event.user.data1)->run();
+        } else if (!sdlDispatchInputEvent(&event)) {
+            sdlWakeRemainingMs = 0;
+            break;
+        }
+        sdlWakeRemainingMs = deadline - emscripten_get_now();
+        if (sdlWakeRemainingMs <= 0) break;
+    }
 }
 
 static void sdlRequestWake() {

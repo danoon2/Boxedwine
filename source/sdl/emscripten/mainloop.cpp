@@ -25,6 +25,7 @@
 
 #ifdef BOXEDWINE_MULTI_THREADED
 #include "knativethread.h"
+#include "../../../platform/sdl/sdlcallback.h"
 #include "../../x11/x11.h"
 
 U32 getNextTimer();
@@ -53,13 +54,10 @@ static BString getSize(int pages)
     return BString::valueOf(pages / 1024 / 1024) + B("GB");
 }
 extern int allocatedRamPages;
-void sdlDispatchSetThread();
 
 void mainloop() {
-    if (!isMainThread) {
-        isMainThread = true;
-        sdlDispatchSetThread();
-    }
+    isMainThread = true;
+    sdlDispatchBeginFrame();
     checkBrowserSocketEvents();
     if (XServer* server = XServer::getServer(true)) {
         // Direct X11 drawing can dirty a window without an XFlush (for example,
