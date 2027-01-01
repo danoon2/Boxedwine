@@ -1027,32 +1027,24 @@ bool KNativeInputSDL::processEvents() {
     updateRelativeMouseMode();
     SDL_Event e = {};
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
-    U64 customStart = 0;
-    U32 customCount = 0;
+    SdlCallbackLinger linger;
 #endif
 
     while (true) {
         if (SDL_PollEvent(&e) != 1) {
 #if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
-            if (customCount && KSystem::getMicroCounter() - customStart < 8000) {
-                // Give threads unblocked by a custom callback a brief chance to
-                // enqueue follow-up work before returning to the browser frame.
+            if (linger.shouldPoll(emscripten_get_now())) {
                 std::this_thread::yield();
                 continue;
-            } else
-#endif
-            {
-                break;
             }
+#endif
+            break;
         }
 #ifdef BOXEDWINE_MULTI_THREADED
-        if (e.type == sdlCustomEvent) {
-#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
-            if (!customCount) {
-                customStart = KSystem::getMicroCounter();
-            }
-            customCount++;
+#ifdef __EMSCRIPTEN__
+        linger.onEvent(e.type == sdlCustomEvent, emscripten_get_now());
 #endif
+        if (e.type == sdlCustomEvent) {
             SdlCallback* callback = (SdlCallback*)e.user.data1;
             callback->run();
         } else

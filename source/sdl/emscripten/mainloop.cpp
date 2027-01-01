@@ -57,7 +57,10 @@ extern int allocatedRamPages;
 
 void mainloop() {
     isMainThread = true;
-    sdlDispatchBeginFrame();
+    if (!sdlDispatchBeginFrame()) {
+        KNativeSystem::cleanup();
+        return;
+    }
     checkBrowserSocketEvents();
     if (XServer* server = XServer::getServer(true)) {
         // Direct X11 drawing can dirty a window without an XFlush (for example,

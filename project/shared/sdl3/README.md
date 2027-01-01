@@ -54,9 +54,14 @@ installation or cached disk image offline, run
 ## Emscripten
 
 The branch SDK selects the port version. Emscripten 7.0.5 uses SDL 3.4.2.
-Run this pthread test under Node on Linux.
+The standalone callback test runs twice under Node, with SDL on the runtime
+thread and on a proxied pthread. The integration test uses the real SDL input
+handler in the multithreaded JIT test binary. It runs in its own process so
+the next frame cannot mask a missed wake.
 
 ```bash
 source tools/jenkins/emscripten-env.sh
 SDL_BACKEND=wasm-sdl3 bash tools/testing/opengl/runSDLCallbackTest.sh
+make -C project/emscripten testMultiThreadedJit
+timeout 30s node project/emscripten/Build/TestMultiThreadedJit/boxedwine.js -sdl-wake
 ```

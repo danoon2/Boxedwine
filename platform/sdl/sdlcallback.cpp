@@ -53,8 +53,7 @@ void KNativeSystem::processMainThreadCallbacks() {
 // In the browser the SDL thread runs its loop once per animation frame, and a
 // queued callback otherwise waits for the next frame's processEvents. Ask the
 // SDL thread to run queued callbacks as soon as it returns to the browser's
-// event loop. Emscripten runs the request only there, between frames, never
-// inside the loop body. One request at a time: the flag is cleared before the
+// event loop. One request at a time: the flag is cleared before the
 // drain, so a callback queued during the drain asks again.
 static std::atomic<pthread_t> sdlThread{0};
 static std::atomic<bool> sdlWakePending{false};
@@ -65,15 +64,25 @@ static std::atomic<bool> sdlWakeEnabled{true};
 // wakes until the next frame. Charge work time only, excluding idle gaps.
 static constexpr double sdlWakeBudgetMs = 4.0;
 static double sdlWakeRemainingMs;
+static bool sdlWakeShutdown;
 
-void sdlDispatchBeginFrame() {
+bool sdlDispatchBeginFrame() {
+    if (sdlWakeShutdown) {
+        sdlWakeShutdown = false;
+        return false;
+    }
     sdlWakeRemainingMs = sdlWakeBudgetMs;
     sdlThread.store(pthread_self());
+    return true;
 }
 
-static void sdlWake(void*) {
+// The SDL thread owns the drain. A nested notification may clear its pending
+// flag, but must leave the queue and the outer wake's deadline alone.
+void sdlWake(void*) {
+    static bool inWake = false;
     sdlWakePending.store(false);
-    if (sdlWakeRemainingMs <= 0) return;
+    if (inWake || sdlWakeRemainingMs <= 0) return;
+    inWake = true;
 
     const double deadline = emscripten_get_now() + sdlWakeRemainingMs;
     SDL_Event event;
@@ -86,12 +95,16 @@ static void sdlWake(void*) {
         if (event.type == sdlCustomEvent) {
             static_cast<SdlCallback*>(event.user.data1)->run();
         } else if (!sdlDispatchInputEvent(&event)) {
+            // QUIT stays queued above. Preserve any other shutdown request
+            // from an already consumed event for the next frame.
+            sdlWakeShutdown = true;
             sdlWakeRemainingMs = 0;
             break;
         }
         sdlWakeRemainingMs = deadline - emscripten_get_now();
         if (sdlWakeRemainingMs <= 0) break;
     }
+    inWake = false;
 }
 
 static void sdlRequestWake() {

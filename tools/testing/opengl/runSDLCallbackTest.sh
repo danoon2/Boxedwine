@@ -38,11 +38,21 @@ esac
 if [[ ${SANITIZE:-0} == 1 ]]; then
   flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer)
 fi
-"$compiler" -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections \
-  -DBOXEDWINE_MULTI_THREADED "${flags[@]}" \
-  -I. -Iinclude -Ilib/asmjit -Ilib/glew/include -Ilib/imgui -Ilib/simde -Ilib/pugixml/src -Ilib/zlib \
-  tools/testing/opengl/SDLCallbackTest.cpp \
-  platform/sdl/knativethread.cpp platform/sdl/sdlcallback.cpp \
-  source/util/synchronization.cpp source/util/bstring.cpp \
-  "${link[@]}" -o "$binary"
-"${runner[@]}" "$binary"
+build_and_run() {
+  local target=$1
+  shift
+  "$compiler" -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections \
+    -DBOXEDWINE_MULTI_THREADED "${flags[@]}" \
+    -I. -Iinclude -Ilib/asmjit -Ilib/glew/include -Ilib/imgui -Ilib/simde -Ilib/pugixml/src -Ilib/zlib \
+    tools/testing/opengl/SDLCallbackTest.cpp \
+    platform/sdl/knativethread.cpp platform/sdl/sdlcallback.cpp \
+    source/util/synchronization.cpp source/util/bstring.cpp \
+    "${link[@]}" "$@" -o "$target"
+  "${runner[@]}" "$target"
+}
+
+build_and_run "$binary"
+if [[ ${SDL_BACKEND:-sdl3} == wasm-sdl3 ]]; then
+  # The web builds run main() and the SDL loop on a worker.
+  build_and_run "$output/SDLCallbackTestProxied.js" -sPROXY_TO_PTHREAD=1 -DSDL_TEST_PROXIED_MAIN
+fi

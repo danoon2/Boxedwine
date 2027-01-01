@@ -1810,7 +1810,16 @@ extern "C" BOXEDWINE_TEST_EXPORT int runCpuTestsMac(void) {
 
 #undef BOXEDWINE_TEST_EXPORT
 #else
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+int runSDLWakeTest();
+#endif
+
 int main(int argc, char** argv) {
+#if defined(__EMSCRIPTEN__) && defined(BOXEDWINE_MULTI_THREADED)
+    if (argc == 2 && !strcmp(argv[1], "-sdl-wake")) {
+        return runSDLWakeTest();
+    }
+#endif
     return runTestTestsFromArgs(argc, argv);
 }
 #endif

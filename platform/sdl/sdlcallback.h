@@ -36,7 +36,28 @@ public:
 
 U32 sdlDispatch(std::function<U32()> p);
 #ifdef __EMSCRIPTEN__
-void sdlDispatchBeginFrame();
+// Returns false if an input handler requested shutdown between frames.
+[[nodiscard]] bool sdlDispatchBeginFrame();
+
+// A busy callback chain can use the full window. Stop polling sooner when
+// the queue stays empty. Both deadlines use the browser's monotonic clock.
+class SdlCallbackLinger {
+public:
+    void onEvent(bool callback, double nowMs) {
+        idleDeadline = 0;
+        if (callback && !deadline) deadline = nowMs + 8.0;
+    }
+
+    bool shouldPoll(double nowMs) {
+        if (!deadline || nowMs >= deadline) return false;
+        if (!idleDeadline) idleDeadline = nowMs + 0.25;
+        return nowMs < idleDeadline;
+    }
+
+private:
+    double deadline = 0;
+    double idleDeadline = 0;
+};
 #endif
 #define COMMA ,
 #define DISPATCH_MAIN_THREAD_BLOCK_BEGIN sdlDispatch([=]() -> U32 { 
