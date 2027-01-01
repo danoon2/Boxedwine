@@ -54,10 +54,21 @@ installation or cached disk image offline, run
 ## Emscripten
 
 The branch SDK selects the port version. Emscripten 7.0.5 uses SDL 3.4.2.
-The standalone callback test runs twice under Node, with SDL on the runtime
-thread and on a proxied pthread. The integration test uses the real SDL input
-handler in the multithreaded JIT test binary. It runs in its own process so
-the next frame cannot mask a missed wake.
+The standalone callback test runs under Node with SDL on the runtime thread
+and on a proxied pthread. Both configurations test disabled wakes, failed
+proxy submissions and recovery. Each also runs in a fresh process to simulate
+failure to create the private queue.
+
+In a multithreaded web build, `Module._boxedwine_sdl_dispatch_wake(0)`
+disables new wakes and restores the original 8 ms polling window from the
+first callback. Use `Module._boxedwine_sdl_dispatch_wake(1)` to re-enable
+wakes. The full window also applies if the queue is unavailable or a proxy
+submission fails. Once wakes are working again, polling ends after 250 µs
+of uninterrupted idle time within that window.
+
+The integration test uses the real SDL input handler in the multithreaded
+JIT test binary. It runs in its own process so the next frame cannot mask
+a missed wake.
 
 ```bash
 source tools/jenkins/emscripten-env.sh

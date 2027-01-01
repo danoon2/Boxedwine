@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <stdexcept>
 #ifdef __EMSCRIPTEN__
+#include <cstring>
 #include <emscripten/emscripten.h>
+#include <emscripten/proxying.h>
 #include <emscripten/threading.h>
 #endif
 
@@ -171,8 +173,62 @@ static void testQueueRejection() {
 }
 
 #ifdef __EMSCRIPTEN__
-// Invoke the actual notification entry point to simulate a nested delivery.
-void sdlWake(void*);
+// Fail only the private wake operations. The runtime also uses proxying.
+static thread_local bool failQueueCreation;
+static std::atomic<bool> failNextWake;
+extern "C" em_proxying_queue* __real_em_proxying_queue_create();
+extern "C" em_proxying_queue* __wrap_em_proxying_queue_create() {
+    return failQueueCreation ? nullptr : __real_em_proxying_queue_create();
+}
+extern "C" bool __real_emscripten_proxy_async(em_proxying_queue*, pthread_t, void (*)(void*), void*);
+extern "C" bool __wrap_emscripten_proxy_async(em_proxying_queue* queue, pthread_t target,
+                                              void (*func)(void*), void* arg) {
+    if (func == sdlWake && failNextWake.exchange(false)) return false;
+    return __real_emscripten_proxy_async(queue, target, func, arg);
+}
+
+static void requireFullLinger() {
+    SdlCallbackLinger linger;
+    linger.onEvent(true, 10.0);
+    require(linger.shouldPoll(10.1) && linger.shouldPoll(11.0), "fallback stopped after 250 us");
+    linger.onEvent(true, 11.0);
+    require(linger.shouldPoll(11.1) && linger.shouldPoll(17.99), "fallback stopped before 8 ms");
+    require(!linger.shouldPoll(18.0), "follow-up extended the 8 ms fallback");
+}
+
+static void testFrameFallback() {
+    std::thread worker([] {
+        require(sdlDispatch([]() -> U32 { return 33; }) == 33, "frame fallback lost callback");
+    });
+    takeCallback()->run();
+    worker.join();
+    requireFullLinger();
+    require(sdlDispatchBeginFrame(), "unexpected shutdown during fallback");
+    requireFullLinger();
+}
+
+static void testWakeUnwind() {
+    // Drive the drain directly so the exception never crosses the proxy
+    // boundary and no worker is waiting for the throwing callback.
+    struct WakeError {};
+    SdlCallback callback;
+    SDL_Event event{};
+    event.type = sdlCustomEvent;
+    event.user.data1 = &callback;
+    callback.pfn = []() -> U32 { throw WakeError{}; };
+    require(SDL_PushEvent(&event), "could not queue throwing callback");
+    try {
+        sdlWake(nullptr);
+        require(false, "wake did not propagate the callback exception");
+    } catch (const WakeError&) {
+    }
+
+    callback.pfn = []() -> U32 { return 34; };
+    require(SDL_PushEvent(&event), "could not queue callback after exception");
+    sdlWake(nullptr);
+    require(callback.completed && callback.result == 34, "exception left the wake guard set");
+    puts("PASS: callback exception releases the wake guard");
+}
 
 static void testCallbackLinger() {
     SdlCallbackLinger linger;
@@ -224,6 +280,7 @@ static void checkBrowserWake(void*) {
         return SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1;
     };
     if (wakeCase == WakeCase::Ordered) {
+        testCallbackLinger(); // A successful wake after a failed post restores the idle limit.
         require(inputCount == 2 && secondRan, "wake stopped at input ahead of callback");
         require(takeNext() && event.type == SDL_EVENT_KEY_UP, "wake consumed trailing input");
     } else {
@@ -300,7 +357,7 @@ static void startBrowserWakeTest(WakeCase which) {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
     mainThread = std::this_thread::get_id();
     require(initBoxedwineEvents(), "SDL event initialization failed");
     const auto first = sdlCustomEvent;
@@ -320,7 +377,26 @@ int main() {
 #ifdef SDL_TEST_PROXIED_MAIN
     require(!emscripten_is_main_runtime_thread(), "SDL must run on the proxied pthread");
 #endif
+    requireFullLinger(); // No SDL thread registered yet.
+    failQueueCreation = argc == 2 && !std::strcmp(argv[1], "--no-wake-queue");
+    require(sdlDispatchBeginFrame(), "unexpected initial shutdown");
+    if (failQueueCreation) {
+        failQueueCreation = false;
+        requireFullLinger();
+        testFrameFallback();
+        puts("PASS: unavailable wake queue preserves 8 ms polling");
+        SDL_Quit();
+        return 0;
+    }
+    boxedwine_sdl_dispatch_wake(0);
+    testFrameFallback();
+    boxedwine_sdl_dispatch_wake(1);
     testCallbackLinger();
+    testWakeUnwind();
+    failNextWake = true;
+    testFrameFallback();
+    require(!failNextWake, "wake post failure was not exercised");
+    puts("PASS: disabled wakes and failed posts preserve 8 ms polling");
     startBrowserWakeTest(WakeCase::Ordered);
     emscripten_exit_with_live_runtime();
 #else

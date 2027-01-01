@@ -38,9 +38,12 @@ U32 sdlDispatch(std::function<U32()> p);
 #ifdef __EMSCRIPTEN__
 // Returns false if an input handler requested shutdown between frames.
 [[nodiscard]] bool sdlDispatchBeginFrame();
+bool sdlDispatchCanWake();
+void sdlWake(void*);
+extern "C" void boxedwine_sdl_dispatch_wake(int on);
 
-// A busy callback chain can use the full window. Stop polling sooner when
-// the queue stays empty. Both deadlines use the browser's monotonic clock.
+// Keep the original 8 ms polling window when the frame loop is the only
+// dispatcher. With wakes, yield after 250 us of uninterrupted idle time.
 class SdlCallbackLinger {
 public:
     void onEvent(bool callback, double nowMs) {
@@ -51,7 +54,7 @@ public:
     bool shouldPoll(double nowMs) {
         if (!deadline || nowMs >= deadline) return false;
         if (!idleDeadline) idleDeadline = nowMs + 0.25;
-        return nowMs < idleDeadline;
+        return nowMs < idleDeadline || !sdlDispatchCanWake();
     }
 
 private:

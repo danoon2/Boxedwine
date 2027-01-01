@@ -29,7 +29,8 @@ case "${SDL_BACKEND:-sdl3}" in
   wasm-sdl3)
     compiler=em++
     flags=(--use-port=sdl3 -fexceptions)
-    link=(-sPTHREAD_POOL_SIZE=3 -sEXIT_RUNTIME=1)
+    link=(-sEXIT_RUNTIME=1
+          -Wl,--wrap=em_proxying_queue_create,--wrap=emscripten_proxy_async)
     binary+=.js
     runner=(timeout 30s node)
     ;;
@@ -49,10 +50,16 @@ build_and_run() {
     source/util/synchronization.cpp source/util/bstring.cpp \
     "${link[@]}" "$@" -o "$target"
   "${runner[@]}" "$target"
+  if [[ ${SDL_BACKEND:-sdl3} == wasm-sdl3 ]]; then
+    # Queue creation is attempted once per module, so use a fresh instance.
+    "${runner[@]}" "$target" --no-wake-queue
+  fi
 }
 
-build_and_run "$binary"
 if [[ ${SDL_BACKEND:-sdl3} == wasm-sdl3 ]]; then
-  # The web builds run main() and the SDL loop on a worker.
-  build_and_run "$output/SDLCallbackTestProxied.js" -sPROXY_TO_PTHREAD=1 -DSDL_TEST_PROXIED_MAIN
+  build_and_run "$binary" -sPTHREAD_POOL_SIZE=3
+  # Reserve an extra worker for main() and the SDL loop in the proxied build.
+  build_and_run "$output/SDLCallbackTestProxied.js" -sPTHREAD_POOL_SIZE=4 -sPROXY_TO_PTHREAD=1 -DSDL_TEST_PROXIED_MAIN
+else
+  build_and_run "$binary"
 fi

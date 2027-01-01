@@ -58,6 +58,18 @@ void KNativeSystem::processMainThreadCallbacks() {
 static std::atomic<pthread_t> sdlThread{0};
 static std::atomic<bool> sdlWakePending{false};
 static std::atomic<bool> sdlWakeEnabled{true};
+static std::atomic<bool> sdlWakePostFailed{false};
+
+// The system queue can run inside SDL_Delay. Keep a private queue for
+// the lifetime of the module so wakes run on return to the event loop.
+static em_proxying_queue* sdlWakeQueue() {
+    static em_proxying_queue* const queue = em_proxying_queue_create();
+    return queue;
+}
+
+bool sdlDispatchCanWake() {
+    return sdlWakeEnabled.load() && sdlThread.load() && !sdlWakePostFailed.load();
+}
 
 // Only the SDL thread accesses this budget. Emscripten can execute several
 // successive wakes without returning to the browser, so share it across all
@@ -72,7 +84,8 @@ bool sdlDispatchBeginFrame() {
         return false;
     }
     sdlWakeRemainingMs = sdlWakeBudgetMs;
-    sdlThread.store(pthread_self());
+    // Only advertise a wake target if we have a queue to reach it.
+    if (sdlWakeQueue()) sdlThread.store(pthread_self());
     return true;
 }
 
@@ -80,9 +93,13 @@ bool sdlDispatchBeginFrame() {
 // flag, but must leave the queue and the outer wake's deadline alone.
 void sdlWake(void*) {
     static bool inWake = false;
+    sdlWakePostFailed.store(false);
     sdlWakePending.store(false);
     if (inWake || sdlWakeRemainingMs <= 0) return;
-    inWake = true;
+    struct WakeGuard {
+        WakeGuard() { inWake = true; }
+        ~WakeGuard() { inWake = false; }
+    } guard;
 
     const double deadline = emscripten_get_now() + sdlWakeRemainingMs;
     SDL_Event event;
@@ -104,7 +121,6 @@ void sdlWake(void*) {
         sdlWakeRemainingMs = deadline - emscripten_get_now();
         if (sdlWakeRemainingMs <= 0) break;
     }
-    inWake = false;
 }
 
 static void sdlRequestWake() {
@@ -112,10 +128,10 @@ static void sdlRequestWake() {
     if (!target || !sdlWakeEnabled.load() || sdlWakePending.exchange(true)) {
         return;
     }
-    // The system queue can run inside SDL_Delay. Keep a private queue for
-    // the lifetime of the module so wakes run on return to the event loop.
-    static em_proxying_queue* const queue = em_proxying_queue_create();
-    if (!queue || !emscripten_proxy_async(queue, target, sdlWake, nullptr)) {
+    if (!emscripten_proxy_async(sdlWakeQueue(), target, sdlWake, nullptr)) {
+        // Keep trying on subsequent requests. Until a wake is delivered,
+        // the frame loop is the only way to pick up follow-up callbacks.
+        sdlWakePostFailed.store(true);
         sdlWakePending.store(false);
     }
 }
