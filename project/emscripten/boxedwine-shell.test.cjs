@@ -697,7 +697,7 @@ test('zipping a folder reports a file it cannot read, then works again', async (
 test('the JIT cache export uses createZip and still reads in the offline pipeline', async () => {
     const { context, downloads } = dialogShell({});
     const block = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]), Buffer.alloc(300, 7)]);
-    const key = 'v6-00001000-00000001';
+    const key = 'v7-00001000-00000001';
     context.Module.wasmJitCache = new Map([[key, new Uint8Array(block)], ['not-a-cache-key', new Uint8Array([1])]]);
     context.Module.wasmJitBlockMeta = new Map([[key, { key, exits: [] }]]);
     context.Module.wasmJitInteriorProfileLines = ['interior 1000 2'];

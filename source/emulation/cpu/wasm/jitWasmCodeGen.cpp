@@ -969,11 +969,19 @@ static inline uint64_t wasmJitCacheKey(U32 eip, U32 blockHash) {
 // FNV-1a over the fields of each decoded op in the block. The hash guards the
 // persistent cache against the same EIP holding different code across runs
 // (relocated modules, self-modifying code, different app versions).
-static inline U32 wasmJitHashMix(U32 hash, U32 value) {
+static constexpr U32 wasmJitHashMix(U32 hash, U32 value) {
     hash ^= value;
     hash *= 16777619u;
     return hash;
 }
+
+#ifndef BOXEDWINE_MULTI_THREADED
+// Adaptive loops insert a scheduler pointer before later relocation slots.
+// Separate ST builds even when the decoded instructions are identical.
+static constexpr U32 wasmJitStBlockHashSeed(U32 loopMemory = BOXEDWINE_WASM_LOOP_MEMORY) {
+    return wasmJitHashMix(2166136261u, loopMemory);
+}
+#endif
 
 static inline U32 wasmJitHashDecodedOp(U32 hash, DecodedOp* op) {
     hash = wasmJitHashMix(hash, (U32)op->inst);
@@ -991,11 +999,22 @@ static inline U32 wasmJitHashDecodedOp(U32 hash, DecodedOp* op) {
     return hash;
 }
 
-static inline U32 wasmJitFinalizeBlockHash(U32 decodedOpsHash, U32 blockOpCount, U32 emulatedLen) {
+static constexpr U32 wasmJitFinalizeBlockHash(U32 decodedOpsHash, U32 blockOpCount, U32 emulatedLen) {
     U32 hash = wasmJitHashMix(decodedOpsHash, blockOpCount);
     hash = wasmJitHashMix(hash, emulatedLen);
     return hash ? hash : 1;
 }
+
+#if defined(__TEST) && !defined(BOXEDWINE_MULTI_THREADED)
+// Hold the instruction stream fixed and toggle just adaptive budgeting.
+static constexpr U32 testLoopHash(U32 seed) {
+    for (auto inst : {IncR32, DecR32, JumpNZ}) seed = wasmJitHashMix(seed, (U32)inst);
+    return wasmJitFinalizeBlockHash(seed, 3, 4);
+}
+static_assert(testLoopHash(wasmJitStBlockHashSeed()) !=
+    testLoopHash(wasmJitStBlockHashSeed(BOXEDWINE_WASM_LOOP_MEMORY ^ 64)),
+    "Persistent blocks with and without adaptive budgets must use distinct keys");
+#endif
 
 #ifdef BOXEDWINE_MULTI_THREADED
 #ifndef WASM_JIT_MT_CHAIN_BLOCK_LIMIT
@@ -1547,7 +1566,7 @@ EM_JS(void, boxedwine_wasm_test_reset_runtime_batching_js, (), {
 //   Module.wasmJitInstalledByTableIndex   reverse map for free-block cleanup
 //   Module.wasmJitProfileSplitTargets     blockStart hex -> target hex hints
 //
-// The cache key convention is 'v6-<eip hex8>-<blockHash hex8>'; it is computed
+// The cache key convention is 'v7-<eip hex8>-<blockHash hex8>'; it is computed
 // inline here (rather than calling a shell-defined helper) so these EM_JS
 // bodies stay self-contained and never depend on which shell page loaded us.
 // ---------------------------------------------------------------------------
@@ -1691,7 +1710,7 @@ EM_JS(int, boxedwine_wasm_lookup_cached,
         }
     }
     var eipKey = hex32(eip);
-    var key = 'v6-' + eipKey + '-' + hex32(blockHash);
+    var key = 'v7-' + eipKey + '-' + hex32(blockHash);
     // Per-process identity. DecodedOp pointers are per guest process, so
     // grouped reloc arrays, installed exports and group instances must all
     // be keyed by (key, memId): wineserver and wine map the same libraries
@@ -1961,7 +1980,7 @@ EM_JS(void, boxedwine_wasm_save_block,
     function hex32(v) { return ('00000000' + ((v >>> 0).toString(16))).slice(-8); }
     var eipKey = hex32(eip);
     var hashKey = hex32(blockHash);
-    var key = 'v6-' + eipKey + '-' + hashKey;
+    var key = 'v7-' + eipKey + '-' + hashKey;
     var binary = new Uint8Array(HEAPU8.buffer, bytes >>> 0, size).slice();
     if (!Module.wasmJitStats) {
         Module.wasmJitStats = { hits: 0, misses: 0, eipMisses: 0, hashMisses: 0, stale: 0, cachedInstalls: 0, freshCompiled: 0, saved: 0, eipMissSamples: [], hashMissSamples: [] };
@@ -2029,7 +2048,7 @@ EM_JS(void, wasm_jit_js_store_entry, (U32 eip, U32 blockHash, const void* bytes,
     function hex32(v) { return ('00000000' + ((v >>> 0).toString(16))).slice(-8); }
     var eipKey = hex32(eip);
     var hashKey = hex32(blockHash);
-    var key = 'v6-' + eipKey + '-' + hashKey;
+    var key = 'v7-' + eipKey + '-' + hashKey;
     var binary = new Uint8Array(HEAPU8.buffer, bytes >>> 0, size).slice();
     if (!Module.wasmJitCache) Module.wasmJitCache = new Map();
     if (!Module.wasmJitCacheEips) Module.wasmJitCacheEips = new Set();
@@ -2667,7 +2686,7 @@ EM_JS(int, boxedwine_wasm_install_existing_mt,
 EM_JS(void, wasm_jit_mt_populate_js_cache_entry,
       (U32 eip, U32 blockHash, const void* bytes, int size),
 {
-    var key = 'v6-' + ('00000000' + ((eip >>> 0).toString(16))).slice(-8) +
+    var key = 'v7-' + ('00000000' + ((eip >>> 0).toString(16))).slice(-8) +
               '-'   + ('00000000' + ((blockHash >>> 0).toString(16))).slice(-8);
     var binary = new Uint8Array(HEAPU8.buffer, bytes >>> 0, size).slice();
     if (!Module.wasmJitCache) Module.wasmJitCache = new Map();
@@ -2740,7 +2759,7 @@ EM_JS(void, wasm_jit_mt_populate_js_meta_entry,
        U32 cpuBlockInstructionCountOffset, U32 cpuYieldOffset, U32 contextTimeRemainingPtr,
        U32 relocCount),
 {
-    var key = 'v6-' + ('00000000' + ((eip >>> 0).toString(16))).slice(-8) +
+    var key = 'v7-' + ('00000000' + ((eip >>> 0).toString(16))).slice(-8) +
               '-'   + ('00000000' + ((blockHash >>> 0).toString(16))).slice(-8);
     Module.wasmJitRuntimeConstants = {
         version: 1,
@@ -2835,7 +2854,7 @@ extern "C" void wasm_jit_mt_prepare_export() {
 // world: no JS frame is created, and C++ exceptions propagate to the scheduler's
 // catch(...) exactly as they do for the x32/arm JIT backends.
 typedef void (*WasmBlockFn)(int, int);
-static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int relocBase) {
+static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int blockArg) {
     CPU* cpu = (CPU*)(uintptr_t)cpuPtr;
     // Generated code may be compiled or shared by a different pthread. Resolve
     // SoftFloat TLS on the worker that actually enters this activation. Linked
@@ -2881,7 +2900,7 @@ static inline void boxedwine_wasm_call_block(int tableIndex, int cpuPtr, int rel
     static_assert(sizeof(WasmBlockFn) == sizeof(unsigned int),
                   "WASM32: function-pointer and unsigned must be the same width");
     WasmBlockFn fn = std::bit_cast<WasmBlockFn>((unsigned int)tableIndex);
-    fn(cpuPtr, relocBase);
+    fn(cpuPtr, blockArg);
 }
 
 // Single-threaded: return the slot to Emscripten's free-list. If the slot
@@ -3056,6 +3075,50 @@ static void disableWasmJitBlockAfterSlotMiss(DecodedOp* op) {
 }
 #endif
 
+#ifndef BOXEDWINE_MULTI_THREADED
+// Persistence is latched before compilation. Select the block ABI once per
+// chain so the plain dispatch loop never needs a relocation lookup.
+template <bool persistent>
+static void wasmRunBlockChain(CPU* cpu, DecodedOp* op) {
+    U32 deferred = 0;
+    bool memoryArraysChecked = false;
+    try {
+        for (U32 n = 0; op && op->pfnJitCode && n < WASM_JIT_CHAIN_BLOCK_LIMIT && !cpu->yield; ++n) {
+            int tableIndex = (int)(uintptr_t)op->pfnJitCode;
+            if (!memoryArraysChecked && (op->flags2 & OP_FLAG2_WASM_JIT_MEM_ARRAYS)) {
+                KMemoryData* memoryData = nullptr;
+                if (wasmMemoryPageArraysNeedRefresh(cpu, &memoryData)) {
+                    wasmPrepareBlockEnter(cpu, memoryData);
+                }
+                memoryArraysChecked = true;
+            }
+            // The dispatcher already charged block zero. Persistent groups
+            // read the CPU count on direct calls even without adaptive loops.
+            if (n) {
+                if constexpr (persistent) {
+                    cpu->blockInstructionCount += op->blockOpCount;
+                } else {
+                    deferred += op->blockOpCount;
+                }
+            }
+            const U32 arg = persistent ? wasmJitRelocBaseForTable(tableIndex) : deferred;
+            boxedwine_wasm_call_block(tableIndex, (int)(uintptr_t)cpu, (int)arg);
+            op = cpu->nextOp;
+            // Generated backedges charge the CPU directly.
+            if ((S32)(cpu->blockInstructionCount + deferred) >= contextTimeRemaining ||
+                    !wasmJitCanChainTo(cpu, op)) {
+                break;
+            }
+        }
+    } catch (...) {
+        // Faulting helpers can unwind straight to the scheduler.
+        cpu->blockInstructionCount += deferred;
+        throw;
+    }
+    cpu->blockInstructionCount += deferred;
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // The OpCallback installed as process->startJITOp for WASM-compiled blocks.
 // DecodedOp::pfnJitCode stores the wasmTable index (cast to void*).
@@ -3147,51 +3210,11 @@ void OPCALL wasmStartJITOp(CPU* cpu, DecodedOp* op) {
         cpu->nextOp = op;
     } while (wasmJitCanChainTo(cpu, op) && op->runCount > JIT_RUN_COUNT);
 #else
-    U32 chainedBlocks = 0;
-    U32 chainedInstructionCount = 0;
-    bool memoryArraysChecked = false;
-    while (op && op->pfnJitCode && chainedBlocks < WASM_JIT_CHAIN_BLOCK_LIMIT && !cpu->yield) {
-        int tableIndex = (int)(uintptr_t)op->pfnJitCode;
-#ifdef BOXEDWINE_MULTI_THREADED
-        // Guard against cross-worker table visibility. Readiness cannot be
-        // cached on DecodedOp because DecodedOp is shared, while table slot
-        // visibility is local to the worker that performs call_indirect.
-        if (!boxedwine_wasm_slot_check(tableIndex, (int)(uintptr_t)cpu, (int)(uintptr_t)op)) {
-            if (!lazyInstallWasmJitBlockForWorker(tableIndex) ||
-                !boxedwine_wasm_slot_check(tableIndex, (int)(uintptr_t)cpu, (int)(uintptr_t)op)) {
-                disableWasmJitBlockAfterSlotMiss(op);
-                NormalCPU::getFunctionForOp(op)(cpu, op);
-                return;
-            }
-        }
-#endif
-        DecodedOp* executedOp = op;
-        U8 wasmJitSetupFlags = op->flags2 & OP_FLAG2_WASM_JIT_MEM_ARRAYS;
-        if (wasmJitSetupFlags && !memoryArraysChecked) {
-            KMemoryData* memoryData = nullptr;
-            bool refreshed = wasmMemoryPageArraysNeedRefresh(cpu, &memoryData);
-            if (refreshed) {
-                wasmPrepareBlockEnter(cpu, memoryData);
-            }
-            memoryArraysChecked = true;
-        }
-        boxedwine_wasm_call_block(tableIndex, (int)(uintptr_t)cpu, (int)wasmJitRelocBaseForTable(tableIndex));
-        // nextOp is updated by the WASM block itself (via helper call).
-        if (chainedBlocks) {
-            chainedInstructionCount += executedOp->blockOpCount;
-        }
-        chainedBlocks++;
-        op = cpu->nextOp;
-        // Include deferred chain accounting as well as instructions charged by
-        // generated loops; the block-count cap alone can overrun a guest slice.
-        if ((S32)(cpu->blockInstructionCount + chainedInstructionCount) >= contextTimeRemaining ||
-                !wasmJitCanChainTo(cpu, op)) {
-            break;
-        }
+    if (wasmJitPersistenceActive()) {
+        wasmRunBlockChain<true>(cpu, op);
+    } else {
+        wasmRunBlockChain<false>(cpu, op);
     }
-#if !defined(BOXEDWINE_MULTI_THREADED)
-    cpu->blockInstructionCount += chainedInstructionCount;
-#endif
 #endif
 }
 
@@ -5625,15 +5648,15 @@ JitWasmCodeGen::JitWasmCodeGen(CPU* cpu) : JitSSE(cpu) {
     m_helperSyncToHostIdx       = HELPER_SYNC_FLAGS;
     m_helperEmulateSingleOpIdx  = HELPER_EMULATE_SINGLE_OP;
 
-    // Declare the single local function and export it. Two parameters:
-    // (cpu_ptr, relocBase) — relocBase is the block's relocation slot array
-    // (0 when the caller has none; persistence-mode fast paths guard it).
+    // Export execute(cpu_ptr, blockArg). Plain ST blocks receive the chain's
+    // deferred instruction count in blockArg. Persistent ST and MT blocks
+    // receive the relocation array address or zero if no array is available.
     U32 execFuncIdx = m_emitter.addFunction(m_typeVoidI32I32);
     m_emitter.addExport("execute", execFuncIdx);
 
     // Begin the function body. Locals layout:
     //   local 0 (param): cpu_ptr i32
-    //   local 1 (param): relocBase i32
+    //   local 1 (param): blockArg i32
     //   locals 2-9 (i32 x8): GP registers eax-edi
     //   locals 10-13 (i32 x4): segment addresses cs, ds, ss, es
     //   locals 14-45 (i32 x32): scratch temporaries
@@ -5720,6 +5743,17 @@ void JitWasmCodeGen::syncDirtyRegsToHost() {
 }
 
 void JitWasmCodeGen::syncStateBeforeFaultingMemoryHelper() {
+#ifndef BOXEDWINE_MULTI_THREADED
+    publishLoopInstructions();
+    // Even a different operand's slow path can change the mapping (e.g.
+    // copy-on-write). Use ordinary lookups until the next loop entry.
+    if (m_directLoopOpen) {
+        for (const auto& access : m_directLoop->memory) {
+            m_emitter.emitI32Const(0);
+            m_emitter.emitLocalSet(access.local);
+        }
+    }
+#endif
     materializeFpuCache();
     writeEip(this->currentEip - cpu->seg[CS].address);
     syncDirtyRegsToHost();
@@ -9601,6 +9635,9 @@ void JitWasmCodeGen::emitBranchBailoutCheck() {
     m_emitter.emitI32Load((U32)offsetof(CPU, wasmJitBailout));
     m_emitter.setNextBranchHint(WasmBranchHint::Unlikely);
     m_emitter.emitIf();
+#ifndef BOXEDWINE_MULTI_THREADED
+    publishLoopInstructions();
+#endif
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitI32Const(0);
     m_emitter.emitI32Store((U32)offsetof(CPU, wasmJitActiveBlock));
@@ -9952,6 +9989,28 @@ RegPtr JitWasmCodeGen::readMemoryValue(JitWidth w, RegPtr addressReg, RegPtr tmp
     auto savedGpLoaded  = m_gpLoaded;
     auto savedSegLoaded = m_segLoaded;
 
+    auto load = [&]() {
+        switch (w) {
+        case JitWidth::b8:
+            if (signExtend) m_emitter.emitI32Load8S(0);
+            else m_emitter.emitI32Load8U(0);
+            break;
+        case JitWidth::b16:
+            if (signExtend) m_emitter.emitI32Load16S(0);
+            else m_emitter.emitI32Load16U(0);
+            break;
+        default: m_emitter.emitI32Load(0, 0); break;
+        }
+    };
+#ifndef BOXEDWINE_MULTI_THREADED
+    auto* access = beginLoopMemoryAccess(w, false, addressReg);
+    const bool cached = access && access->cachePerAccess();
+    if (cached) {
+        load();
+        m_emitter.emitLocalSet(tmp->hardwareReg());
+        m_emitter.emitElse();
+    }
+#endif
     // Push: missCondition (entry == 0 [|| boundary])
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitI32Load((U32)offsetof(CPU, wasmReadPageBaseArray));
@@ -10003,20 +10062,23 @@ RegPtr JitWasmCodeGen::readMemoryValue(JitWidth w, RegPtr addressReg, RegPtr tmp
         m_emitter.emitI32Const(K_PAGE_MASK);
         m_emitter.emitOp(WASM_I32_AND);
         m_emitter.emitOp(WASM_I32_ADD);
-        switch (w) {
-        case JitWidth::b8:
-            if (signExtend) m_emitter.emitI32Load8S(0);
-            else m_emitter.emitI32Load8U(0);
-            break;
-        case JitWidth::b16:
-            if (signExtend) m_emitter.emitI32Load16S(0);
-            else m_emitter.emitI32Load16U(0);
-            break;
-        default:            m_emitter.emitI32Load(0, 0); break; // align=0 (unaligned-safe)
-        }
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (access) access->dataBegin = m_emitter.bodyOffset();
+#endif
+        load();
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (access) access->loadEnd = m_emitter.bodyOffset();
+#endif
         m_emitter.emitLocalSet(tmp->hardwareReg());
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (access) access->dataEnd = m_emitter.bodyOffset();
+#endif
     }
     m_emitter.emitEnd();
+#ifndef BOXEDWINE_MULTI_THREADED
+    if (cached) m_emitter.emitEnd();
+    if (access) access->end = m_emitter.bodyOffset();
+#endif
 
     m_gpDirty   = savedGpDirty;
     m_xmmDirty = savedXmmDirty;
@@ -10066,6 +10128,22 @@ void JitWasmCodeGen::write(JitWidth w, RegPtr addressReg, RegPtr src,
     auto savedGpLoaded  = m_gpLoaded;
     auto savedSegLoaded = m_segLoaded;
 
+    auto store = [&]() {
+        pushRegValue(src);
+        switch (w) {
+        case JitWidth::b8:  m_emitter.emitI32Store8(0);  break;
+        case JitWidth::b16: m_emitter.emitI32Store16(0); break;
+        default:            m_emitter.emitI32Store(0, 0); break;
+        }
+    };
+#ifndef BOXEDWINE_MULTI_THREADED
+    auto* access = beginLoopMemoryAccess(w, true, addressReg);
+    const bool cached = access && access->cachePerAccess();
+    if (cached) {
+        store();
+        m_emitter.emitElse();
+    }
+#endif
     // missCondition = (entry == 0) [|| boundary]
     m_emitter.emitLocalGet(WASM_CPU_LOCAL);
     m_emitter.emitI32Load((U32)offsetof(CPU, wasmWritePageBaseArray));
@@ -10113,14 +10191,19 @@ void JitWasmCodeGen::write(JitWidth w, RegPtr addressReg, RegPtr src,
         m_emitter.emitI32Const(K_PAGE_MASK);
         m_emitter.emitOp(WASM_I32_AND);
         m_emitter.emitOp(WASM_I32_ADD);
-        pushRegValue(src);
-        switch (w) {
-        case JitWidth::b8:  m_emitter.emitI32Store8(0);  break;
-        case JitWidth::b16: m_emitter.emitI32Store16(0); break;
-        default:            m_emitter.emitI32Store(0, 0); break;
-        }
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (access) access->dataBegin = m_emitter.bodyOffset();
+#endif
+        store();
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (access) access->dataEnd = m_emitter.bodyOffset();
+#endif
     }
     m_emitter.emitEnd();
+#ifndef BOXEDWINE_MULTI_THREADED
+    if (cached) m_emitter.emitEnd();
+    if (access) access->end = m_emitter.bodyOffset();
+#endif
 
     m_gpDirty   = savedGpDirty;
     m_xmmDirty = savedXmmDirty;
@@ -13338,6 +13421,647 @@ U8* JitWasmCodeGen::createStartJITCode() {
 // ---------------------------------------------------------------------------
 // Compilation lifecycle
 // ---------------------------------------------------------------------------
+#ifndef BOXEDWINE_MULTI_THREADED
+#ifdef __TEST
+static WasmLoopMemorySites loopMemorySites;
+WasmLoopMemorySites wasmJitTestLoopMemorySites() {
+    return loopMemorySites;
+}
+#endif
+
+// Extend only the single-threaded Wasm loop contract. In byte operands
+// encodings 4..7 refer to AH..BH, never to ESP..EDI. Address operands
+// always use the full register numbers.
+bool JitWasmCodeGen::accumulateNarrowLoopRegisters(DecodedOp* op, LoopRegisterUsage& usage) const {
+    if (op->lock || op->ea16) return false;
+    switch (op->inst) {
+    case MovGdXzR8:
+        usage.gp |= (1u << op->reg) | (1u << (op->rm & 3));
+        usage.gpWritten |= 1u << op->reg;
+        return true;
+    case MovGdXzE8: case MovGdXzE16:
+        usage.gp |= 1u << op->reg;
+        usage.gpWritten |= 1u << op->reg;
+        break;
+    case MovE8R8: case MovE16R16:
+        usage.gp |= 1u << (op->inst == MovE8R8 ? op->reg & 3 : op->reg);
+        break;
+    default: return false;
+    }
+    usage.touchesMemory = true;
+    if (op->rm < 8) usage.gp |= 1u << op->rm;
+    if (op->sibIndex < 8) usage.gp |= 1u << op->sibIndex;
+    if (op->base < 6 && cpu->thread->process->hasSetSeg[op->base])
+        usage.segments |= 1u << op->base;
+    return true;
+}
+
+// Only successful backedges count. A fault can unwind the entire function,
+// so publish before slow memory calls too. Move the checkpoint on return
+// without replenishing the dispatch budget or overwriting helper charges.
+void JitWasmCodeGen::publishLoopInstructions() {
+    if (!m_directLoopOpen || !m_directLoop->batchAccounting) return;
+    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+    m_emitter.emitI32Load((U32)offsetof(CPU, blockInstructionCount));
+    m_emitter.emitLocalGet(LOOP_ACCOUNTED_BUDGET);
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitLocalTee(LOOP_ACCOUNTED_BUDGET);
+    m_emitter.emitOp(WASM_I32_SUB);
+    m_emitter.emitI32Const((S32)m_directLoop->opCount);
+    m_emitter.emitOp(WASM_I32_MUL);
+    m_emitter.emitOp(WASM_I32_ADD);
+    m_emitter.emitI32Store((U32)offsetof(CPU, blockInstructionCount));
+}
+
+void JitWasmCodeGen::findLoopCount(DirectLoop& loop, size_t last, U32 unknown, const U32* delta) {
+    // Every path reaches the final CMP and none of the supported integer
+    // operations consumes its flags on the next pass. Require exactly one
+    // varying operand. Normalize e.g. limit > i to i < limit.
+    DecodedOp* cmp = blockInstructions[last - 1].op;
+    const auto branch = blockInstructions[last].op->inst;
+    LoopCount count;
+    count.compare = cmp;
+    count.index = cmp->reg;
+    bool reversed = false;
+    switch (cmp->inst) {
+    case CmpR32I32: break;
+    case CmpR32R32:
+        if (cmp->reg >= 8 || cmp->rm >= 8) return;
+        count.limitReg = cmp->rm;
+        if (!delta[count.index]) {
+            std::swap(count.index, count.limitReg);
+            reversed = true;
+        }
+        if (delta[count.limitReg] || (unknown & (1u << count.limitReg))) return;
+        break;
+    case CmpR32E32: case CmpE32R32:
+        reversed = cmp->inst == CmpE32R32;
+        for (const auto& a : loop.memory)
+            if (a.op == cmp && a.invariantLoad()) count.limitLocal = a.local;
+        if (!count.limitLocal) return;
+        break;
+    default: return;
+    }
+    if (count.index >= 8 || (unknown & (1u << count.index))) return;
+    const U32 step = delta[count.index];
+    if (step != 1 && step != -1u) return;
+    count.down = step == -1u;
+    count.untilEqual = branch == JumpNZ;
+    if (!count.untilEqual) {
+        const bool less = branch == JumpB || branch == JumpL;
+        if (!less && branch != JumpNBE && branch != JumpNLE) return;
+        const bool increasing = reversed ? !less : less;
+        if (count.down == increasing) return;
+        count.signedOrder = branch == JumpL || branch == JumpNLE;
+    }
+    loop.count = count;
+}
+
+void JitWasmCodeGen::findLoopMemory(DirectLoop& loop) {
+    constexpr U32 maxOps = 32;
+    if (!BOXEDWINE_WASM_LOOP_MEMORY || loop.touchesFpu || loop.opCount > maxOps ||
+            !loop.forwardTargets.empty()) return;
+    const size_t first = findBlockInstruction(loop.targetEip);
+    const size_t last = findBlockInstruction(loop.sourceEip);
+    if (first >= last || last >= blockInstructions.size() || last - first > maxOps ||
+            !blockInstructions[last].op->isJumpCC()) return; // LOOP also changes ECX
+
+    // Only straight-line integer bodies. Every update must execute exactly
+    // once per backedge. Non-additive writes rule out an affine address
+    // even before the write, but can establish a bound later in the body.
+    U32 unknown = 0;
+    U32 memoryOps = 0;
+    U32 delta[9] = {}; // register 8 denotes no base/index
+    U8 byteRegs = 0, byteRegsBefore[maxOps];
+    auto increment = [](const DecodedOp* op) -> U32 {
+        switch (op->inst) {
+        case IncR32: return 1;
+        case DecR32: return -1u;
+        case AddR32I32: return op->imm;
+        case SubR32I32: return 0u - op->imm;
+        default: return 0;
+        }
+    };
+    for (size_t i = first; i < last; ++i) {
+        DecodedOp* op = blockInstructions[i].op;
+        if (op->ea16 || op->lock || op->repZero || op->repNotZero ||
+                op->isDirectJumpBranch() || op->isSSEOp() || op->base == FS || op->base == GS) return;
+        const auto& info = instructionInfo[op->inst];
+        if (info.readMemWidth || info.writeMemWidth) {
+            // Only one explicit ModRM/SIB address with a single load or
+            // store. Register tracking alone cannot prove that shape.
+            switch (op->inst) {
+            case AddR32E32: case SubR32E32: case AndR32E32: case OrR32E32: case XorR32E32:
+            case MovR32E32: case MovGdXzE8: case MovGdXzE16:
+            case CmpR32E32: case CmpE32R32: case CmpE32I32: case TestE32R32: case TestE32I32:
+            case MovE8R8: case MovE16R16: case MovE32R32: case MovE32I32:
+                ++memoryOps;
+                break;
+            default:
+                return;
+            }
+        }
+        // Start with no bounds at the header. Capture the inputs before
+        // killing the destination (movzx ecx, byte [esi+ecx] is common).
+        byteRegsBefore[i - first] = byteRegs;
+        U8 written = 0;
+        if (U32 step = increment(op)) {
+            delta[op->reg] += step;
+            written = 1u << op->reg;
+        } else {
+            LoopRegisterUsage usage;
+            if (!accumulateLoopRegisters(op, usage) && !accumulateNarrowLoopRegisters(op, usage)) return;
+            written = usage.gpWritten;
+            unknown |= written;
+        }
+        byteRegs &= ~written;
+        if (op->inst == MovGdXzE8 || op->inst == MovGdXzR8 ||
+                (op->inst == AndR32I32 && op->imm <= 255)) byteRegs |= written;
+    }
+
+    // No interior exits, calls or interpreter fallbacks. The final Jcc
+    // checks for pending bailouts before evaluating its condition.
+    loop.batchAccounting = (BOXEDWINE_WASM_LOOP_MEMORY & 16) != 0;
+
+    // Longer runs require straight-line integer code and a real backedge.
+    // Cap even a large scheduler slice at 8192 guest instructions per run.
+    const bool simple = loop.opCount <= 16 && memoryOps <= MAX_LOOP_MEMORY_SITES &&
+        canJumpInBlock(loop.sourceEip, blockInstructions[last].op);
+    const bool adaptive = (BOXEDWINE_WASM_LOOP_MEMORY & 64) && simple;
+    const bool tryCount = (BOXEDWINE_WASM_LOOP_MEMORY & 256) && simple;
+    if (!memoryOps) {
+        if (adaptive) loop.adaptiveLimit = std::min(2048u, 8192u / loop.opCount);
+        if (tryCount) findLoopCount(loop, last, unknown, delta);
+        loop.versioned = loop.count.compare != nullptr;
+        return;
+    }
+    // Standalone adaptive budgeting uses the same page proofs, but keeps
+    // the ordinary MMU accesses when caching and versioning are disabled.
+    const bool analyzeAll = (BOXEDWINE_WASM_LOOP_MEMORY & (32 | 64 | 128 | 256)) && simple;
+    // Limit both generated code size and live locals. Skip unbounded
+    // accesses without losing independent streams.
+    U32 prefix[9] = {};
+    for (size_t i = first; i < last && loop.memory.size() < MAX_LOOP_MEMORY_SITES; ++i) {
+        DecodedOp* op = blockInstructions[i].op;
+        if (U32 step = increment(op)) prefix[op->reg] += step;
+        const auto& info = instructionInfo[op->inst];
+        if (!info.readMemWidth && !info.writeMemWidth) continue;
+        if (op->rm > 8 || op->sibIndex > 8) continue;
+        U8 rm = op->rm, sib = op->sibIndex, byteIndex = 8;
+        const U32 variable = unknown & ((1u << rm) | (1u << sib));
+        if (variable) {
+            // One byte index in either position, with a fixed table base.
+            // Reject two varying terms and repeated uses of the same index.
+            if ((!analyzeAll && !(BOXEDWINE_WASM_LOOP_MEMORY & 4)) || rm == sib ||
+                    !(variable & byteRegsBefore[i - first])) continue;
+            if (variable == (1u << sib)) {
+                byteIndex = sib;
+                sib = 8;
+            } else if (variable == (1u << rm)) {
+                byteIndex = rm;
+                rm = 8;
+            } else continue;
+        }
+        auto offset = [&](const U32* updates) {
+            return updates[rm] + (updates[sib] << op->sibScale);
+        };
+        const S32 stride = (S32)offset(delta);
+        const U32 width = (info.readMemWidth + info.writeMemWidth) / 8;
+        S32 distance = 0;
+        if (byteIndex != 8) {
+            if (stride != 0) continue;
+            distance = 255 << (byteIndex == op->sibIndex ? op->sibScale : 0);
+        } else if (stride == 0) {
+            if (!analyzeAll && !(BOXEDWINE_WASM_LOOP_MEMORY & 1)) continue;
+        } else {
+            if ((!analyzeAll && !(BOXEDWINE_WASM_LOOP_MEMORY & 2)) ||
+                    (stride != (S32)width && stride != -(S32)width)) continue;
+            distance = stride * (S32)(WASM_DIRECT_LOOP_ITERATIONS - 1);
+        }
+        U32 local = READ_GROUP_LOCAL - 1 - (U32)loop.memory.size();
+        loop.memory.push_back({op, local, offset(prefix), distance, byteIndex, width, info.writeMemWidth != 0});
+    }
+    // A single unguarded helper could remap any of the other operands.
+    const bool guarded = analyzeAll && loop.memory.size() == memoryOps;
+    if (tryCount && guarded) findLoopCount(loop, last, unknown, delta);
+    loop.hoist = guarded && (BOXEDWINE_WASM_LOOP_MEMORY & 128) &&
+        std::any_of(loop.memory.begin(), loop.memory.end(),
+            [](const LoopMemoryAccess& a) { return a.invariantLoad(); });
+    loop.versioned = guarded && ((BOXEDWINE_WASM_LOOP_MEMORY & 32) || loop.hoist || loop.count.compare);
+    if (adaptive && guarded) {
+        loop.adaptiveLimit = std::min(loop.directRam() ? 1024u : 256u, 8192u / loop.opCount);
+    }
+    if (analyzeAll && !loop.versioned && !loop.adaptiveLimit) {
+        loop.memory.erase(std::remove_if(loop.memory.begin(), loop.memory.end(),
+            [](const LoopMemoryAccess& a) { return !a.cachePerAccess(); }), loop.memory.end());
+    }
+}
+
+// Consume an unsigned upper bound on the Wasm stack.
+void JitWasmCodeGen::clampLoopBudget() {
+    U32 limit = allocScratch();
+    m_emitter.emitLocalTee(limit);
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitLocalGet(limit);
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitOp(WASM_I32_LT_U);
+    m_emitter.emitOp(WASM_SELECT);
+    m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    freeScratch(limit);
+}
+
+void JitWasmCodeGen::limitLoopToSlice() {
+    // The first iteration is already charged. Round up to the next
+    // complete iteration so the dispatcher's >= check sees the deadline.
+    // If already at the threshold, execute only the charged iteration.
+    if (wasmJitPersistenceActive()) {
+        // Offline direct calls can arrive without an array or before its
+        // zero-filled slots have been resolved. Both mean an exhausted slice.
+        U32 scheduler = allocScratch();
+        m_emitter.emitLocalGet(WASM_RELOC_LOCAL);
+        m_emitter.emitIf(WasmType::I32);
+        m_emitter.emitLocalGet(WASM_RELOC_LOCAL);
+        m_emitter.emitI32Load(addRelocSlot((U32)(uintptr_t)&contextTimeRemaining));
+        m_emitter.emitLocalTee(scheduler);
+        m_emitter.emitIf(WasmType::I32);
+        m_emitter.emitLocalGet(scheduler);
+        m_emitter.emitI32Load(0);
+        m_emitter.emitElse();
+        m_emitter.emitI32Const(0);
+        m_emitter.emitEnd();
+        m_emitter.emitElse();
+        m_emitter.emitI32Const(0);
+        m_emitter.emitEnd();
+        freeScratch(scheduler);
+    } else {
+        m_emitter.emitI32Const((U32)(uintptr_t)&contextTimeRemaining);
+        m_emitter.emitI32Load(0);
+        // Plain ST calls carry this chain's unpublished block charges.
+        // Subtract once per budget calculation, never per iteration.
+        m_emitter.emitLocalGet(WASM_DEFERRED_COUNT_LOCAL);
+        m_emitter.emitOp(WASM_I32_SUB);
+    }
+    m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+    m_emitter.emitI32Load((U32)offsetof(CPU, blockInstructionCount));
+    m_emitter.emitOp(WASM_I32_SUB);
+    U32 left = allocScratch();
+    m_emitter.emitLocalTee(left);
+    m_emitter.emitI32Const(0);
+    m_emitter.emitLocalGet(left);
+    m_emitter.emitI32Const(0);
+    m_emitter.emitOp(WASM_I32_GT_S);
+    m_emitter.emitOp(WASM_SELECT);
+    freeScratch(left);
+    m_emitter.emitI32Const(m_directLoop->opCount - 1);
+    m_emitter.emitOp(WASM_I32_ADD);
+    m_emitter.emitI32Const(m_directLoop->opCount);
+    m_emitter.emitOp(WASM_I32_DIV_U);
+    m_emitter.emitI32Const(1);
+    m_emitter.emitOp(WASM_I32_ADD);
+    clampLoopBudget();
+}
+
+void JitWasmCodeGen::prepareLoopMemory() {
+    for (auto& access : m_directLoop->memory) {
+        m_needsWasmMemoryPageArrays = true;
+        // Probe only the page table. Never touch guest data speculatively.
+        // All address arithmetic wraps at 32 bits, just like the guest.
+        // Probe the table at index zero. The incoming index register is
+        // unconstrained until its defining instruction actually runs.
+        DecodedOp base = *access.op;
+        if (access.byteIndex != 8) {
+            if (access.byteIndex == base.sibIndex) base.sibIndex = 8;
+            else base.rm = 8;
+        }
+        auto addr = calculateEaa(&base);
+        if (access.firstOffset) addValue(JitWidth::b32, addr, access.firstOffset);
+        const S32 distance = access.distance;
+        m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+        m_emitter.emitI32Load(access.store ? (U32)offsetof(CPU, wasmWritePageBaseArray)
+                                          : (U32)offsetof(CPU, wasmReadPageBaseArray));
+        pushRegValue(addr);
+        m_emitter.emitI32Const(K_PAGE_SHIFT);
+        m_emitter.emitOp(WASM_I32_SHR_U);
+        m_emitter.emitI32Const(2);
+        m_emitter.emitOp(WASM_I32_SHL);
+        m_emitter.emitOp(WASM_I32_ADD);
+        m_emitter.emitI32Load(0);
+        m_emitter.emitLocalTee(access.local);
+        m_emitter.emitOp(WASM_I32_EQZ);
+        pushRegValue(addr);
+        m_emitter.emitI32Const(K_PAGE_MASK);
+        m_emitter.emitOp(WASM_I32_AND);
+        // A negative distance underflows the unsigned comparison if the
+        // earliest byte is on the previous page.
+        if (distance < 0) {
+            m_emitter.emitI32Const(distance);
+            m_emitter.emitOp(WASM_I32_ADD);
+        }
+        m_emitter.emitI32Const(K_PAGE_SIZE - access.width - std::abs(distance));
+        m_emitter.emitOp(WASM_I32_GT_U);
+        m_emitter.emitOp(WASM_I32_OR);
+        m_emitter.emitIf();
+        m_emitter.emitI32Const(0);
+        m_emitter.emitLocalSet(access.local);
+        m_emitter.emitElse();
+        m_emitter.emitLocalGet(access.local);
+        pushRegValue(addr);
+        if (access.distance) {
+            // Cache a bias for a changing address. A zero bias simply takes
+            // the normal path, as does a page without direct RAM access.
+            m_emitter.emitI32Const(~K_PAGE_MASK);
+            m_emitter.emitOp(WASM_I32_AND);
+            m_emitter.emitOp(WASM_I32_SUB);
+        } else {
+            m_emitter.emitI32Const(K_PAGE_MASK);
+            m_emitter.emitOp(WASM_I32_AND);
+            m_emitter.emitOp(WASM_I32_ADD);
+        }
+        m_emitter.emitLocalSet(access.local);
+        m_emitter.emitEnd();
+        if ((m_directLoop->hoist || m_directLoop->count.limitLocal) && access.store && distance) {
+            // A moving site's local is a translation bias. Save the first
+            // host address (index zero for a table) until the budget is known.
+            access.storeStart = allocScratch();
+            m_emitter.emitLocalGet(access.local);
+            pushRegValue(addr);
+            m_emitter.emitOp(WASM_I32_ADD);
+            m_emitter.emitLocalSet(access.storeStart);
+        }
+        if (m_directLoop->adaptiveLimit && distance && access.byteIndex == 8) {
+            // Successful probes cover at least the original 64 passes.
+            // Count complete elements through the end of this page, or
+            // back to offset zero. A failed probe selects the 64-pass
+            // fallback below, including for a straddling first element.
+            if (distance > 0) m_emitter.emitI32Const(K_PAGE_SIZE);
+            pushRegValue(addr);
+            m_emitter.emitI32Const(K_PAGE_MASK);
+            m_emitter.emitOp(WASM_I32_AND);
+            if (distance > 0) m_emitter.emitOp(WASM_I32_SUB);
+            if (access.width > 1) {
+                m_emitter.emitI32Const(access.width);
+                m_emitter.emitOp(WASM_I32_DIV_U);
+            }
+            if (distance < 0) {
+                m_emitter.emitI32Const(1);
+                m_emitter.emitOp(WASM_I32_ADD);
+            }
+            clampLoopBudget();
+        }
+        freeScratch(addr->hardwareReg());
+    }
+}
+
+void JitWasmCodeGen::checkLoopStoreOverlap() {
+    // The stack holds the combined page miss flag. Compare translated
+    // addresses: two different guest mappings can alias the same RAM.
+    // A read of R bytes overlaps a forward store range of S bytes iff
+    // unsigned(read - start + R - 1) < S + R - 1. For descending stores
+    // measure from the last byte of the first store back to the read.
+    for (const auto& store : m_directLoop->memory) {
+        if (!store.store) continue;
+        const U32 start = store.distance ? store.storeStart : store.local;
+        for (const auto& read : m_directLoop->memory) {
+            if (!read.invariantLoad() || (!m_directLoop->hoist && read.op != m_directLoop->count.compare)) continue;
+            const bool down = store.distance < 0;
+            m_emitter.emitLocalGet(down ? start : read.local);
+            m_emitter.emitLocalGet(down ? read.local : start);
+            m_emitter.emitOp(WASM_I32_SUB);
+            const U32 adjustment = (down ? store.width : read.width) - 1;
+            if (adjustment) {
+                m_emitter.emitI32Const(adjustment);
+                m_emitter.emitOp(WASM_I32_ADD);
+            }
+            if (store.distance && store.byteIndex == 8) {
+                m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+                if (store.width > 1) {
+                    m_emitter.emitI32Const(store.width);
+                    m_emitter.emitOp(WASM_I32_MUL);
+                }
+                if (read.width > 1) {
+                    m_emitter.emitI32Const(read.width - 1);
+                    m_emitter.emitOp(WASM_I32_ADD);
+                }
+            } else {
+                // Constant store, or the full range of a bounded index.
+                m_emitter.emitI32Const(store.distance + store.width + read.width - 1);
+            }
+            m_emitter.emitOp(WASM_I32_LT_U);
+            m_emitter.emitOp(WASM_I32_OR);
+        }
+        if (store.distance) freeScratch(store.storeStart);
+    }
+}
+
+JitWasmCodeGen::LoopMemoryAccess* JitWasmCodeGen::beginLoopMemoryAccess(JitWidth width, bool store, const RegPtr& addr) {
+    if (m_directLoopOpen) {
+        for (auto& access : m_directLoop->memory) {
+            if (access.op != currentOp || access.store != store ||
+                    access.width != wasmJitWidthBytes(width)) continue;
+            access.begin = m_emitter.bodyOffset();
+            access.addressLocal = addr->hardwareReg();
+            if (!access.cachePerAccess()) return &access;
+#ifdef __TEST
+            if (access.byteIndex != 8) ++loopMemorySites.indexed;
+            else if (access.distance) ++loopMemorySites.sequential;
+            else ++loopMemorySites.invariant;
+#endif
+            m_emitter.emitLocalGet(access.local);
+            m_emitter.setNextBranchHint(WasmBranchHint::Likely);
+            m_emitter.emitIf();
+            m_emitter.emitLocalGet(access.local);
+            if (access.distance) {
+                pushRegValue(addr);
+                m_emitter.emitOp(WASM_I32_ADD);
+            }
+            return &access;
+        }
+    }
+    return nullptr;
+}
+
+void JitWasmCodeGen::emitLoopCount() {
+    const auto& c = m_directLoop->count;
+    // Use the first *post-update* comparison. This is a do-while loop:
+    // the first pass is unconditional and its index can wrap at either
+    // signed or unsigned extrema. Cap the number of additional passes
+    // before adding one, even if the distance is UINT32_MAX.
+    auto input = [&](U8 reg) {
+        if (m_directLoop->keepsRegisters) {
+            m_emitter.emitLocalGet(wasmLocalForGPReg(reg));
+        } else {
+            m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+            m_emitter.emitI32Load(cpuRegOffset32(reg));
+        }
+    };
+    U32 first = allocScratch(), bound = allocScratch();
+    input(c.index);
+    m_emitter.emitI32Const(c.down ? -1 : 1);
+    m_emitter.emitOp(WASM_I32_ADD);
+    m_emitter.emitLocalSet(first);
+    if (c.limitLocal) {
+        m_emitter.emitLocalGet(c.limitLocal);
+        if (!m_directLoop->hoist) m_emitter.emitI32Load(0, 0);
+    } else if (c.limitReg < 8) {
+        input(c.limitReg);
+    } else {
+        m_emitter.emitI32Const(c.compare->imm);
+    }
+    m_emitter.emitLocalSet(bound);
+    const U32 lo = c.down ? bound : first, hi = c.down ? first : bound;
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitI32Const(1);
+    m_emitter.emitOp(WASM_I32_SUB);
+    m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitLocalGet(hi);
+    m_emitter.emitLocalGet(lo);
+    m_emitter.emitOp(WASM_I32_SUB);
+    if (!c.untilEqual) {
+        m_emitter.emitI32Const(0);
+        m_emitter.emitLocalGet(lo);
+        m_emitter.emitLocalGet(hi);
+        m_emitter.emitOp(c.signedOrder ? WASM_I32_LT_S : WASM_I32_LT_U);
+        m_emitter.emitOp(WASM_SELECT);
+    }
+    freeScratch(first);
+    freeScratch(bound);
+    clampLoopBudget();
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitI32Const(1);
+    m_emitter.emitOp(WASM_I32_ADD);
+    if (m_directLoop->batchAccounting) m_emitter.emitLocalTee(LOOP_ACCOUNTED_BUDGET);
+    m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+}
+
+void JitWasmCodeGen::emitCountedBackedge() {
+    // Inside the replayed loop, immediately before the original CMP.
+    // Only the final pass needs guest flags, the Jcc and a possible exit.
+    m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    m_emitter.emitI32Const(1);
+    m_emitter.emitOp(WASM_I32_SUB);
+    m_emitter.emitLocalTee(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+    const auto& loop = *m_directLoop;
+    if (loop.batchAccounting && loop.keepsRegisters) {
+        m_emitter.emitBrIf(0);
+    } else {
+        m_emitter.emitIf();
+        // Preserve the ordinary reload and instruction accounting contracts
+        // when narrow register carrying or batch accounting is disabled.
+        if (!loop.keepsRegisters) {
+            for (U8 reg = 0; reg < 8; ++reg) {
+                if (!(loop.count.dirty & (1u << reg))) continue;
+                m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+                m_emitter.emitLocalGet(wasmLocalForGPReg(reg));
+                m_emitter.emitI32Store(cpuRegOffset32(reg));
+            }
+        }
+        if (!loop.batchAccounting) {
+            m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+            m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+            m_emitter.emitI32Load((U32)offsetof(CPU, blockInstructionCount));
+            m_emitter.emitI32Const(loop.opCount);
+            m_emitter.emitOp(WASM_I32_ADD);
+            m_emitter.emitI32Store((U32)offsetof(CPU, blockInstructionCount));
+        }
+        m_emitter.emitBr(1);
+        m_emitter.emitEnd();
+    }
+    // Keep one charged pass remaining for the normal fall-through or
+    // exhausted-budget exit. A taken final Jcc must never loop here again.
+    m_emitter.emitI32Const(1);
+    m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+}
+
+void JitWasmCodeGen::emitLoopMemoryVersion() {
+    // The fallback loop has just closed. Both arms have identical local
+    // mappings, control depth, flag lowering, exits and instruction charges.
+    // Replay the common instructions without running the JIT's bookkeeping
+    // a second time. Only complete memory operations may be substituted.
+    const U32 bodyEnd = m_emitter.bodyOffset();
+    U32 cursor = m_directLoop->bodyStart;
+    for (const auto& a : m_directLoop->memory) {
+        if (a.begin < cursor || a.dataBegin <= a.begin || a.dataEnd <= a.dataBegin ||
+                a.end <= a.dataEnd || a.end > bodyEnd ||
+                (m_directLoop->hoist && a.invariantLoad() &&
+                 (a.loadEnd <= a.dataBegin || a.loadEnd >= a.dataEnd))) {
+            // Unexpected lowering (e.g. a custom memory op): retain the
+            // original loop in both arms rather than mixing checked and
+            // unchecked accesses across a possible helper.
+            m_emitter.emitElse();
+            m_emitter.repeatBodyRange(m_directLoop->bodyStart, bodyEnd);
+            m_emitter.emitEnd();
+            return;
+        }
+        cursor = a.end;
+    }
+    m_emitter.emitElse();
+    const U32 cmp = m_directLoop->count.compareOffset;
+    const bool counted = cmp > m_directLoop->bodyStart && cmp < bodyEnd;
+#ifdef __TEST
+    if (m_directLoop->directRam()) ++loopMemorySites.versioned;
+    if (!wasmJitPersistenceActive()) {
+        auto countEntry = [&](U32* counter) {
+            m_emitter.emitI32Const((U32)(uintptr_t)counter);
+            m_emitter.emitI32Const((U32)(uintptr_t)counter);
+            m_emitter.emitI32Load(0);
+            m_emitter.emitI32Const(1);
+            m_emitter.emitOp(WASM_I32_ADD);
+            m_emitter.emitI32Store(0);
+        };
+        if (m_directLoop->directRam()) countEntry(&loopMemorySites.ramEntries);
+        if (m_directLoop->hoist) countEntry(&loopMemorySites.hoistEntries);
+        if (counted) countEntry(&loopMemorySites.countedEntries);
+    }
+#endif
+    if (m_directLoop->hoist) {
+        // Only the guarded arm can reuse the pointer local for the value.
+        // Replay the original load, preserving width and sign extension.
+        for (const auto& a : m_directLoop->memory) {
+            if (!a.invariantLoad()) continue;
+            m_emitter.emitLocalGet(a.local);
+            m_emitter.repeatBodyRange(a.dataBegin, a.loadEnd);
+            m_emitter.emitLocalSet(a.local);
+        }
+    }
+    auto replay = [&](U32 start, U32 end) {
+        for (const auto& a : m_directLoop->memory) {
+            if (a.begin < start || a.begin >= end) continue;
+            const bool hoisted = m_directLoop->hoist && a.invariantLoad();
+            if (!hoisted && !m_directLoop->directRam()) continue;
+            m_emitter.repeatBodyRange(start, a.begin);
+            m_emitter.emitLocalGet(a.local);
+            if (a.distance) {
+                m_emitter.emitLocalGet(a.addressLocal);
+                m_emitter.emitOp(WASM_I32_ADD);
+            }
+            m_emitter.repeatBodyRange(hoisted ? a.loadEnd : a.dataBegin, a.dataEnd);
+            start = a.end;
+        }
+        m_emitter.repeatBodyRange(start, end);
+    };
+    if (counted) {
+        emitLoopCount();
+#ifdef __TEST
+        if (!wasmJitPersistenceActive()) {
+            m_emitter.emitI32Const((U32)(uintptr_t)&loopMemorySites.countedPasses);
+            m_emitter.emitI32Const((U32)(uintptr_t)&loopMemorySites.countedPasses);
+            m_emitter.emitI32Load(0);
+            m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+            m_emitter.emitOp(WASM_I32_ADD);
+            m_emitter.emitI32Store(0);
+        }
+#endif
+        replay(m_directLoop->bodyStart, cmp);
+        emitCountedBackedge();
+        replay(cmp, bodyEnd);
+    } else {
+        replay(m_directLoop->bodyStart, bodyEnd);
+    }
+    m_emitter.emitEnd();
+}
+#endif
+
 void JitWasmCodeGen::findDirectLoopCandidates() {
     m_directLoops.clear();
     m_directLoop = nullptr;
@@ -13368,7 +14092,12 @@ void JitWasmCodeGen::findDirectLoopCandidates() {
             if (entry.eip > loop.sourceEip) break;
             DecodedOp* cur = entry.op;
             loop.opCount++;
-            loop.keepsRegisters &= accumulateLoopRegisters(cur, loop.registers);
+            bool supported = accumulateLoopRegisters(cur, loop.registers);
+#ifndef BOXEDWINE_MULTI_THREADED
+            if (!supported && (BOXEDWINE_WASM_LOOP_MEMORY & 8))
+                supported = accumulateNarrowLoopRegisters(cur, loop.registers);
+#endif
+            loop.keepsRegisters &= supported;
             loop.touchesFpu |= cur->isFpuOp() || cur->isMmxOp();
             cacheable &= canKeepFpuCache(cur);
             if (canCacheFpuOp(cur)) stackChange += cachedFpuStackChange(cur);
@@ -13411,6 +14140,9 @@ void JitWasmCodeGen::findDirectLoopCandidates() {
             loop.forwardTargets.erase(std::unique(loop.forwardTargets.begin(), loop.forwardTargets.end(),
                 [](const auto& a, const auto& b) { return a.eip == b.eip; }), loop.forwardTargets.end());
         }
+#ifndef BOXEDWINE_MULTI_THREADED
+        findLoopMemory(loop);
+#endif
         m_directLoops.push_back(std::move(loop));
     }
     std::reverse(m_directLoops.begin(), m_directLoops.end());
@@ -13507,6 +14239,25 @@ bool JitWasmCodeGen::emitDirectLoopBackedge(U32 address) {
     // carry locals around the backedge and publish them only when exiting.
     // Keep EIP current for helpers, signals and the dispatcher.
     if (!keepsLoopRegisters()) syncDirtyRegsToHost();
+#ifndef BOXEDWINE_MULTI_THREADED
+    if (m_directLoop->batchAccounting) {
+#ifdef __TEST
+        ++loopMemorySites.batched;
+#endif
+        // Both fused and ordinary Jcc paths have already checked for a
+        // bailout. Their dispatcher exits write EIP, as do faulting helpers.
+        m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+        m_emitter.emitI32Const(1);
+        m_emitter.emitOp(WASM_I32_SUB);
+        m_emitter.emitLocalTee(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+        m_emitter.emitBrIf(m_emitter.currentCtrlDepth() - m_directLoopToken);
+        // The exhausted edge didn't start a new iteration.
+        m_emitter.emitI32Const(1);
+        m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+        publishLoopInstructions();
+        return true;
+    }
+#endif
     writeEip(address - cpu->seg[CS].address);
 
     m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
@@ -13546,13 +14297,14 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
     // emitBailoutCheck — it needs the post-write next-op EIP.
     if (this->blockOpCount == 0) {
         m_wasmBlockStartOp = op;
-        m_preCompileBlockHash = 2166136261u;
 #ifdef BOXEDWINE_MULTI_THREADED
         // Separate fenced and unfenced modules, including grouped caches.
         // A safe-memory launch must never replay blocks recorded without it.
         // Also invalidate older MT ordering policies; leave ST identities alone.
-        m_preCompileBlockHash = wasmJitHashMix(m_preCompileBlockHash, 0x4d544f32u);
+        m_preCompileBlockHash = wasmJitHashMix(2166136261u, 0x4d544f32u);
         m_preCompileBlockHash = wasmJitHashMix(m_preCompileBlockHash, wasmJitNeedsMemoryFence ? 1u : 0u);
+#else
+        m_preCompileBlockHash = wasmJitStBlockHashSeed();
 #endif
         m_manifestNext1Target = 0;
         m_manifestNext2Target = 0;
@@ -13602,6 +14354,16 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
         m_forwardedResultEndEip = 0;
     }
     m_scratchInUse.fill(false);
+#ifndef BOXEDWINE_MULTI_THREADED
+    // The preheader, body and counted-loop replay all allocate scratch.
+    // Keep the loop's fixed locals live across per-instruction resets.
+    auto setLoopLocalsInUse = [&](bool inUse) {
+        if (m_directLoop->batchAccounting) m_scratchInUse[LOOP_ACCOUNTED_BUDGET - WASM_TMP_LOCAL_BASE] = inUse;
+        for (const auto& access : m_directLoop->memory)
+            m_scratchInUse[access.local - WASM_TMP_LOCAL_BASE] = inUse;
+    };
+    if (m_directLoopOpen) setLoopLocalsInUse(true);
+#endif
     if (skippedOp || !m_readGroupActive || currentEip > m_readGroup.lastEip) {
         m_readGroupActive = !skippedOp && findReadGroup(currentEip, m_readGroup);
         m_readGroupReady = false;
@@ -13614,6 +14376,10 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
         // Forward labels end no later than the backedge. Closing this loop
         // here lets the next disjoint loop reuse the budget local safely.
         m_emitter.emitEnd();
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (m_directLoop->versioned) emitLoopMemoryVersion();
+        setLoopLocalsInUse(false);
+#endif
         const bool keptRegisters = keepsLoopRegisters();
         m_directLoopOpen = false;
         if (keptRegisters) branchBoundary();
@@ -13707,8 +14473,71 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
                 if (m_directLoop->registers.segments & (1u << seg)) getReadOnlySegAddress(seg);
             }
         }
-        m_emitter.emitI32Const((S32)WASM_DIRECT_LOOP_ITERATIONS);
+#ifndef BOXEDWINE_MULTI_THREADED
+        setLoopLocalsInUse(true);
+        if (m_directLoop->adaptiveLimit) {
+            m_emitter.emitI32Const(m_directLoop->adaptiveLimit);
+            m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+        }
+        prepareLoopMemory();
+#ifdef __TEST
+        if (m_directLoop->keepsRegisters) ++loopMemorySites.carried;
+#endif
+        if (m_directLoop->versioned || (m_directLoop->adaptiveLimit && !m_directLoop->memory.empty())) {
+            // Retain the guard result under the budget initialization for
+            // the version branch. A failed probe restores the old ceiling.
+            // The counted arm skips intermediate branch bailout checks.
+            // Require a clean entry as well as a helper-free body.
+            bool first = !m_directLoop->count.compare;
+            if (!first) {
+                m_emitter.emitLocalGet(WASM_CPU_LOCAL);
+                m_emitter.emitI32Load((U32)offsetof(CPU, wasmJitBailout));
+            }
+            for (const auto& a : m_directLoop->memory) {
+                m_emitter.emitLocalGet(a.local);
+                m_emitter.emitOp(WASM_I32_EQZ);
+                if (!first) m_emitter.emitOp(WASM_I32_OR);
+                first = false;
+            }
+            if (m_directLoop->adaptiveLimit) {
+                U32 failed = allocScratch();
+                m_emitter.emitLocalSet(failed);
+                m_emitter.emitI32Const(WASM_DIRECT_LOOP_ITERATIONS);
+                m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+                m_emitter.emitLocalGet(failed);
+                m_emitter.emitOp(WASM_SELECT);
+                m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+                if (m_directLoop->versioned) m_emitter.emitLocalGet(failed);
+                freeScratch(failed);
+            }
+        }
+        if (m_directLoop->adaptiveLimit) {
+            limitLoopToSlice();
+#ifdef __TEST
+            if (!wasmJitPersistenceActive()) {
+                m_emitter.emitI32Const((U32)(uintptr_t)&loopMemorySites.lastBudget);
+                m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+                m_emitter.emitI32Store(0);
+            }
+#endif
+        } else {
+            m_emitter.emitI32Const(WASM_DIRECT_LOOP_ITERATIONS);
+            m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+        }
+        if (m_directLoop->batchAccounting) {
+            m_emitter.emitLocalGet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+            m_emitter.emitLocalSet(LOOP_ACCOUNTED_BUDGET);
+        }
+        if (m_directLoop->versioned) {
+            if (m_directLoop->hoist || m_directLoop->count.limitLocal) checkLoopStoreOverlap();
+            m_emitter.setNextBranchHint(WasmBranchHint::Unlikely);
+            m_emitter.emitIf();
+            m_directLoop->bodyStart = m_emitter.bodyOffset();
+        }
+#else
+        m_emitter.emitI32Const(WASM_DIRECT_LOOP_ITERATIONS);
         m_emitter.emitLocalSet(WASM_DIRECT_LOOP_BUDGET_LOCAL);
+#endif
         m_emitter.emitLoop();
         m_directLoopToken = m_emitter.currentCtrlDepth();
         m_directLoopOpen = true;
@@ -13735,6 +14564,19 @@ void JitWasmCodeGen::preCompile(DecodedOp* op, bool skippedOp) {
         m_forwardedResultConsumer = nullptr;
         m_forwardedResultEndEip = 0;
     }
+#ifndef BOXEDWINE_MULTI_THREADED
+    if (m_directLoopOpen) {
+        if (m_directLoop->versioned) m_readGroupActive = false;
+        if (!skippedOp && op == m_directLoop->count.compare &&
+                m_emitter.currentCtrlDepth() == m_directLoopToken) {
+            auto& count = m_directLoop->count;
+            count.compareOffset = m_emitter.bodyOffset();
+            for (U8 reg = 0; reg < 8; ++reg) {
+                if (m_gpDirty[reg]) count.dirty |= 1u << reg;
+            }
+        }
+    }
+#endif
     JitCodeGen::preCompile(op, skippedOp);
 #ifdef BOXEDWINE_MULTI_THREADED
     // Order ordinary guest memory instructions as well as locked operations.
@@ -13899,6 +14741,10 @@ void JitWasmCodeGen::compile(DecodedOp* op) {
 }
 
 void JitWasmCodeGen::postCompile(DecodedOp* op) {
+#ifndef BOXEDWINE_MULTI_THREADED
+    // Fall-through of the last Jcc, including a fused compare and branch.
+    if (m_directLoopOpen && currentEip == m_directLoop->sourceEip) publishLoopInstructions();
+#endif
     // Critical: base class advances currentEip by op->len. Without delegating,
     // every branch op compiled later in the block computes its target from a
     // stale block-start currentEip, not the op's own position. That made
@@ -13991,6 +14837,9 @@ void JitWasmCodeGen::commitJIT(DecodedOp* op) {
     // Finalize the WASM function body and the module binary.
     if (m_directLoopOpen) {
         m_emitter.emitEnd();
+#ifndef BOXEDWINE_MULTI_THREADED
+        if (m_directLoop->versioned) emitLoopMemoryVersion();
+#endif
         m_directLoopOpen = false;
     }
     for (auto target = m_forwardTargets.rbegin(); target != m_forwardTargets.rend(); ++target) {
@@ -15210,7 +16059,7 @@ void wasmJitTestRetireMtSlot(int tableIndex) {
 //
 // Export is handled in JavaScript by saveJitModules(). This import hook reads
 // a zip staged at WASM_JIT_IMPORT_PATH on the virtual FS and stores each
-// v6-xxxxxxxx-hhhhhhhh.wasm entry into the JS cache via
+// v7-xxxxxxxx-hhhhhhhh.wasm entry into the JS cache via
 // wasm_jit_js_store_entry(). It doubles as the exported sentinel
 // (Module._wasm_jit_import_from_file) that boxedwine-shell.js uses to detect
 // a persistence-capable single-threaded build.
@@ -15229,7 +16078,7 @@ extern "C" void wasm_jit_import_from_file() {
         if (unzGetCurrentFileInfo(uf, &fi, filename, sizeof(filename),
                                    nullptr, 0, nullptr, 0) == UNZ_OK
             && fi.uncompressed_size > 0) {
-            if (strncmp(filename, "v6-", 3) != 0) {
+            if (strncmp(filename, "v7-", 3) != 0) {
                 ret = unzGoToNextFile(uf);
                 continue;
             }

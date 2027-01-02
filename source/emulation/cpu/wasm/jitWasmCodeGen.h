@@ -153,6 +153,19 @@
  *   BOXEDWINE_WASM_JIT          The backend itself (jit / multiThreadedJit /
  *                               testJit targets in project/emscripten).
  *
+ *   BOXEDWINE_WASM_LOOP_MEMORY  ST only. Bit 0 caches invariant addresses,
+ *                               bit 1 caches sequential page translations,
+ *                               bit 2 caches byte-indexed table translations,
+ *                               bit 3 carries narrow moves in loop locals,
+ *                               bit 4 batches straight-line loop accounting,
+ *                               bit 5 versions loops with fully guarded RAM,
+ *                               bit 6 sizes loop budgets using the scheduler
+ *                               and the available RAM ranges,
+ *                               bit 7 hoists non-aliasing invariant loads,
+ *                               bit 8 converts unit-stride CMP/Jcc loops
+ *                               to bounded counted loops.
+ *                               Set to 0 to disable all nine optimizations.
+ *
  *   BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
  *                               Latches record/replay persistence on from
  *                               startup so the CPU test suite exercises the
@@ -183,16 +196,21 @@
 #include "wasmEmitter.h"
 #include <array>
 
+#if !defined(BOXEDWINE_MULTI_THREADED) && !defined(BOXEDWINE_WASM_LOOP_MEMORY)
+#define BOXEDWINE_WASM_LOOP_MEMORY 511
+#endif
+
 // Number of WASM locals used as GP register slots (eax-edi = 8).
 static constexpr U32 WASM_GP_LOCAL_COUNT  = 8;
 // Index of the cpu_ptr parameter local (first function parameter).
 static constexpr U32 WASM_CPU_LOCAL       = 0;
-// Index of the relocBase parameter local (second function parameter): the
-// block's relocation slot array, or 0 when the caller has none. Per
-// activation by construction — unlike a module global, nested guest
-// execution (signal delivery from a helper, scheduler switches inside a
-// blocking syscall) can never clobber another activation's value.
+// The second argument is private to each activation, including nested
+// guest calls. Persistent blocks and MT use the relocation array or zero.
+// Plain ST blocks have no relocations and receive the unpaid chain count.
 static constexpr U32 WASM_RELOC_LOCAL     = 1;
+#ifndef BOXEDWINE_MULTI_THREADED
+static constexpr U32 WASM_DEFERRED_COUNT_LOCAL = 1;
+#endif
 // First GP register local (eax).
 static constexpr U32 WASM_GP_LOCAL_BASE   = 2;
 // Segment address locals (cs, ds, ss, es).
@@ -977,6 +995,35 @@ public:
         U32 eip;
         U32 token;
     };
+#ifndef BOXEDWINE_MULTI_THREADED
+    struct LoopMemoryAccess {
+        DecodedOp* op;
+        U32 local;
+        U32 firstOffset; // updates to the address registers before this access
+        S32 distance;    // from first to last possible byte address (before width)
+        U8 byteIndex;    // register in [0,255] at this access, or 8 for none
+        U32 width;
+        bool store;
+        bool invariantLoad() const { return !store && !distance; }
+        bool cachePerAccess() const {
+            return BOXEDWINE_WASM_LOOP_MEMORY & (byteIndex != 8 ? 4 : distance ? 2 : 1);
+        }
+        // Offsets in the fallback body. Retain the load/store itself but
+        // replace its address translation and helper paths in the RAM loop.
+        U32 begin = 0, dataBegin = 0, dataEnd = 0, end = 0;
+        U32 addressLocal = 0;
+        U32 loadEnd = 0;   // after the load, before its local.set
+        U32 storeStart = 0; // first translated address for the alias check
+    };
+    struct LoopCount {
+        DecodedOp* compare = nullptr;
+        U8 index = 8, limitReg = 8;
+        U32 limitLocal = 0; // invariant memory operand, or zero
+        bool down = false, signedOrder = false, untilEqual = false;
+        U32 compareOffset = 0;
+        U8 dirty = 0; // GP locals to publish on a non-carrying backedge
+    };
+#endif
     struct DirectLoop {
         U32 targetEip = 0;
         U32 sourceEip = 0;
@@ -990,6 +1037,16 @@ public:
         bool keepsCarry = false;
         LoopRegisterUsage registers;
         std::vector<ForwardTarget> forwardTargets;
+#ifndef BOXEDWINE_MULTI_THREADED
+        std::vector<LoopMemoryAccess> memory;
+        bool batchAccounting = false;
+        bool versioned = false;
+        bool hoist = false;
+        LoopCount count;
+        bool directRam() const { return versioned && !memory.empty() && (BOXEDWINE_WASM_LOOP_MEMORY & 32); }
+        U32 adaptiveLimit = 0;
+        U32 bodyStart = 0;
+#endif
     };
     // Labels surrounding the function's selected loops, for forward edges
     // that stay outside them or leave/skip a loop.
@@ -1033,6 +1090,22 @@ protected:
     bool m_readGroupReady = false;
     // Reserve one existing scratch local only while a group is being emitted.
     static constexpr U32 READ_GROUP_LOCAL = WASM_TMP_LOCAL_BASE + WASM_TMP_LOCAL_COUNT - 1;
+#ifndef BOXEDWINE_MULTI_THREADED
+    static constexpr U32 MAX_LOOP_MEMORY_SITES = 4;
+    static constexpr U32 LOOP_ACCOUNTED_BUDGET = READ_GROUP_LOCAL - MAX_LOOP_MEMORY_SITES - 1;
+    bool accumulateNarrowLoopRegisters(DecodedOp* op, LoopRegisterUsage& usage) const;
+    void publishLoopInstructions();
+    void findLoopMemory(DirectLoop& loop);
+    void findLoopCount(DirectLoop& loop, size_t last, U32 unknown, const U32* delta);
+    void emitLoopCount();
+    void emitCountedBackedge();
+    void clampLoopBudget();
+    void limitLoopToSlice();
+    void prepareLoopMemory();
+    void checkLoopStoreOverlap();
+    LoopMemoryAccess* beginLoopMemoryAccess(JitWidth width, bool store, const RegPtr& addr);
+    void emitLoopMemoryVersion();
+#endif
     void accessMemoryCustom(U32 widthBytes, RegPtr addressReg, bool store,
         const std::function<void(MemPtr)>& customOp, const std::function<void()>& failedOp);
     void scalarSseFromMemory(DecodedOp* op, JitWidth width, U8 instruction, bool unary = false);
@@ -1321,6 +1394,14 @@ bool wasmJitTestOpRunsInInterpreter(DecodedOp* op);
 #endif
 
 #if defined(__TEST) && !defined(BOXEDWINE_MULTI_THREADED)
+struct WasmLoopMemorySites {
+    U32 invariant = 0, sequential = 0, indexed = 0;
+    U32 carried = 0, batched = 0;
+    U32 versioned = 0, ramEntries = 0, lastBudget = 0;
+    U32 hoistEntries = 0;
+    U32 countedEntries = 0, countedPasses = 0;
+};
+WasmLoopMemorySites wasmJitTestLoopMemorySites();
 extern "C" void boxedwine_wasm_test_force_next_module_oom();
 extern "C" void boxedwine_wasm_test_reset_oom_state();
 

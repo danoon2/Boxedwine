@@ -69,7 +69,7 @@ const heap = new Int32Array(memory.buffer);
 const expected = new Map();
 const modules = Array.from({ length: 64 }, (_, index) => {
     heap[index] = index * 65537 - 123456;
-    const eip = 4096 * (index + 1), key = 'v6-' + eip.toString(16).padStart(8, '0') + '-00000001';
+    const eip = 4096 * (index + 1), key = 'v7-' + eip.toString(16).padStart(8, '0') + '-00000001';
     const data = moduleBytes(index * 4);
     assert(WebAssembly.validate(data));
     assert.equal(new WebAssembly.Instance(new WebAssembly.Module(data), { env: { memory } }).exports.b0(), heap[index]);
@@ -79,7 +79,7 @@ const modules = Array.from({ length: 64 }, (_, index) => {
 const input = join(output, 'input.zip');
 fs.writeFileSync(input, zip.buildZip(modules.map(item => ({ name: item.key + '.wasm', data: item.data })).concat([
     { name: 'boxedwine-jit-manifest.json', data: Buffer.from(JSON.stringify({
-        version: 1, cacheVersion: 'v6', runtime: { cpu: { blockInstructionCountOffset: 0, yieldOffset: 4 },
+        version: 1, cacheVersion: 'v7', runtime: { cpu: { blockInstructionCountOffset: 0, yieldOffset: 4 },
             scheduler: { contextTimeRemainingPtr: 0 } },
         entries: modules.map(({ key, eip }) => ({ key, eip, blockHash: 1, opCount: 1, emulatedLen: 1 }))
     })) }

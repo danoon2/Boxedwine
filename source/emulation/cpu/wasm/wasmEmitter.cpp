@@ -461,6 +461,25 @@ void WasmEmitter::emitDrop()         { m_currentBody.push_back(WASM_DROP); }
 void WasmEmitter::emitReturn()       { m_currentBody.push_back(WASM_RETURN); }
 void WasmEmitter::emitUnreachable()  { m_currentBody.push_back(WASM_UNREACHABLE); }
 
+#ifndef BOXEDWINE_MULTI_THREADED
+void WasmEmitter::repeatBodyRange(U32 first, U32 end) {
+    if (first == end) return;
+    const U32 dest = bodyOffset();
+    if (first > end || end > dest) kpanic("Invalid Wasm body range");
+    m_currentBody.resize(dest + (end - first));
+    memcpy(m_currentBody.data() + dest, m_currentBody.data() + first, end - first);
+    // Preserve hints on retained branches, omitting any in skipped ranges.
+    const size_t count = m_branchHints.size();
+    for (size_t i = 0; i < count; ++i) {
+        auto hint = m_branchHints[i];
+        if (hint.funcIndex == m_currentFunctionIndex && hint.offset >= first && hint.offset < end) {
+            hint.offset += dest - first;
+            m_branchHints.push_back(hint);
+        }
+    }
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Finalize: produce the complete WASM binary
 // ---------------------------------------------------------------------------

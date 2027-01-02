@@ -263,14 +263,22 @@ test runner also accepts `-safe-memory`, although it is already on by default.
 
 ## WASM JIT cache compatibility
 
-The current cache version is `v6`. Record new cache ZIPs with this build;
-`v5` modules embed an older CPU layout and are rejected. Keep the cache version
+The current cache version is `v7`. Record new cache ZIPs for both ST and MT.
+Adaptive ST loops add a scheduler relocation that shifts later slots. ST
+block hashes include `BOXEDWINE_WASM_LOOP_MEMORY`, so changing the optimization
+mask requires recording a new ST cache. Both loaders reject `v6` and older
+modules. Keep the cache version
 in `boxedwine-shell.js`, `jitWasmCodeGen.cpp`, and the offline cache pipeline
 in sync whenever generated modules become incompatible with the runtime.
 
+Rebuild earlier v7 ST grouped ZIPs from the matching flat cache to pick up
+the direct-call accounting fix. The offline pipeline emits these checks
+when it merges blocks.
+
 Run `node testJitCacheVersion.mjs` to check old-cache rejection, current-cache
-imports in ST/MT loaders, and flat-to-grouped pipeline round trips. The test
-uses `binaryen_js.js` from this directory, or accepts its path as an argument.
+imports in ST/MT loaders, flat-to-grouped round trips and instruction
+accounting across grouped direct calls. The test uses `binaryen_js.js` from
+this directory, or accepts its path as an argument.
 
 ## Reusing offline optimizer output
 

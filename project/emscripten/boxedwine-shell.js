@@ -733,13 +733,13 @@
             return zipFiles;
         }
         // ---------------------------------------------------------------
-        // WASM JIT persistent-cache key convention: 'v6-<eip>-<blockHash>'
+        // WASM JIT persistent-cache key convention: 'v7-<eip>-<blockHash>'
         // where both values are 8-digit lowercase hex. Must stay in sync
         // with the inline key construction in the EM_JS bodies in
         // source/emulation/cpu/wasm/jitWasmCodeGen.cpp.
         // ---------------------------------------------------------------
-        // v6 adds CPU::wasmJitHelperOp, shifting the offsets embedded in v5 modules.
-        var BOXEDWINE_WASM_JIT_CACHE_VERSION = 'v6';
+        // v7 adds a scheduler relocation for adaptive ST loops, shifting later v6 slots.
+        var BOXEDWINE_WASM_JIT_CACHE_VERSION = 'v7';
         function boxedwineWasmJitHex32(value) {
             return ('00000000' + ((value >>> 0).toString(16))).slice(-8);
         }
@@ -2510,7 +2510,7 @@ function fetchServerJitCache(callback) {
 }
 
 // Parse a JIT cache zip buffer and load its contents:
-//   v6-*.wasm                            flat block modules -> wasmJitCache
+//   v7-*.wasm                            flat block modules -> wasmJitCache
 //   groups/*.wasm                        merged group modules (pipeline output)
 //   boxedwine-jit-grouped-manifest.json  group entry map + direct-call stats +
 //                                        profile-guided split hints
@@ -2651,7 +2651,7 @@ async function importJitModulesFromBuffer(bytes) {
         // process-agnostic and precompile shared, as before.
         if (!Module.wasmJitGroupUnpatched) Module.wasmJitGroupUnpatched = new Map();
         var relocPending = 0;
-        var groupResults = isMT ? [] : await Promise.all(groupModules.map(async function(e) {
+        var groupResults = isMT || !earlyGroupedManifest ? [] : await Promise.all(groupModules.map(async function(e) {
             try {
                 var data = e.method === 8 ? await inflateRaw(e.data) : e.data;
                 var relocWork = relocWorkByPath.get(e.path);

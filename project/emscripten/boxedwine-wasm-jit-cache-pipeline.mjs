@@ -8,7 +8,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { optimizerIdentity, OptimizerCache } from './boxedwine-optimizer-cache.mjs';
 
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
-const CACHE_NAME_RE = /^v6-([0-9a-f]{8})-([0-9a-f]{8})\.wasm$/i;
+const CACHE_NAME_RE = /^v7-([0-9a-f]{8})-([0-9a-f]{8})\.wasm$/i;
 const GROUPED_MANIFEST = 'boxedwine-jit-grouped-manifest.json';
 const PROFILE_NAME = 'boxedwine-jit-profile.txt';
 
@@ -36,7 +36,7 @@ Options:
                            Keys include input bytes, optimizer files and passes.
                            Omit this option to run the optimizer every time.
   --flat                   Binaryen-optimize the per-block modules and re-emit
-                           a flat cache zip (same v6-*.wasm layout + manifest),
+                           a flat cache zip (same v7-*.wasm layout + manifest),
                            skipping grouping, direct-call rewriting and profile
                            split hints. Use this as the ungrouped baseline;
                            both flat and grouped output remain per-build, so
@@ -65,7 +65,7 @@ Produces the current BoxedWine wasm JIT merged grouped-cache format:
   groups/group-XXXX.wasm
   boxedwine-jit-grouped-manifest.json
 
-The input must contain v6 cache module names and boxedwine-jit-manifest.json.`);
+The input must contain v7 cache module names and boxedwine-jit-manifest.json.`);
 }
 
 function parseArgs(argv) {
@@ -517,23 +517,13 @@ function wasmI32Load8U(offset) {
   return Buffer.concat([Buffer.from([0x2d]), writeWasmUleb(0), writeWasmUleb(offset)]);
 }
 
-function wasmI32Store8(offset) {
-  return Buffer.concat([Buffer.from([0x3a]), writeWasmUleb(0), writeWasmUleb(offset)]);
-}
-
-function yieldAwareReturnCallTail(targetIndex, opCount, runtime, relocArg) {
+function yieldAwareReturnCallTail(targetIndex, targetOpCount, runtime, relocArg) {
   const blockInstructionCountOffset = runtime.cpu.blockInstructionCountOffset >>> 0;
   const yieldOffset = runtime.cpu.yieldOffset >>> 0;
   const contextTimeRemainingPtr = runtime.scheduler.contextTimeRemainingPtr >>> 0;
-  const count = Math.max(1, opCount >>> 0);
   return Buffer.concat([
-    // cpu->blockInstructionCount += opCount
-    Buffer.from([0x20, 0x00, 0x20, 0x00]),
-    wasmI32Load(blockInstructionCountOffset),
-    Buffer.from([0x41]), writeWasmSleb(count),
-    Buffer.from([0x6a]),
-    wasmI32Store(blockInstructionCountOffset),
-
+    // The caller was charged on entry. Check its completed work before
+    // deciding whether to enter the target, just like wasmRunBlockChain.
     // if ((int)cpu->blockInstructionCount >= contextTimeRemaining || cpu->yield)
     Buffer.from([0x20, 0x00]),
     wasmI32Load(blockInstructionCountOffset),
@@ -544,14 +534,18 @@ function yieldAwareReturnCallTail(targetIndex, opCount, runtime, relocArg) {
     wasmI32Load8U(yieldOffset),
     Buffer.from([0x72]), // i32.or
     Buffer.from([0x04, 0x40]), // if
-    Buffer.from([0x20, 0x00, 0x41, 0x01]),
-    wasmI32Store8(yieldOffset),
+    // Preserve explicit yields. At a budget checkpoint the scheduler can
+    // refill the instruction budget if the thread still has time left.
     Buffer.from([0x20, 0x00, 0x10, 0x06, 0x0f]), // call fetchNextOp; return
     Buffer.from([0x0b]), // end
 
-    Buffer.from([0x20, 0x00]),
-    relocArg,
-    Buffer.from([0x12]), writeWasmUleb(targetIndex),
+    // Adaptive loops need the target's first pass charged on entry.
+    Buffer.from([0x20, 0x00, 0x20, 0x00]),
+    wasmI32Load(blockInstructionCountOffset),
+    Buffer.from([0x41]), writeWasmSleb(targetOpCount),
+    Buffer.from([0x6a]),
+    wasmI32Store(blockInstructionCountOffset),
+    returnCallTail(targetIndex, relocArg),
   ]);
 }
 
@@ -590,7 +584,7 @@ function rewriteDirectCallsInBody(body, targetIndexByEip, options = {}) {
         // loader once the arrays are allocated.
         const relocArg = options.allocRelocArg(target.key);
         if (target.yieldAwareTailCall) {
-          out.push(yieldAwareReturnCallTail(target.index, options.opCount, options.runtime, relocArg));
+          out.push(yieldAwareReturnCallTail(target.index, target.opCount, options.runtime, relocArg));
           guarded++;
         } else if (target.tailCall) {
           out.push(returnCallTail(target.index, relocArg));
@@ -688,22 +682,30 @@ function buildMergedGroupWasm(sortedEntries, options = {}) {
   if (!sortedEntries.length) throw new Error('Cannot merge an empty group');
   const parsedEntries = sortedEntries.map((entry) => parseWasmForMerge(entry.data));
   const first = parsedEntries[0];
-  const sortedKeys = new Set(sortedEntries.map((entry) => entry.key));
-  const functionIndexByKey = new Map(sortedEntries.map((entry, i) => [entry.key, first.importedFunctions + i]));
+  const functionsByKey = new Map(sortedEntries.map((entry, i) => [entry.key, {
+    index: first.importedFunctions + i, key: entry.key, opCount: entry.opCount,
+  }]));
   const directTargetsByKey = new Map();
   if (options.directCalls) {
     for (const edge of options.edges || []) {
-      if (!edge.resolved || !sortedKeys.has(edge.from) || !sortedKeys.has(edge.to)) continue;
+      const target = functionsByKey.get(edge.to);
+      if (!edge.resolved || !functionsByKey.has(edge.from) || !target) continue;
+      // Every ST direct call bypasses dispatcher accounting, including
+      // acyclic chains. Keep the dispatcher exit without a valid U16
+      // DecodedOp::blockOpCount for the target.
+      if (options.yieldAwareTailCalls &&
+          (!Number.isInteger(target.opCount) || target.opCount <= 0 || target.opCount > 0xffff)) {
+        continue;
+      }
       let targets = directTargetsByKey.get(edge.from);
       if (!targets) {
         targets = new Map();
         directTargetsByKey.set(edge.from, targets);
       }
       targets.set(edge.targetEip >>> 0, {
-        index: functionIndexByKey.get(edge.to),
-        key: edge.to,
+        ...target,
         tailCall: Boolean(options.tailCalls),
-        yieldAwareTailCall: Boolean(options.yieldAwareTailCalls && edge.guarded),
+        yieldAwareTailCall: Boolean(options.yieldAwareTailCalls),
         guarded: Boolean(edge.guarded),
       });
     }
@@ -733,7 +735,6 @@ function buildMergedGroupWasm(sortedEntries, options = {}) {
     if (directTargets) {
       const rewritten = rewriteDirectCallsInBody(body, directTargets, {
         ...options,
-        opCount: entry.opCount,
         allocRelocArg,
       });
       body = rewritten.body;
@@ -1215,8 +1216,8 @@ async function main() {
   const manifest = inputCache.manifest;
   const entries = inputCache.entries;
   const embeddedProfileText = inputCache.profileText;
-  if (manifest.cacheVersion !== 'v6') {
-    throw new Error(`Input cache version ${manifest.cacheVersion || 'unknown'} is not v6; record a new cache with this build`);
+  if (manifest.cacheVersion !== 'v7') {
+    throw new Error(`Input cache version ${manifest.cacheVersion || 'unknown'} is not v7; record a new cache with this build`);
   }
   const runtime = manifest.runtime;
   if (!runtime?.cpu || !runtime?.scheduler ||
@@ -1277,7 +1278,7 @@ async function main() {
     }));
     const flatManifest = {
       version: 1,
-      cacheVersion: 'v6',
+      cacheVersion: 'v7',
       generatedAt: new Date().toISOString(),
       entryCount: entries.length,
       runtime: manifest.runtime,
@@ -1416,7 +1417,7 @@ async function main() {
   const groupedManifest = {
     version: 2,
     format: 'boxedwine-wasm-jit-grouped-cache',
-    cacheVersion: 'v6',
+    cacheVersion: 'v7',
     mt: isMtInput,
     source: {
       inputZip: opts.inputZip,

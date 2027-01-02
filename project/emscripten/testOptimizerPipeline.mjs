@@ -33,9 +33,9 @@ export default function(options) {
             return { setFeatures() {}, runPasses() {}, validate() { return true; },
                 emitBinary() { return data; }, dispose() {} }; } };
 }`);
-    const entries = [wasm, second].map((data, i) => ({ name: `v6-0000${i + 1}000-00000001.wasm`, data }));
+    const entries = [wasm, second].map((data, i) => ({ name: `v7-0000${i + 1}000-00000001.wasm`, data }));
     entries.push({ name: 'boxedwine-jit-manifest.json', data: Buffer.from(JSON.stringify({
-        version: 1, cacheVersion: 'v6', runtime: { cpu: { blockInstructionCountOffset: 0, yieldOffset: 4 },
+        version: 1, cacheVersion: 'v7', runtime: { cpu: { blockInstructionCountOffset: 0, yieldOffset: 4 },
             scheduler: { contextTimeRemainingPtr: 0 } },
         entries: entries.map((entry, i) => ({ key: entry.name.slice(0, -5), eip: (i + 1) * 4096,
             blockHash: 1, opCount: 1, emulatedLen: 1 })) })) });

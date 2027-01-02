@@ -479,6 +479,12 @@ public:
     // each emitEnd as -1 (emitElse does not change depth — `else` stays
     // inside the same `if` frame).
     U32 currentCtrlDepth() const { return m_ctrlDepth; }
+#ifndef BOXEDWINE_MULTI_THREADED
+    // Reuse an already lowered instruction range at the same nesting depth.
+    // The caller supplies instruction boundaries and balances control frames.
+    U32 bodyOffset() const { return (U32)m_currentBody.size(); }
+    void repeatBodyRange(U32 first, U32 end);
+#endif
     void emitDrop();
     void emitReturn();
     void emitUnreachable();

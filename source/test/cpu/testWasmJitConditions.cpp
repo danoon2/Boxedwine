@@ -9,6 +9,14 @@
 #ifdef BOXEDWINE_WASM_JIT
 #include "../../emulation/cpu/jit/jitCodeGen.h"
 #include "../../emulation/cpu/normal/normal_strings.h"
+#ifndef BOXEDWINE_MULTI_THREADED
+#include "../../emulation/cpu/wasm/jitWasmCodeGen.h"
+#include "../../emulation/softmmu/kmemory_soft.h"
+#include "../../emulation/softmmu/soft_ram.h"
+#if defined(BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE) && (BOXEDWINE_WASM_LOOP_MEMORY & 64)
+#include <emscripten.h>
+#endif
+#endif
 namespace {
 
 bool conditionExpected(U32 condition, U32 flags) {
@@ -298,7 +306,636 @@ void testWasmJitMaterializedConditions() {
     }
 }
 
+#ifndef BOXEDWINE_MULTI_THREADED
+#if defined(BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE) && (BOXEDWINE_WASM_LOOP_MEMORY & 64)
+// Call once, as an offline group's direct call would, without dispatcher
+// chaining. A nonzero null-write cookie makes a load from address zero visible.
+EM_JS(void, testCallWasmLoop, (U32 slot, CPU* cpu, const U32* reloc), {
+    var saved = HEAPU32[0];
+    try {
+        HEAPU32[0] = 0x63736d65;
+        wasmTable.get(slot)(cpu, reloc);
+    } finally {
+        HEAPU32[0] = saved;
+    }
+});
+#endif
+
+static void testLoopMemoryTranslations() {
+    auto& ctx = testContext();
+    auto* mem = ctx.memory;
+    CPU* cpu = ctx.cpu;
+    auto bytes = [](std::initializer_list<U8> code) {
+        for (U8 b : code) testPushCode8(b);
+    };
+    // PUSH and POP use implicit stack addresses. Even the ordinary load
+    // in this loop must stay on the checked path.
+    {
+        testNewInstruction(0);
+        cpu->reg[1].u32 = 65;
+        cpu->reg[6].u32 = 0x100;
+        const U32 sp = cpu->reg[4].u32;
+        mem->writed(TEST_HEAP_ADDRESS + 0x100, 0x12345678);
+        bytes({0x8b, 0x06, 0x50, 0x5b, 0x49, 0x75, 0xf9}); // mov eax,[esi]; push eax; pop ebx; dec ecx; jnz
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        const auto after = wasmJitTestLoopMemorySites();
+        if (cpu->reg[3].u32 != 0x12345678 || cpu->reg[4].u32 != sp || cpu->reg[1].u32 ||
+                after.invariant != before.invariant || after.versioned != before.versioned)
+            testFail("WASM loop cached memory across implicit stack accesses");
+    }
+#if BOXEDWINE_WASM_LOOP_MEMORY & 64
+    // Dispatch once through firstDynamicOp, then through the hot entry.
+    // The four-op block consumes the entire slice before any backedge.
+    {
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        testNewInstruction(0);
+        bytes({0x43, 0x49, 0x75, 0xfc, 0xcd, 0x97}); // inc ebx; dec ecx; jnz; TestEnd
+        DecodedOp* entry = cpu->getOp(TEST_CODE_ADDRESS, 0);
+        contextTimeRemaining = 4;
+        for (bool hot : {false, true}) {
+            entry->runCount = hot ? JIT_RUN_COUNT + 1 : 0;
+            cpu->nextOp = entry;
+            cpu->yield = false;
+            cpu->reg[1].u32 = 10;
+            cpu->reg[3].u32 = 0;
+            cpu->blockInstructionCount = 0;
+            cpu->run();
+            if (!entry->pfnJitCode || entry->blockOpCount != 4 || cpu->nextOp != entry ||
+                    cpu->reg[3].u32 != 1 || cpu->reg[1].u32 != 9 || cpu->blockInstructionCount != 4)
+                testFail("WASM %s loop dispatch: ebx=%u charged=%u block=%u", hot ? "hot" : "cold",
+                         cpu->reg[3].u32, cpu->blockInstructionCount, entry->blockOpCount);
+        }
+#ifdef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        // Group entries can be called before their zero-filled slots are
+        // resolved. Neither a missing array nor a missing scheduler pointer
+        // permits another pass. A resolved deadline of 10 allows two more.
+        if (entry->pfnJitCode) {
+            const U32 unresolved[3] = {};
+            const U32 target = (U32)(uintptr_t)entry;
+            const U32 resolved[] = {target, (U32)(uintptr_t)&contextTimeRemaining, target};
+            const U32* cases[] = {nullptr, unresolved, resolved};
+            contextTimeRemaining = 10;
+            for (const U32* reloc : cases) {
+                cpu->reg[1].u32 = 10;
+                cpu->reg[3].u32 = 0;
+                cpu->blockInstructionCount = 4;
+                cpu->nextOp = nullptr;
+                testCallWasmLoop((U32)(uintptr_t)entry->pfnJitCode, cpu, reloc);
+                const U32 passes = reloc == resolved ? 3 : 1;
+                if (cpu->reg[3].u32 != passes || cpu->reg[1].u32 != 10 - passes ||
+                        cpu->blockInstructionCount != 4 + 3 * (passes - 1) || cpu->nextOp != entry)
+                    testFail("WASM grouped loop (%s) expected %u iterations, got %u",
+                        !reloc ? "missing" : reloc == resolved ? "resolved" : "zeroed", passes, cpu->reg[3].u32);
+            }
+        }
+#endif
+        contextTimeRemaining = saved;
+    }
+    // Two indirect jumps force three separate blocks. Both the bridge
+    // and the first loop pass must count when sizing the loop.
+    {
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        testNewInstruction(0);
+        bytes({0xff, 0xe0}); // jmp eax
+        const U32 middle = ctx.codeIp;
+        bytes({0x46, 0x46, 0x46, 0x46, 0xff, 0xe2}); // inc esi x4; jmp edx
+        const U32 head = ctx.codeIp;
+        bytes({0x43, 0x49, 0x75, 0xfc, 0xcd, 0x97}); // inc ebx; dec ecx; jnz
+        DecodedOp* jump = cpu->getOp(TEST_CODE_ADDRESS, 0);
+        DecodedOp* bridge = cpu->getOp(middle, 0);
+        DecodedOp* loop = cpu->getOp(head, 0);
+        startNewJIT(cpu, TEST_CODE_ADDRESS, jump);
+        startNewJIT(cpu, middle, bridge);
+        startNewJIT(cpu, head, loop);
+        jump->runCount = bridge->runCount = loop->runCount = JIT_RUN_COUNT + 1;
+        cpu->reg[0].u32 = middle - TEST_CODE_ADDRESS;
+        cpu->reg[2].u32 = head - TEST_CODE_ADDRESS;
+        cpu->reg[6].u32 = 0;
+        cpu->reg[3].u32 = 0;
+        cpu->reg[1].u32 = 3000;
+        cpu->nextOp = jump;
+        cpu->yield = false;
+        cpu->blockInstructionCount = 17;
+        const U32 first = 17 + jump->blockOpCount + bridge->blockOpCount + loop->blockOpCount;
+        contextTimeRemaining = first + 3 * 87;
+        cpu->run();
+        if (cpu->reg[6].u32 != 4 || cpu->reg[3].u32 != 88 ||
+                cpu->nextOp != loop || cpu->blockInstructionCount != first + 3 * 87)
+            testFail("WASM chained loop ignored the slice, ran %u iterations", cpu->reg[3].u32);
+        cpu->run(); // exhausted on entry: just the already charged pass
+        if (cpu->reg[3].u32 != 89 || cpu->blockInstructionCount != first + 3 * 87 + loop->blockOpCount)
+            testFail("WASM exhausted loop slice did not stop after one pass");
+        contextTimeRemaining = 50000;
+        cpu->run();
+        if (cpu->reg[3].u32 != 3000 || cpu->reg[1].u32 != 0)
+            testFail("WASM adaptive register loop did not resume");
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        if (wasmJitTestLoopMemorySites().lastBudget != 2048)
+            testFail("WASM register loop should use the extended budget");
+#endif
+        contextTimeRemaining = saved;
+    }
+    // Unaligned dword streams, on both sides of the old 64-pass proof.
+    for (bool down : {false, true}) for (U32 room : {0u, 63u, 64u, 93u, 1000u}) {
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        contextTimeRemaining = 50000;
+        testNewInstruction(0);
+        const U32 src = down && room ? 0x1000 + (room - 1) * 4 + 1 : 0x1ffe - room * 4;
+        mem->writed(TEST_HEAP_ADDRESS + src, 0xabcd1234);
+        cpu->reg[6].u32 = src;
+        cpu->reg[1].u32 = 1;
+        bytes({0x8b, 0x06, 0x83, (U8)(down ? 0xee : 0xc6), 4, 0x49, 0x75, 0xf8});
+        cpu->blockInstructionCount = 0;
+        testRunCPU();
+        if (cpu->reg[0].u32 != 0xabcd1234) testFail("WASM unaligned adaptive load");
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        const U32 cap = (BOXEDWINE_WASM_LOOP_MEMORY & 32) ? 1024 : 256;
+        const U32 expected = room < 64 ? 64 : std::min(room, cap);
+        if (wasmJitTestLoopMemorySites().lastBudget != expected)
+            testFail("WASM stream budget down=%u room=%u got=%u expected=%u", down, room,
+                     wasmJitTestLoopMemorySites().lastBudget, expected);
+#endif
+        contextTimeRemaining = saved;
+    }
+    // The shorter stream limits a multi-page copy. Re-probe after a
+    // 93-pass exit, then cross the other page and the 1024-pass cap.
+    {
+        testNewInstruction(0);
+        constexpr U32 count = 1500;
+        for (U32 n = 0; n < count; ++n) {
+            mem->writeb(TEST_HEAP_ADDRESS + 0xf00 + n, (U8)(n * 31));
+            mem->writeb(TEST_HEAP_ADDRESS + 0x4000 - 93 + n, 0);
+        }
+        cpu->reg[6].u32 = 0xf00;
+        cpu->reg[7].u32 = 0x4000 - 93;
+        cpu->reg[1].u32 = count;
+        bytes({0x0f, 0xb6, 0x06, 0x88, 0x07, 0x46, 0x47, 0x49, 0x75, 0xf6});
+        testRunCPU();
+        for (U32 n = 0; n < count; ++n)
+            if (mem->readb(TEST_HEAP_ADDRESS + 0x4000 - 93 + n) != (U8)(n * 31))
+                testFail("WASM adaptive copy at %u", n);
+    }
+#endif
+#if BOXEDWINE_WASM_LOOP_MEMORY & 256
+    // A post-tested loop always runs once, including when the first
+    // update crosses a signed/unsigned endpoint or passes the bound.
+    struct CountCase {
+        U32 start, bound, passes;
+        U8 step, branch; // inc/dec eax, short Jcc
+        bool reversed;
+    };
+    const CountCase countCases[] = {
+        {5, 4, 1, 0x40, 0x7c, false}, // signed <
+        {0x7fffffff, 0x80000005, 6, 0x40, 0x7c, false},
+        {0xffffffff, 3, 4, 0x40, 0x72, false}, // unsigned <
+        {0x80000000, 0x7ffffffe, 2, 0x48, 0x7f, false},
+        {0, 0xfffffffc, 4, 0x48, 0x77, false}, // unsigned >
+        {0xfffffffe, 2, 4, 0x40, 0x75, false}, // != across zero
+        {0, 2050, 2050, 0x40, 0x7f, true}, // cmp edx,eax; jg
+        {300, 1, 299, 0x48, 0x72, true},
+    };
+    for (const auto& c : countCases) {
+        testNewInstruction(CF | OF | DF);
+        cpu->reg[0].u32 = c.start;
+        cpu->reg[2].u32 = c.bound;
+        cpu->reg[3].u32 = 0;
+        const U32 head = ctx.codeIp;
+        bytes({0x43, c.step}); // count body executions in EBX
+        if (c.reversed) bytes({0x39, 0xc2});
+        else { testPushCode8(0x3d); testPushCode32(c.bound); }
+        testPushCode8(c.branch); testPushCode8((U8)(head - ctx.codeIp - 1));
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        contextTimeRemaining = 50000;
+        cpu->blockInstructionCount = 0;
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        contextTimeRemaining = saved;
+        cpu->fillFlags();
+        const U32 final = c.step == 0x40 ? c.start + c.passes : c.start - c.passes;
+        if (cpu->reg[0].u32 != final || cpu->reg[3].u32 != c.passes ||
+                (cpu->flags & (DF | ZF | CF | SF | OF)) != (U32)(DF | (final == c.bound ? ZF : 0)))
+            testFail("WASM counted loop start=%x bound=%x result=%x passes=%u flags=%x",
+                     c.start, c.bound, cpu->reg[0].u32, cpu->reg[3].u32, cpu->flags);
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        if (wasmJitTestLoopMemorySites().countedPasses - before.countedPasses != c.passes)
+            testFail("WASM counted loop missed %x to %x", c.start, c.bound);
+#endif
+    }
+    // Stop on a taken edge, check the guest comparison and resume the
+    // same entry. An instruction target can cut through an iteration.
+    {
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        testNewInstruction(0);
+        cpu->reg[0].u32 = cpu->reg[3].u32 = 0;
+        cpu->reg[2].u32 = 131;
+        const U32 head = ctx.codeIp;
+        bytes({0x43, 0x40, 0x39, 0xd0, 0x72, 0xfa, 0xcd, 0x97});
+        DecodedOp* entry = cpu->getOp(head, 0);
+        startNewJIT(cpu, head, entry);
+        entry->runCount = JIT_RUN_COUNT + 1;
+        cpu->nextOp = entry;
+        cpu->yield = false;
+        cpu->blockInstructionCount = 13;
+        constexpr U32 batch = (BOXEDWINE_WASM_LOOP_MEMORY & 64) ? 17 : 64;
+        for (U32 done = 0; done < 131;) {
+            const U32 first = cpu->blockInstructionCount + entry->blockOpCount;
+            contextTimeRemaining = first + 4 * 16 - 1;
+            const U32 passes = std::min(batch, 131u - done);
+            cpu->run();
+            cpu->fillFlags();
+            done += passes;
+            if (cpu->blockInstructionCount != first + (passes - 1) * 4 ||
+                    cpu->reg[0].u32 != done || cpu->reg[3].u32 != done ||
+                    (cpu->flags & (CF | ZF)) != (done == 131 ? ZF : CF) ||
+                    (done < 131 && (cpu->nextOp != entry || cpu->eip.u32 != 0))) {
+                testFail("WASM counted loop budget at %u, eax=%u charged=%u flags=%x",
+                         done, cpu->reg[0].u32, cpu->blockInstructionCount, cpu->flags);
+                break;
+            }
+        }
+        contextTimeRemaining = saved;
+    }
+    // A store changes the bound on the first pass. Even standalone phase
+    // 9 must check for aliasing before using a memory-derived trip count.
+    for (bool alias : {false, true}) {
+        testNewInstruction(0);
+        cpu->reg[0].u32 = 0;
+        cpu->reg[3].u32 = 3;
+        cpu->reg[6].u32 = 0x500;
+        cpu->reg[7].u32 = alias ? 0x500 : 0x504;
+        mem->writed(TEST_HEAP_ADDRESS + 0x500, 42);
+        bytes({0x89, 0x1f, 0x40, 0x3b, 0x06, 0x72, 0xf9}); // store; inc; cmp eax,[esi]; jb
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        if (cpu->reg[0].u32 != (alias ? 3u : 42u)) testFail("WASM counted loop mutable bound");
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        if ((wasmJitTestLoopMemorySites().countedEntries != before.countedEntries) == alias)
+            testFail("WASM counted loop bound guard alias=%u", alias);
+#endif
+    }
+#endif
+    auto emitTranslate = [&]() {
+        U32 head = ctx.codeIp;
+        bytes({0x83, 0xc2, 1});             // add edx,1
+        bytes({0x0f, 0xb6, 0x2c, 0x03});   // movzx ebp,[ebx+eax]
+        bytes({0x0f, 0xb6, 0x0c, 0x2e});   // movzx ecx,[esi+ebp] (not sequential)
+        bytes({0x88, 0x4a, 0xff});         // mov [edx-1],cl
+        bytes({0x83, 0xc0, 1});            // add eax,1
+        bytes({0x39, 0x47, 8});            // cmp [edi+8],eax
+        testPushCode8(0x7f); testPushCode8((U8)(head - ctx.codeIp - 1));
+    };
+    for (U32 count : {1u, 63u, 64u, 65u, 640u}) for (bool cross : {false, true})
+    for (bool overlap : {false, true}) {
+        testNewInstruction(0);
+        const U32 src = cross ? 0xff0 : 0x100;
+        const U32 dst = overlap ? src + 1 : cross ? 0x2fff : 0x2000;
+        const U32 bound = cross ? 0x4ffe : 0x4800;
+        const U32 table = cross ? 0x6f80 : 0x6000;
+        if (!overlap) mem->writeb(TEST_HEAP_ADDRESS + dst, 0); // make the output page resident
+        for (U32 i = 0; i < count; ++i) mem->writeb(TEST_HEAP_ADDRESS + src + i, (U8)(37 * i + 11));
+        for (U32 i = 0; i < 256; ++i) mem->writeb(TEST_HEAP_ADDRESS + table + i, (U8)(255 - i));
+        mem->writed(TEST_HEAP_ADDRESS + bound, count);
+        emitMov(3, src); emitMov(2, dst); emitMov(6, table); emitMov(7, bound - 8);
+        emitTranslate();
+        cpu->blockInstructionCount = 0;
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        const auto after = wasmJitTestLoopMemorySites();
+        if ((BOXEDWINE_WASM_LOOP_MEMORY & 1) && after.invariant == before.invariant)
+            testFail("WASM loop invariant comparison was not optimized");
+        if ((BOXEDWINE_WASM_LOOP_MEMORY & 2) && after.sequential - before.sequential < 2)
+            testFail("WASM loop sequential load/store were not optimized");
+        if ((after.indexed != before.indexed) != ((BOXEDWINE_WASM_LOOP_MEMORY & 4) != 0))
+            testFail("WASM loop byte-indexed translation did not match build setting");
+        if ((after.versioned != before.versioned) != ((BOXEDWINE_WASM_LOOP_MEMORY & 32) != 0))
+            testFail("WASM loop versioning did not match build setting");
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        // A crossing table fails the guard even after the two streams move
+        // onto their next pages. No helper may execute inside the RAM arm.
+        if ((after.ramEntries != before.ramEntries) != (!cross && (BOXEDWINE_WASM_LOOP_MEMORY & 32)))
+            testFail("WASM wrong loop version count=%u cross=%u overlap=%u", count, cross, overlap);
+        if ((after.hoistEntries != before.hoistEntries) != (!cross && (BOXEDWINE_WASM_LOOP_MEMORY & 128)))
+            testFail("WASM wrong bound hoist count=%u cross=%u overlap=%u", count, cross, overlap);
+        if (after.countedPasses - before.countedPasses != (!cross && (BOXEDWINE_WASM_LOOP_MEMORY & 256) ? count : 0))
+            testFail("WASM counted passes=%u count=%u cross=%u overlap=%u",
+                     after.countedPasses - before.countedPasses, count, cross, overlap);
+#endif
+        U8 input = 0, output = 0;
+        for (U32 i = 0; i < count; ++i) {
+            input = overlap && i ? output : (U8)(37 * i + 11);
+            output = (U8)(255 - input);
+            if (mem->readb(TEST_HEAP_ADDRESS + dst + i) != output)
+                testFail("WASM loop byte %u count=%u cross=%u overlap=%u", i, count, cross, overlap);
+        }
+        cpu->fillFlags();
+        if (cpu->reg[0].u32 != count || cpu->reg[2].u32 != dst + count ||
+                cpu->reg[5].u32 != input || cpu->reg[1].u32 != output || !(cpu->flags & ZF))
+            testFail("WASM loop translation exit state");
+    }
+
+    // Two invariant reads of different widths. A zero value is valid.
+    {
+        testNewInstruction(0);
+        mem->writeb(TEST_HEAP_ADDRESS + 0x140, 0);
+        mem->writew(TEST_HEAP_ADDRESS + 0x143, 0x8123);
+        cpu->reg[6].u32 = 0x140;
+        cpu->reg[1].u32 = 15;
+        bytes({0x0f, 0xb6, 0x06, 0x0f, 0xb7, 0x56, 3, 0x49, 0x75, 0xf6});
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        if (cpu->reg[0].u32 || cpu->reg[2].u32 != 0x8123)
+            testFail("WASM invariant byte/word loads");
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        if ((wasmJitTestLoopMemorySites().hoistEntries != before.hoistEntries) !=
+                ((BOXEDWINE_WASM_LOOP_MEMORY & 128) != 0))
+            testFail("WASM read-only loop hoist");
+#endif
+    }
+
+    // Map the same backing page at two guest addresses. Byte stores must
+    // invalidate a dword hoist even on partial overlap. Adjacent ranges on
+    // the same host page should still qualify in either direction.
+    for (bool overlap : {false, true}) for (U32 mode = 0; mode < 4; ++mode) {
+        testNewInstruction(0);
+        constexpr U32 src = 0x1800, alias = 0x2800;
+        mem->writed(TEST_HEAP_ADDRESS + src, 0x01020304);
+        mem->writeb(TEST_HEAP_ADDRESS + alias, 0);
+        auto* data = getMemData(mem);
+        const U32 page = (TEST_HEAP_ADDRESS + alias) >> K_PAGE_SHIFT;
+        const RamPage old = data->mmu[page].getRamPageIndex();
+        ramPageRetain(old);
+        data->mmu[page].setPage(mem, page, PageType::Ram, data->mmu[page - 1].getRamPageIndex());
+        data->onPageChanged(page);
+        cpu->reg[1].u32 = 8;
+        cpu->reg[3].u32 = 0xab;
+        cpu->reg[6].u32 = src;
+        const U32 head = ctx.codeIp;
+        bytes({0x8b, 0x06}); // mov eax,[esi]
+        if (mode == 3) {
+            cpu->reg[7].u32 = overlap ? alias - 8 : alias + 4;
+            bytes({0x0f, 0xb6, 0xd1, 0x88, 0x1c, 0x17}); // movzx edx,cl; mov [edi+edx],bl
+        } else {
+            bytes({0x88, 0x1f}); // mov [edi],bl
+            if (mode == 0) cpu->reg[7].u32 = overlap ? alias + 3 : alias + 4;
+            if (mode == 1) {
+                cpu->reg[7].u32 = overlap ? alias - 2 : alias + 4;
+                testPushCode8(0x47); // inc edi
+            }
+            if (mode == 2) {
+                cpu->reg[7].u32 = overlap ? alias + 5 : alias - 1;
+                testPushCode8(0x4f); // dec edi
+            }
+        }
+        bytes({0x49, 0x75});
+        testPushCode8((U8)(head - ctx.codeIp - 1));
+        // Cover the entire store sequence in one budget. A one-pass
+        // slice can legitimately hoist before and after the collision.
+        extern S32 contextTimeRemaining;
+        const S32 saved = contextTimeRemaining;
+        contextTimeRemaining = 10000;
+        cpu->blockInstructionCount = 0;
+        const auto before = wasmJitTestLoopMemorySites();
+        testRunCPU();
+        contextTimeRemaining = saved;
+        const U32 expected = mem->readd(TEST_HEAP_ADDRESS + src);
+        data->mmu[page].setPage(mem, page, PageType::Ram, old);
+        data->onPageChanged(page);
+        ramPageRelease(old);
+        if (cpu->reg[0].u32 != expected || (expected != 0x01020304) != overlap)
+            testFail("WASM aliased load mode=%u overlap=%u", mode, overlap);
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+        if ((wasmJitTestLoopMemorySites().hoistEntries != before.hoistEntries) !=
+                (!overlap && (BOXEDWINE_WASM_LOOP_MEMORY & 128)))
+            testFail("WASM alias guard mode=%u overlap=%u", mode, overlap);
+#endif
+    }
+
+    // Each lookup overwrites its index. The next iteration must see the
+    // store into the table, including when the index is the ModRM base.
+    for (bool reversed : {false, true}) for (bool masked : {false, true}) {
+        testNewInstruction(0);
+        mem->writeb(TEST_HEAP_ADDRESS + 0x3fff, 11);
+        emitMov(1, 0xdeadbeef); emitMov(2, 130); emitMov(3, 0x1234ff);
+        emitMov(6, 0x3f00);
+        const U32 head = ctx.codeIp;
+        if (masked) {
+            bytes({0x89, 0xd9, 0x81, 0xe1}); testPushCode32(255); // mov ecx,ebx; and ecx,255
+        } else {
+            bytes({0x0f, 0xb6, 0xcb}); // movzx ecx,bl
+        }
+        bytes({0x0f, 0xb6, 0x0c, (U8)(reversed ? 0x31 : 0x0e)}); // movzx ecx,[ecx+esi]
+        bytes({0x41, 0x88, 0x8e}); testPushCode32(255); // inc ecx; mov [esi+255],cl
+        bytes({0x4a, 0x75}); testPushCode8((U8)(head - ctx.codeIp - 1));
+        const U32 sites = wasmJitTestLoopMemorySites().indexed;
+        testRunCPU();
+        if (cpu->reg[1].u32 != 141 || mem->readb(TEST_HEAP_ADDRESS + 0x3fff) != 141 ||
+                ((BOXEDWINE_WASM_LOOP_MEMORY & 4) && wasmJitTestLoopMemorySites().indexed == sites))
+            testFail("WASM mutable byte table reversed=%u masked=%u", reversed, masked);
+    }
+
+    // A four-byte table ending at a page boundary, then one byte over.
+    // An intervening register update must kill the byte bound entirely.
+    for (bool cross : {false, true}) for (bool clobber : {false, true}) {
+        testNewInstruction(0);
+        const U32 base = 0x3c00 + cross;
+        const U32 offset = base + (255 + (U32)clobber) * 4;
+        mem->writed(TEST_HEAP_ADDRESS + offset, 0x7fff0102);
+        emitMov(1, 0xdeadbeef); emitMov(2, 65); emitMov(3, 255); emitMov(6, base - 12);
+        const U32 head = ctx.codeIp;
+        bytes({0x0f, 0xb6, 0xcb}); // movzx ecx,bl
+        if (clobber) testPushCode8(0x41); // inc ecx
+        bytes({0x8b, 0x44, 0x8e, 12}); // mov eax,[esi+ecx*4+12]
+        bytes({0x40, 0x89, 0x44, 0x8e, 12}); // inc eax; mov [esi+ecx*4+12],eax
+        bytes({0x4a, 0x75}); testPushCode8((U8)(head - ctx.codeIp - 1));
+        const U32 sites = wasmJitTestLoopMemorySites().indexed;
+        testRunCPU();
+        const U32 emitted = wasmJitTestLoopMemorySites().indexed - sites;
+        if (mem->readd(TEST_HEAP_ADDRESS + offset) != 0x7fff0102 + 65 ||
+                ((BOXEDWINE_WASM_LOOP_MEMORY & 4) && !clobber ? emitted < 2 : emitted != 0))
+            testFail("WASM scaled table cross=%u clobber=%u sites=%u", cross, clobber, emitted);
+    }
+
+    // Keep the same compiled entry across page changes. The descending
+    // source ends exactly at a page boundary, then crosses it by one byte.
+    // The caller's count is deliberately less than the guarded 64 passes.
+    {
+        testNewInstruction(0);
+        for (U32 i = 0; i < 65; ++i) mem->writeb(TEST_HEAP_ADDRESS + 0xfff + i, (U8)(i + 1));
+        mem->writeb(TEST_HEAP_ADDRESS + 0x3000, 0);
+        const U32 head = ctx.codeIp;
+        bytes({0x0f, 0xb6, 0x06, 0x88, 0x07}); // movzx eax,[esi]; mov [edi],al
+        bytes({0x4e, 0x47, 0x49, 0x75});       // dec esi; inc edi; dec ecx; jnz
+        testPushCode8((U8)(head - ctx.codeIp - 1));
+        bytes({0xcd, 0x97});
+        DecodedOp* entry = cpu->getOp(head, 0);
+        startNewJIT(cpu, head, entry);
+        entry->runCount = JIT_RUN_COUNT + 1;
+        for (U32 src : {0x103fu, 0x103eu, 0x103fu}) {
+            cpu->eip.u32 = 0;
+            cpu->reg[1].u32 = 8;
+            cpu->reg[6].u32 = src;
+            cpu->reg[7].u32 = 0x3000;
+            const auto before = wasmJitTestLoopMemorySites();
+            testRunCPU();
+#ifndef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+            const bool fast = (BOXEDWINE_WASM_LOOP_MEMORY & 32) && src == 0x103f;
+            if (wasmJitTestLoopMemorySites().ramEntries - before.ramEntries != (U32)fast)
+                testFail("WASM descending loop selected wrong version at %x", src);
+#endif
+            for (U32 n = 0; n < 8; ++n)
+                if (mem->readb(TEST_HEAP_ADDRESS + 0x3000 + n) != src - 0xfff + 1 - n)
+                    testFail("WASM descending versioned loop at %x iteration %u", src, n);
+        }
+    }
+
+    // Exercise the two independent switches on a different loop shape.
+    // AH aliases EAX, not ESP. The word store on pass five straddles a
+    // page, so a returning slow helper must not double-charge earlier work.
+    for (U32 count : {1u, 5u, 63u, 64u, 65u, 130u}) {
+        testNewInstruction(0);
+        cpu->reg[1].u32 = count;
+        cpu->reg[6].u32 = 0x300;
+        cpu->reg[7].u32 = 0xff2;
+        for (U32 n = 0; n < count; ++n)
+            mem->writew(TEST_HEAP_ADDRESS + 0x300 + 2 * n, (U16)(0x8123 + 257 * n));
+        const U32 head = ctx.codeIp;
+        bytes({0x0f, 0xb7, 0x06});             // movzx eax,word [esi]
+        bytes({0x88, 0x27, 0x0f, 0xb6, 0xd4}); // mov [edi],ah; movzx edx,ah
+        bytes({0x66, 0x89, 0x47, 1});          // mov [edi+1],ax
+        bytes({0x83, 0xc6, 2, 0x83, 0xc7, 3}); // add esi,2; add edi,3
+        bytes({0x49, 0x75}); testPushCode8((U8)(head - ctx.codeIp - 1));
+        bytes({0xcd, 0x97});
+        DecodedOp* entry = cpu->getOp(head, 0);
+        const auto before = wasmJitTestLoopMemorySites();
+        startNewJIT(cpu, head, entry);
+        const auto after = wasmJitTestLoopMemorySites();
+        if (!entry->pfnJitCode ||
+                after.versioned != before.versioned || // stride 3 cannot be guarded as a unit stride
+                (after.carried != before.carried) != ((BOXEDWINE_WASM_LOOP_MEMORY & 8) != 0) ||
+                (after.batched != before.batched) != ((BOXEDWINE_WASM_LOOP_MEMORY & 16) != 0))
+            testFail("WASM narrow loop did not use selected optimizations");
+        extern S32 contextTimeRemaining;
+        const S32 savedTime = contextTimeRemaining;
+        contextTimeRemaining = 1;
+        cpu->nextOp = entry;
+        entry->runCount = JIT_RUN_COUNT + 1;
+        cpu->yield = false;
+        cpu->blockInstructionCount = 11;
+        for (U32 done = 0; done < count;) {
+            const U32 passes = std::min(64u, count - done);
+            const U32 expected = cpu->blockInstructionCount + entry->blockOpCount + 8 * (passes - 1);
+            cpu->run();
+            done += passes;
+            if (cpu->blockInstructionCount != expected || cpu->reg[1].u32 != count - done ||
+                    cpu->reg[2].u32 != (U8)((0x8123 + 257 * (done - 1)) >> 8) ||
+                    (done < count && (cpu->nextOp != entry || cpu->eip.u32 != 0))) {
+                testFail("WASM loop state at %u/%u, instructions %u expected %u", done, count,
+                    cpu->blockInstructionCount, expected);
+                break;
+            }
+        }
+        contextTimeRemaining = savedTime;
+        for (U32 n = 0; n < count; ++n) {
+            const U16 value = (U16)(0x8123 + 257 * n);
+            const U32 dst = TEST_HEAP_ADDRESS + 0xff2 + 3 * n;
+            if (mem->readb(dst) != value >> 8 || mem->readw(dst + 1) != value)
+                testFail("WASM narrow loop store %u/%u", n, count);
+        }
+    }
+
+    // An invariant address does not mean an invariant value. Each store
+    // changes the next iteration's input. Walk the output backwards.
+    for (U32 dst : {0x2500u, 0x2011u}) for (bool cow : {false, true}) {
+        testNewInstruction(0);
+        mem->writed(TEST_HEAP_ADDRESS + 0x400, 0);
+        // Force the first store to replace the page backing the cached read.
+        auto* data = getMemData(mem);
+        const U32 page = TEST_HEAP_ADDRESS >> K_PAGE_SHIFT;
+        const RamPage original = data->mmu[page].getRamPageIndex();
+        if (cow) {
+            ramPageRetain(original);
+            data->mmu[page].setPageType(mem, page, PageType::CopyOnWrite);
+            data->onPageChanged(page);
+        }
+        emitMov(6, 0x400); emitMov(7, dst); emitMov(1, 130);
+        U32 head = ctx.codeIp;
+        bytes({0x8b, 0x06, 0x40, 0x89, 0x06}); // mov eax,[esi]; inc eax; mov [esi],eax
+        bytes({0x83, 0xef, 4, 0x89, 0x07});    // sub edi,4; mov [edi],eax
+        bytes({0x49, 0x75}); testPushCode8((U8)(head - ctx.codeIp - 1));
+        testRunCPU();
+        if (cow) {
+            if (ramPageGet(data->mmu[page].getRamPageIndex()) == ramPageGet(original) ||
+                    ramPageGet(original)[0x400] != 0)
+                testFail("WASM invariant store bypassed copy-on-write");
+            ramPageRelease(original);
+        }
+        for (U32 i = 1; i <= 130; ++i) {
+            if (mem->readd(TEST_HEAP_ADDRESS + dst - 4 * i) != i)
+                testFail("WASM descending loop data dst=%x i=%u", dst, i);
+        }
+    }
+
+    // Only the third iteration touches the protected page. A table fault
+    // must publish the new source index, a source fault the previous one.
+    for (bool chained : {false, true}) for (bool tableFault : {false, true}) {
+        testNewInstruction(0);
+        const U32 src = tableFault ? 0x100 : 0xffe;
+        const U32 table = tableFault ? 0x2f80 : 0x3000;
+        const U32 page = TEST_HEAP_ADDRESS + (tableFault ? 0x3000 : 0x1000);
+        cpu->reg[3].u32 = src; cpu->reg[2].u32 = 0x4000;
+        cpu->reg[6].u32 = table; cpu->reg[7].u32 = 0x78;
+        mem->writed(TEST_HEAP_ADDRESS + 0x80, 3);
+        mem->writeb(TEST_HEAP_ADDRESS + src, 0);
+        mem->writeb(TEST_HEAP_ADDRESS + src + 1, 0x66);
+        mem->writeb(TEST_HEAP_ADDRESS + src + 2, 0xe6);
+        mem->writeb(TEST_HEAP_ADDRESS + table + 0x66, 0x19);
+        if (chained) {
+            bytes({0xff, 0xe1}); // jmp ecx; fault with an unpublished block count
+            cpu->reg[1].u32 = ctx.codeIp - TEST_CODE_ADDRESS;
+        }
+        const U32 head = ctx.codeIp;
+        emitTranslate();
+        auto& action = ctx.process->sigActions[K_SIGSEGV];
+        const auto old = action;
+        action.reset(); action.flags = K_SA_SIGINFO; action.handlerAndSigAction = ctx.codeIp;
+        bytes({0xcd, 0x97});
+        DecodedOp* entry = cpu->getOp(TEST_CODE_ADDRESS, 0);
+        startNewJIT(cpu, TEST_CODE_ADDRESS, entry);
+        entry->runCount = JIT_RUN_COUNT + 1;
+        cpu->blockInstructionCount = 0;
+        U32 expected = entry->blockOpCount + 2 * 7;
+        if (chained) {
+            DecodedOp* loop = cpu->getOp(head, 0);
+            startNewJIT(cpu, head, loop);
+            loop->runCount = JIT_RUN_COUNT + 1;
+            expected += loop->blockOpCount;
+        }
+        mem->mprotect(ctx.thread, page, K_PAGE_SIZE, 0);
+        testRunCPU();
+        mem->mprotect(ctx.thread, page, K_PAGE_SIZE, K_PROT_READ | K_PROT_WRITE);
+        if (cpu->blockInstructionCount != expected)
+            testFail("WASM loop fault charged %u instructions expected %u", cpu->blockInstructionCount, expected);
+        const U32 uc = testSignalInfo(action, 0) == K_SIGSEGV ? cpu->reg[2].u32 : 0;
+        if (!uc || mem->readd(uc + 0x4c) != head - TEST_CODE_ADDRESS + (tableFault ? 7u : 3u) || mem->readd(uc + 0x40) != 2 ||
+                mem->readd(uc + 0x38) != 0x4003 || mem->readd(uc + 0x3c) != 0x19 ||
+                mem->readd(uc + 0x2c) != (tableFault ? 0xe6u : 0x66u) ||
+                mem->readb(TEST_HEAP_ADDRESS + 0x4001) != 0x19)
+            testFail("WASM loop lost register state at %s fault", tableFault ? "table" : "source");
+        action = old;
+    }
+}
+#endif
+
 void testWasmJitLoopRegisterState() {
+#ifndef BOXEDWINE_MULTI_THREADED
+    testLoopMemoryTranslations();
+#endif
     testInvariantLoopCarry();
     for (U32 count : {1u, 2u, 63u, 64u, 65u, 130u}) {
         for (U32 exitAt : {0u, count, count / 2}) {

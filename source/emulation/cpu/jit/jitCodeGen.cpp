@@ -1248,6 +1248,11 @@ void OPCALL firstDynamicOp(CPU* cpu, DecodedOp* op) {
     // Callback ops store the callback address in pfn, so dispatch warmup ops
     // through the normal table until the op is replaced with startJITOp.
     if (!executePendingNormally && op->pfn == cpu->thread->process->startJITOp) {
+#ifndef BOXEDWINE_MULTI_THREADED
+        // NormalCPU::run only charges the hot dispatch path. Compilation
+        // or a pending hit can publish this block during the first dispatch.
+        cpu->blockInstructionCount += op->blockOpCount;
+#endif
         op->pfn(cpu, op);
     } else {
         OpCallback pfn = NormalCPU::getFunctionForOp(op);

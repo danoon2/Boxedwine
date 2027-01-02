@@ -15,6 +15,7 @@
 #include "../../emulation/cpu/wasm/wasmEmitter.h"
 #include "../../emulation/cpu/wasm/wasmJitBatchPolicy.h"
 #include "../../emulation/cpu/wasm/wasmModuleMerger.h"
+#include <bit>
 #include <climits>
 #include <emscripten.h>
 #ifdef BOXEDWINE_MULTI_THREADED
@@ -79,6 +80,29 @@ void testWasmJitStBoundedDispatch() {
         op->runCount = JIT_RUN_COUNT + 1;
         blocks.push_back(op);
     }
+#ifdef BOXEDWINE_WASM_JIT_FORCE_PERSISTENCE
+    // A grouped entry reads the CPU count before chaining, even with adaptive
+    // loops disabled. Checking only the count on return misses deferred charges.
+    static U32 countAtEntry;
+    countAtEntry = 0;
+    auto probe = +[](int cpuPtr, int) {
+        CPU* current = (CPU*)(uintptr_t)cpuPtr;
+        countAtEntry = current->blockInstructionCount;
+        current->nextOp = nullptr;
+    };
+    void* savedEntry = blocks[1]->pfnJitCode;
+    blocks[1]->pfnJitCode = std::bit_cast<void*>(probe);
+    cpu->eip.u32 = 0;
+    cpu->nextOp = blocks[0];
+    cpu->yield = false;
+    cpu->blockInstructionCount = 0;
+    contextTimeRemaining = 6;
+    cpu->run();
+    blocks[1]->pfnJitCode = savedEntry;
+    if (countAtEntry != 6 || cpu->blockInstructionCount != 6) {
+        testFail("persistent ST dispatch must charge a chained block exactly once before entry");
+    }
+#endif
     cpu->eip.u32 = 0;
     cpu->reg[3].u32 = 0;
     cpu->nextOp = blocks[0];
